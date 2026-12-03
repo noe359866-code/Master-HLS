@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { getCatalogManifest, parseCatalogExtra, resolveCatalog, resolveTmdbMeta } from './catalog.js';
@@ -8,7 +9,7 @@ import { mergeConfig, parseUserConfig } from './userconfig.js';
 import { getProviderMetrics, resolveAllStreams } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
 
-const ADDON_VERSION = '1.11.0';
+const { version: ADDON_VERSION } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const ASSETS_DIR = fileURLToPath(new URL('../public', import.meta.url));
 
 function getPublicBaseUrl(req, config) {
@@ -50,6 +51,9 @@ export function buildManifest(config, baseUrl = '') {
     ? 'Catálogo TMDB (plataformas, géneros, estrenos y en cines) con posters y metadatos, más streams directos HLS y MP4 en 🇲🇽 Latino, 🇪🇸 Castellano y 📝 audio original.'
     : `Streams directos HLS (.m3u8) y MP4 en 🇲🇽 Latino, 🇪 Castellano y 📝 audio original. ${activeProviders.length} fuentes integradas.`;
 
+  const origin = baseUrl.replace(/\/+$/, '');
+  const artwork = (filename) => `${origin}/assets/${filename}?v=${ADDON_VERSION}`;
+
   return {
     id: 'com.fanpelis.stremio',
     version: ADDON_VERSION,
@@ -59,8 +63,8 @@ export function buildManifest(config, baseUrl = '') {
     types,
     idPrefixes: ['tt', 'tmdb:'],
     catalogs,
-    ...(baseUrl
-      ? { logo: `${baseUrl}/assets/logo.png`, background: `${baseUrl}/assets/hero.jpg` }
+    ...(origin
+      ? { logo: artwork('logo-small.png'), background: artwork('hero.jpg') }
       : {}),
     behaviorHints: {
       configurable: true,
@@ -282,10 +286,6 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
   app.disable('x-powered-by');
   app.set('trust proxy', true);
 
-  // Brand assets (logo, hero background) generated for Fanpelis.
-  app.use('/assets', express.static(ASSETS_DIR, { maxAge: '1d', fallthrough: true }));
-  app.get('/favicon.ico', (req, res) => res.redirect(302, '/assets/logo-small.png'));
-
   // Stremio CORS headers on all routes
   app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -303,6 +303,10 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     }
     return next();
   });
+
+  // Brand assets (logo, hero background) generated for Fanpelis.
+  app.use('/assets', express.static(ASSETS_DIR, { maxAge: '1d', fallthrough: true }));
+  app.get('/favicon.ico', (req, res) => res.redirect(302, '/assets/logo-small.png'));
 
   app.get('/health', (req, res) => {
     res.json({

@@ -5,9 +5,9 @@ Addon de Stremio para películas, series y anime: **catálogos TMDB** con poster
 ## Marca
 
 - **Nombre:** Fanpelis · **ID de Stremio:** `com.fanpelis.stremio`.
-- **Logo:** `public/logo.png` (alta resolución, usado en el manifest de Stremio) y `public/logo-small.png` (256px, nav y favicon). Play azul Prime sobre negro, estilo Apple TV+.
+- **Logo:** `public/logo-small.png` (256 px, manifiesto de Stremio, navegación y favicon) y `public/logo.png` (original de alta resolución). Play azul Prime sobre negro, estilo Apple TV+.
 - **Fondo:** `public/hero.jpg`, hero cinematográfico negro/navy con destellos azul Prime (`#00A8E1`).
-- Los assets se sirven en `/assets/*`; el manifest expone `logo` y `background` con URLs absolutas para que Stremio los muestre al instalar.
+- Los archivos se sirven en `/assets/*`. El manifiesto expone URLs absolutas y versionadas en `logo` y `background`. El cliente de Stremio decide en qué pantallas muestra el fondo.
 
 ## Proveedores integrados
 
@@ -70,6 +70,10 @@ Los extractores convierten embeds de terceros en URLs directas `.m3u8`/`.mp4`:
 - **Health Check Path:** `/health`
 - **Variable de entorno:** `TMDB_API_KEY` (tu API Key v3 o Token v4 de TMDB).
 
+### Si el logo o el fondo no aparecen
+
+Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `background` directamente en el navegador: ambas deben devolver una imagen sin iniciar sesión. Si apuntan a `localhost`, a un dominio interno o a HTTP en un despliegue público, configura `PUBLIC_URL=https://tu-servicio.onrender.com` (o tu dominio HTTPS) y vuelve a desplegar. En Docker se debe reconstruir la imagen para incluir `public/`. Si tu cliente aún muestra datos antiguos, actualiza o reinstala el addon con el mismo enlace.
+
 ## Instalación en Stremio
 
 1. Abre `https://<tu-servicio>.onrender.com/configure` en tu navegador.
@@ -125,6 +129,7 @@ Los enlaces de instalación anteriores siguen funcionando. Se conservan los lím
 
 | Variable | Por defecto | Descripción |
 | :--- | :--- | :--- |
+| `PUBLIC_URL` | — | URL HTTPS pública; sobrescribe el origen autodetectado para el manifiesto y sus imágenes |
 | `TMDB_API_KEY` | — | API Key v3 o Read Access Token v4 de TMDB (necesaria para catálogos y metadatos) |
 | `ENABLE_CATALOGS` | `1` | Activa los catálogos TMDB (requiere `TMDB_API_KEY`) |
 | `CATALOG_LANGUAGE` | `es-MX` | Idioma de títulos/sinopsis de los catálogos |

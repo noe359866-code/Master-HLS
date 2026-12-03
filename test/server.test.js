@@ -89,8 +89,8 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   const manifest = await manifestRes.json();
   assert.equal(manifest.id, 'com.fanpelis.stremio');
   assert.equal(manifest.name, 'Fanpelis');
-  assert.ok(manifest.logo.endsWith('/assets/logo.png'));
-  assert.ok(manifest.background.endsWith('/assets/hero.jpg'));
+  assert.equal(new URL(manifest.logo).pathname, '/assets/logo-small.png');
+  assert.equal(new URL(manifest.background).pathname, '/assets/hero.jpg');
   assert.deepEqual(manifest.resources, ['stream']);
   assert.deepEqual(manifest.types, ['movie', 'series']);
   assert.equal(manifest.behaviorHints.configurable, true);
@@ -152,7 +152,9 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   const base = `http://127.0.0.1:${server.address().port}`;
 
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, '1.11.0');
+  const { version } = await (await fetch(`${base}/manifest.json`)).json();
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  assert.equal(health.version, version);
   assert.equal(health.providers.fanpelis, false);
   assert.equal(health.providers.pelisforte, false);
   assert.equal(health.providers.areadocumental, false);

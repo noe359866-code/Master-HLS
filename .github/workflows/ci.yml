@@ -28,3 +28,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Verify manifest artwork in the Docker image
+        if: matrix.node == 22
+        run: |
+          docker build -t fanpelis-ci .
+          container=$(docker run --detach --rm --publish 127.0.0.1::7000 fanpelis-ci)
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          base="http://$(docker port "$container" 7000/tcp)"
+          curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 "$base/health" >/dev/null
+          BRANDING_BASE_URL="$base" node --test test/branding.test.js
