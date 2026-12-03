@@ -1,5 +1,6 @@
 import { formatTitleLabel, resolveMediaMetadata } from '../tmdb.js';
 import { TtlCache } from '../utils/cache.js';
+import { runWithRequestContext, withBudget } from '../utils/context.js';
 import {
   classifyMediaUrl,
   detectQuality,
@@ -8,31 +9,101 @@ import {
   toStremioStream,
   verifyCandidatesParallel,
 } from '../utils/stream.js';
+import { resolveAreaDocumentalStreams } from './areadocumental.js';
 import { resolveCineHDPlusStreams } from './cinehdplus.js';
 import { resolveCuevana3Streams } from './cuevana3.js';
+import { resolveDocumaniaTVStreams } from './documaniatv.js';
+import { resolveFanPelisStreams } from './fanpelis.js';
 import { resolveFlixLatamStreams } from './flixlatam.js';
 import { resolveMovieMasterStreams } from './moviemaster.js';
+import { resolveMovienerdsStreams } from './movienerds.js';
 import { resolvePelis182Streams } from './pelis182.js';
+import { resolvePelisForteStreams } from './pelisforte.js';
+import { resolveP2PStreams } from './p2p.js';
 import { resolveSpinFlixStreams } from './spinflix.js';
-import { resolveUltraPelisHDStreams } from './ultrapelishd.js';
 import { resolveUnLimPlayStreams } from './unlimplay.js';
 
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
 
-function withTimeout(promise, ms, label) {
+/* ------------------------------------------------------------------ *
+ * Provider health metrics (exposed on /health and the landing page)
+ * ------------------------------------------------------------------ */
+const providerMetrics = new Map();
+
+export function getProviderMetrics() {
+  const out = {};
+  for (const [name, m] of providerMetrics.entries()) {
+    out[name] = { ...m, avgMs: m.calls > 0 ? Math.round(m.totalMs / m.calls) : 0 };
+  }
+  return out;
+}
+
+export function resetProviderMetrics() {
+  providerMetrics.clear();
+}
+
+function recordProviderMetric(name, { ok, found, error, timedOut, elapsedMs }) {
+  const m =
+    providerMetrics.get(name) || {
+      calls: 0,
+      ok: 0,
+      empty: 0,
+      errors: 0,
+      timeouts: 0,
+      totalMs: 0,
+      lastError: null,
+      lastElapsedMs: 0,
+      lastAt: null,
+    };
+  m.calls++;
+  m.totalMs += elapsedMs;
+  m.lastElapsedMs = elapsedMs;
+  m.lastAt = new Date().toISOString();
+  if (timedOut) {
+    m.timeouts++;
+    m.lastError = error || 'Timeout';
+  } else if (!ok) {
+    m.errors++;
+    m.lastError = error || 'Unknown error';
+  } else if (found === 0) {
+    m.empty++;
+  } else {
+    m.ok++;
+    m.lastError = null;
+  }
+  providerMetrics.set(name, m);
+}
+
+/**
+ * Run one provider inside its own cancellation budget. On timeout the
+ * AbortSignal fires, so pending fetches are actually cancelled instead of
+ * running as zombies after the response was already sent.
+ */
+function runProvider(name, resolver, meta, config) {
+  const ms = config.providerTimeoutMs || 18_000;
+  const startedAt = Date.now();
+
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      resolve({ ok: false, streams: [], error: `Timeout (${ms}ms) in ${label}` });
+    const controller = new AbortController();
+    const deadlineAt = startedAt + ms;
+    let settled = false;
+    let timer;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ ...result, elapsedMs: Date.now() - startedAt });
+    };
+
+    timer = setTimeout(() => {
+      controller.abort();
+      finish({ ok: false, streams: [], error: `Timeout (${ms}ms) in ${name}`, timedOut: true });
     }, ms);
-    promise
-      .then((streams) => {
-        clearTimeout(timer);
-        resolve({ ok: true, streams: Array.isArray(streams) ? streams : [] });
-      })
-      .catch((err) => {
-        clearTimeout(timer);
-        resolve({ ok: false, streams: [], error: err?.message || String(err) });
-      });
+
+    runWithRequestContext({ signal: controller.signal, deadlineAt }, () => resolver(meta, config))
+      .then((streams) => finish({ ok: true, streams: Array.isArray(streams) ? streams : [] }))
+      .catch((err) => finish({ ok: false, streams: [], error: err?.message || String(err) }));
   });
 }
 
@@ -47,6 +118,17 @@ function languagePriority(rawLang) {
 
 function sortCandidates(list) {
   return [...list].sort((a, b) => {
+    // Between P2P releases: resolution, then source (REMUX > BluRay > WEB-DL),
+    // then swarm health — the user's quality profile wins over language order.
+    if (a.format === 'torrent' && b.format === 'torrent') {
+      const q = qualityScore(detectQuality('', b.quality)) - qualityScore(detectQuality('', a.quality));
+      if (q !== 0) return q;
+      const tier = (b.sourceTier || 0) - (a.sourceTier || 0);
+      if (tier !== 0) return tier;
+      const seed = (b.seeders || 0) - (a.seeders || 0);
+      if (seed !== 0) return seed;
+      return languagePriority(b.language) - languagePriority(a.language);
+    }
     const lp = languagePriority(b.language) - languagePriority(a.language);
     if (lp !== 0) return lp;
 
@@ -55,85 +137,84 @@ function sortCandidates(list) {
     if (qb !== qa) return qb - qa;
 
     if (a.format !== b.format) return a.format === 'hls' ? -1 : 1;
+    if (a.format === 'torrent' && b.format === 'torrent') {
+      return (b.seeders || 0) - (a.seeders || 0);
+    }
     return 0;
   });
+}
+
+/**
+ * Cap the final list so Stremio doesn't show 40 near-duplicate entries:
+ * keep the best `maxPerProvider` per provider (sorted order) up to `maxTotal`.
+ */
+export function limitCandidates(list, { maxTotal = 15, maxPerProvider = 5 } = {}) {
+  const perProvider = new Map();
+  const out = [];
+  for (const c of list) {
+    const provider = c.provider || 'Unknown';
+    const count = perProvider.get(provider) || 0;
+    if (count >= maxPerProvider) continue;
+    perProvider.set(provider, count + 1);
+    out.push(c);
+    if (out.length >= maxTotal) break;
+  }
+  return out;
 }
 
 export function clearStreamCache() {
   streamCache.clear();
 }
 
+const PROVIDER_RESOLVERS = [
+  ['UnLimPlay', 'enableUnLimPlay', resolveUnLimPlayStreams],
+  ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
+  ['Pelis182', 'enablePelis182', resolvePelis182Streams],
+  ['CineHDPlus', 'enableCineHDPlus', resolveCineHDPlusStreams],
+  ['MovieMaster', 'enableMovieMaster', resolveMovieMasterStreams],
+  ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams],
+  ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],
+  ['FanPelis', 'enableFanPelis', resolveFanPelisStreams],
+  ['PelisForte', 'enablePelisForte', resolvePelisForteStreams],
+  ['AreaDocumental', 'enableAreaDocumental', resolveAreaDocumentalStreams],
+  ['DocumaniaTV', 'enableDocumaniaTV', resolveDocumaniaTVStreams],
+  ['Movienerds', 'enableMovienerds', resolveMovienerdsStreams],
+  ['P2P', 'enableP2P', resolveP2PStreams],
+];
+
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {
   const startedAt = Date.now();
   const cacheKey = JSON.stringify({
     raw: target.rawId,
     type: target.type,
-    f: Boolean(config.enableFlixLatam),
-    u: Boolean(config.enableUnLimPlay),
-    p: Boolean(config.enablePelis182),
-    c: Boolean(config.enableCineHDPlus),
-    m: Boolean(config.enableMovieMaster),
-    up: Boolean(config.enableUltraPelisHD),
-    sf: Boolean(config.enableSpinFlix),
-    c3: Boolean(config.enableCuevana3),
+    providers: PROVIDER_RESOLVERS.filter(([, flag]) => config[flag]).map(([name]) => name),
     uk: Boolean(config.unlimplayApiKey),
     tk: Boolean(config.tmdbApiKey),
     v: Boolean(config.verifyStreams),
+    ms: config.maxStreams,
+    msp: config.maxStreamsPerProvider,
+    p2pMin: config.p2pMinQuality || 1080,
+    p2pTrio: config.p2pTorrentio !== false,
+    p2pLang: config.p2pLanguage || 'es',
+    p2pProfile: config.p2pProfile || 'prefer',
+    p2pEs: Boolean(config.p2pSpanishOnly),
+    trioUrl: config.torrentioConfigUrl || '',
+    mf: config.mediafusionUrl || '',
+    comet: config.cometUrl || '',
   });
 
   let cached = !bypassCache ? streamCache.get(cacheKey) : undefined;
-  if (!cached) {
-    const meta = await resolveMediaMetadata(target, config.tmdbApiKey);
+  const cacheHit = Boolean(cached);
 
-    const tasks = [];
-    if (config.enableUnLimPlay) {
-      tasks.push({
-        name: 'UnLimPlay',
-        promise: withTimeout(resolveUnLimPlayStreams(meta, config), config.providerTimeoutMs, 'UnLimPlay'),
-      });
-    }
-    if (config.enableFlixLatam) {
-      tasks.push({
-        name: 'FlixLatam',
-        promise: withTimeout(resolveFlixLatamStreams(meta, config), config.providerTimeoutMs, 'FlixLatam'),
-      });
-    }
-    if (config.enablePelis182) {
-      tasks.push({
-        name: 'Pelis182',
-        promise: withTimeout(resolvePelis182Streams(meta, config), config.providerTimeoutMs, 'Pelis182'),
-      });
-    }
-    if (config.enableCineHDPlus) {
-      tasks.push({
-        name: 'CineHDPlus',
-        promise: withTimeout(resolveCineHDPlusStreams(meta, config), config.providerTimeoutMs, 'CineHDPlus'),
-      });
-    }
-    if (config.enableMovieMaster) {
-      tasks.push({
-        name: 'MovieMaster',
-        promise: withTimeout(resolveMovieMasterStreams(meta, config), config.providerTimeoutMs, 'MovieMaster'),
-      });
-    }
-    if (config.enableUltraPelisHD) {
-      tasks.push({
-        name: 'UltraPelisHD',
-        promise: withTimeout(resolveUltraPelisHDStreams(meta, config), config.providerTimeoutMs, 'UltraPelisHD'),
-      });
-    }
-    if (config.enableSpinFlix) {
-      tasks.push({
-        name: 'SpinFlix',
-        promise: withTimeout(resolveSpinFlixStreams(meta, config), config.providerTimeoutMs, 'SpinFlix'),
-      });
-    }
-    if (config.enableCuevana3) {
-      tasks.push({
-        name: 'Cuevana3',
-        promise: withTimeout(resolveCuevana3Streams(meta, config), config.providerTimeoutMs, 'Cuevana3'),
-      });
-    }
+  if (!cached) {
+    // Metadata lookup has its own budget so a slow TMDB/Cinemeta can't
+    // eat the whole request before the scrapers even start.
+    const meta = await withBudget(8000, () => resolveMediaMetadata(target, config.tmdbApiKey));
+
+    const tasks = PROVIDER_RESOLVERS.filter(([, flag]) => config[flag]).map(([name, , resolver]) => ({
+      name,
+      promise: runProvider(name, resolver, meta, config),
+    }));
 
     const settled = await Promise.all(tasks.map((t) => t.promise));
     const providerStats = {};
@@ -143,6 +224,11 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
     settled.forEach((res, idx) => {
       const providerName = tasks[idx].name;
       const validOnly = res.streams.filter((s) => {
+        // P2P candidates carry an infoHash instead of a URL (already gated to
+        // 1080p–4K by the provider); everything else must be direct HLS/MP4.
+        if (s?.format === 'torrent' && /^[a-f0-9]{40}$/i.test(String(s.infoHash || ''))) {
+          return true;
+        }
         const fmt = classifyMediaUrl(s?.url, s?.format);
         if (!fmt) return false;
         s.format = fmt;
@@ -151,30 +237,56 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
       providerStats[providerName] = {
         ok: res.ok,
         found: validOnly.length,
+        elapsedMs: res.elapsedMs,
+        timedOut: Boolean(res.timedOut),
         error: res.error || null,
       };
+      recordProviderMetric(providerName, {
+        ok: res.ok,
+        found: validOnly.length,
+        error: res.error,
+        timedOut: res.timedOut,
+        elapsedMs: res.elapsedMs,
+      });
       for (const s of validOnly) {
-        if (seenUrls.has(s.url)) continue;
-        seenUrls.add(s.url);
+        const dedupeKey = s.format === 'torrent' ? `ih:${s.infoHash}:${s.fileIdx ?? ''}` : s.url;
+        if (seenUrls.has(dedupeKey)) continue;
+        seenUrls.add(dedupeKey);
         rawCandidates.push(s);
       }
     });
 
     let finalCandidates = rawCandidates;
+    let verifiedCount = null;
     if (config.verifyStreams && rawCandidates.length > 0) {
-      const verified = await verifyCandidatesParallel(rawCandidates, {
-        timeoutMs: 5500,
-        concurrency: 8,
+      // Pre-trim before paying the verification cost: keep a generous working
+      // set (2x the final caps) so we don't probe streams we'd discard anyway.
+      const working = limitCandidates(sortCandidates(rawCandidates), {
+        maxTotal: (config.maxStreams ?? 15) * 2,
+        maxPerProvider: (config.maxStreamsPerProvider ?? 5) + 2,
       });
-      finalCandidates = verified;
+      const verifyTimeout = config.verifyTimeoutMs || 5500;
+      finalCandidates = await withBudget(verifyTimeout * 2 + 4000, () =>
+        verifyCandidatesParallel(working, {
+          timeoutMs: verifyTimeout,
+          concurrency: 8,
+          bypassCache,
+        }),
+      );
+      verifiedCount = finalCandidates.length;
     }
 
-    finalCandidates = sortCandidates(finalCandidates);
+    finalCandidates = limitCandidates(sortCandidates(finalCandidates), {
+      maxTotal: config.maxStreams ?? 15,
+      maxPerProvider: config.maxStreamsPerProvider ?? 5,
+    });
 
     cached = {
       meta,
       candidates: finalCandidates,
       providerStats,
+      rawCount: rawCandidates.length,
+      verifiedCount,
     };
 
     const ttl = finalCandidates.length > 0 ? config.streamCacheTtlMs : 2 * 60 * 1000;
@@ -190,7 +302,10 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
     candidates: cached.candidates,
     diagnostics: {
       elapsedMs: Date.now() - startedAt,
+      cacheHit,
       providers: cached.providerStats,
+      rawCandidates: cached.rawCount,
+      verifiedCandidates: cached.verifiedCount,
       totalStreams: streams.length,
     },
   };

@@ -1,4 +1,5 @@
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
+import { fulfilledValues, mapLimit } from '../utils/async.js';
 import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchWithTimeout, resolveUrl } from '../utils/http.js';
 import { classifyMediaUrl, detectQuality, isBlacklistedUrl } from '../utils/stream.js';
 
@@ -276,11 +277,11 @@ export async function resolveCuevana3Streams(media, config = {}) {
 
   if (!embeds.length) return [];
 
-  const streams = [];
-  for (const emb of embeds.slice(0, 5)) {
+  const groups = await mapLimit(embeds.slice(0, 5), 3, async (emb) => {
     const lang = normalizeCuevanaLanguage(emb);
     const quality = detectQuality(emb.url, emb.quality || '');
     const frames = await resolveJumpFrames(emb.url, { referer: `${baseUrl}/`, timeoutMs: 7000 });
+    const here = [];
 
     for (const frameUrl of frames.slice(0, 2)) {
       const extracted = await extractStreamsFromEmbed(frameUrl, {
@@ -289,7 +290,7 @@ export async function resolveCuevana3Streams(media, config = {}) {
         timeoutMs: 8000,
       });
       for (const s of extracted) {
-        streams.push({
+        here.push({
           ...s,
           provider: 'Cuevana3',
           language: s.language || lang,
@@ -297,7 +298,8 @@ export async function resolveCuevana3Streams(media, config = {}) {
         });
       }
     }
-  }
+    return here;
+  });
 
-  return streams;
+  return fulfilledValues(groups);
 }

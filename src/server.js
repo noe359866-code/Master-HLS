@@ -1,7 +1,15 @@
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
+import { getCatalogManifest, parseCatalogExtra, resolveCatalog, resolveTmdbMeta } from './catalog.js';
 import { getBaseConfig, parseStremioId } from './config.js';
-import { resolveAllStreams } from './providers/index.js';
+import { renderConfigurePage } from './configure.js';
+import { PLATFORM_TILES, WEB_CSS, renderFooter, renderNav } from './webui.js';
+import { mergeConfig, parseUserConfig } from './userconfig.js';
+import { getProviderMetrics, resolveAllStreams } from './providers/index.js';
+import { getHttpStats, setHttpLimits } from './utils/http.js';
+
+const ADDON_VERSION = '1.11.0';
+const ASSETS_DIR = fileURLToPath(new URL('../public', import.meta.url));
 
 function getPublicBaseUrl(req, config) {
   if (config?.publicUrl) return config.publicUrl;
@@ -11,29 +19,47 @@ function getPublicBaseUrl(req, config) {
   return hostHeader ? `${proto}://${hostHeader}` : `http://127.0.0.1:${config?.port || 7000}`;
 }
 
-export function buildManifest(config) {
+export function buildManifest(config, baseUrl = '') {
   const activeProviders = [
     config.enableFlixLatam ? 'FlixLatam' : null,
     config.enableUnLimPlay ? 'UnLimPlay' : null,
     config.enablePelis182 ? 'Pelis182' : null,
     config.enableCineHDPlus ? 'CineHDPlus' : null,
     config.enableMovieMaster ? 'MovieMaster' : null,
-    config.enableUltraPelisHD ? 'UltraPelisHD' : null,
     config.enableSpinFlix ? 'SpinFlix' : null,
     config.enableCuevana3 ? 'Cuevana3' : null,
+    config.enableFanPelis ? 'FanPelis' : null,
+    config.enablePelisForte ? 'PelisForte' : null,
+    config.enableAreaDocumental ? 'AreaDocumental' : null,
+    config.enableDocumaniaTV ? 'DocumaniaTV' : null,
+    config.enableMovienerds ? 'Movienerds' : null,
+    config.enableP2P ? 'P2P' : null,
   ].filter(Boolean);
 
+  const catalogsEnabled = Boolean(config.enableCatalogs && config.tmdbApiKey);
+  const catalogs = catalogsEnabled ? getCatalogManifest(config) : [];
+  const types = Array.isArray(config.catalogTypes) && config.catalogTypes.length
+    ? config.catalogTypes
+    : ['movie', 'series'];
+  const resources = catalogsEnabled ? ['stream', 'catalog', 'meta'] : ['stream'];
+  const description = catalogsEnabled
+    ? 'Catálogo TMDB (plataformas, géneros, estrenos y en cines) con posters y metadatos, más streams directos HLS y MP4 en 🇲🇽 Latino, 🇪🇸 Castellano y 📝 audio original.'
+    : `Streams directos HLS (.m3u8) y MP4 en 🇲🇽 Latino, 🇪 Castellano y 📝 audio original. ${activeProviders.length} fuentes integradas.`;
+
   return {
-    id: 'com.masterhls.stremio',
-    version: '1.3.0',
-    name: 'Master HLS',
-    description: `Solo streams directos HLS (.m3u8) y MP4 desde ${activeProviders.join(', ') || 'proveedores integrados'}.`,
-    resources: ['stream'],
-    types: ['movie', 'series'],
+    id: 'com.fanpelis.stremio',
+    version: ADDON_VERSION,
+    name: 'Fanpelis',
+    description,
+    resources,
+    types,
     idPrefixes: ['tt', 'tmdb:'],
-    catalogs: [],
+    catalogs,
+    ...(baseUrl
+      ? { logo: `${baseUrl}/assets/logo.png`, background: `${baseUrl}/assets/hero.jpg` }
+      : {}),
     behaviorHints: {
-      configurable: false,
+      configurable: true,
       configurationRequired: false,
     },
   };
@@ -53,186 +79,210 @@ function renderLandingPage(req, config) {
   const manifestUrl = `${baseUrl}/manifest.json`;
   const stremioUrl = manifestUrl.replace(/^https?:\/\//i, 'stremio://');
   const hasTmdb = Boolean(config.tmdbApiKey);
+  const tiles = PLATFORM_TILES.map(
+    (pl) => `<a class="tile ${pl.cls}" href="/configure">${escapeHtml(pl.name)}</a>`,
+  ).join('\n        ');
 
   return `<!doctype html>
 <html lang="es">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Master HLS — Stremio Addon</title>
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #0b1020;
-      --card: #121a30;
-      --border: #243055;
-      --text: #e8eefc;
-      --muted: #9aa8cc;
-      --accent: #6c5ce7;
-      --accent2: #00cec9;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: radial-gradient(circle at top, #182246 0%, var(--bg) 60%);
-      color: var(--text);
-      line-height: 1.5;
-      padding: 24px 16px 48px;
-    }
-    .wrap { max-width: 820px; margin: 0 auto; display: grid; gap: 20px; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 22px;
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
-    }
-    h1 { margin: 0 0 6px; font-size: 1.7rem; }
-    h2 { margin: 0 0 12px; font-size: 1.1rem; color: #fff; }
-    p { margin: 0 0 12px; color: var(--muted); }
-    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    .badge {
-      font-size: 0.82rem;
-      padding: 4px 10px;
-      border-radius: 999px;
-      border: 1px solid rgba(46, 204, 113, 0.45);
-      background: rgba(46, 204, 113, 0.08);
-      color: #8af3b4;
-    }
-    .badge.warn {
-      border-color: rgba(243, 156, 18, 0.45);
-      background: rgba(243, 156, 18, 0.08);
-      color: #ffd080;
-    }
-    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center;
-      padding: 10px 16px; border-radius: 10px; border: 0; cursor: pointer;
-      font-weight: 600; font-size: 0.95rem; text-decoration: none;
-      background: linear-gradient(135deg, var(--accent), #5243d6);
-      color: #fff;
-    }
-    .btn.secondary {
-      background: rgba(255,255,255,0.08);
-      border: 1px solid var(--border);
-      color: var(--text);
-    }
-    input[type="text"], select {
-      width: 100%;
-      padding: 10px 12px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: #0b1122;
-      color: var(--text);
-      font-size: 0.92rem;
-    }
-    label { display: block; font-size: 0.86rem; color: var(--muted); margin-bottom: 6px; }
-    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
-    pre {
-      background: #080d1a;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.84rem;
-      padding: 12px;
-      overflow: auto;
-      max-height: 360px;
-      margin: 12px 0 0;
-    }
-    .urlbox {
-      width: 100%;
-      padding: 10px 12px;
-      background: #080d1a;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      color: var(--accent2);
-      font-family: monospace;
-      font-size: 0.86rem;
-      word-break: break-all;
-    }
-  </style>
+  <title>Fanpelis — Stremio Addon</title>
+  <link rel="icon" type="image/png" href="/assets/logo-small.png" />
+  <style>${WEB_CSS}</style>
 </head>
 <body>
+  ${renderNav({ active: 'home', installHref: stremioUrl })}
+
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="eyebrow">Stremio · Addon</div>
+      <h1>Todo tu cine y series.<br>Un solo addon.</h1>
+      <p class="lead">Catálogos con posters al estilo de tus plataformas favoritas, streams directos HLS y MP4 en latino, castellano y audio original, y fuentes P2P solo en 1080p–4K con preferencia REMUX. Sin nombres de proveedores y sin proxy.</p>
+      <div class="row">
+        <a class="btn btn-primary" href="/configure">Configurar mi addon</a>
+        <a class="btn btn-glass" href="${escapeHtml(stremioUrl)}">▶ Instalar por defecto</a>
+        <button class="btn btn-glass" type="button" onclick="copyManifest(this)">Copiar URL</button>
+      </div>
+      <div id="manifestBox" class="urlbox" style="margin-top: 18px;">${escapeHtml(manifestUrl)}</div>
+      <div class="chips">
+        <span class="chip ${hasTmdb ? '' : 'warn'}">${hasTmdb ? '✓ TMDB activo' : '⚠ Configura tu TMDB API Key'}</span>
+        <span class="chip">✓ Catálogos TMDB</span>
+        <span class="chip">✓ P2P 1080p–4K · REMUX</span>
+        <span class="chip">✓ HLS · MP4 directos</span>
+        <span class="chip">🇲🇽 Latino · 🇪🇸 Castellano · 📝 Original</span>
+      </div>
+    </div>
+  </header>
+
   <div class="wrap">
-    <div class="card">
-      <h1>Master HLS — Addon de Stremio</h1>
-      <p>Listo para usar sin configuración. Resuelve únicamente streams directos <strong>HLS (.m3u8)</strong> y <strong>MP4 (.mp4)</strong> desde FlixLatam, UnLimPlay, Pelis182, CineHDPlus, MovieMaster, UltraPelisHD, SpinFlix y Cuevana3.</p>
-      <div class="badges">
-        <span class="badge ${hasTmdb ? '' : 'warn'}">${hasTmdb ? '✓ TMDB_API_KEY activa' : '⚠ Falta TMDB_API_KEY en Render'}</span>
-        <span class="badge">✓ FlixLatam</span>
-        <span class="badge">✓ UnLimPlay</span>
-        <span class="badge">✓ Pelis182</span>
-        <span class="badge">✓ CineHDPlus</span>
-        <span class="badge">✓ MovieMaster</span>
-        <span class="badge">✓ UltraPelisHD</span>
-        <span class="badge">✓ SpinFlix</span>
-        <span class="badge">✓ Cuevana3</span>
-        <span class="badge">✓ Streams directos (sin proxy)</span>
-        <span class="badge">✓ Solo HLS &amp; MP4</span>
+    <section>
+      <h2>Tus plataformas, en filas</h2>
+      <p class="section-sub">Una fila por plataforma en Stremio, con posters y fichas completas. Elige las tuyas en el configurador.</p>
+      <div class="row-scroll">
+        ${tiles}
+      </div>
+    </section>
+
+    <section id="estrenosSection" hidden>
+      <h2>Estrenos</h2>
+      <p class="section-sub">Lo último en cines y plataformas, directo de tu catálogo TMDB.</p>
+      <div class="row-scroll" id="estrenosRow"></div>
+    </section>
+
+    <div class="grid2">
+      <div class="card">
+        <h2>Catálogos TMDB</h2>
+        <p>27 catálogos con posters y fichas completas (episodios de series incluidos): <strong>Estrenos, En cines, Tendencia, Populares, Acción, Drama</strong> y una fila por plataforma — Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+ y Crunchyroll — para películas y series.</p>
+        <p>Texto en español latino y disponibilidad de la región US por defecto; cada usuario elige idioma, región y filas en <a href="/configure">Configurar</a>.</p>
+      </div>
+      <div class="card">
+        <h2>P2P · solo 1080p a 4K</h2>
+        <p>Torrentio en español (latino + castellano) con preferencia <strong>REMUX &gt; BluRay &gt; WEB-DL</strong>, más MediaFusion y Comet opcionales. Filtro duro: nada de 720p, CAM ni resolución desconocida.</p>
+        <p>Etiquetas con chips de release: <code>🟣 4K · P2P</code> · <code>REMUX · DV · HDR10</code>. ¿Ya tienes tu Torrentio configurado? Pega tu URL y se usa tal cual.</p>
+      </div>
+      <div class="card">
+        <h2>Streams directos, sin proxy</h2>
+        <p>HLS (.m3u8) y MP4 (.mp4) verificados antes de entregarse: playlists con <code>#EXTM3U</code>, MP4 con 200/206, fuera HTML y paywalls. El addon nunca retransmite: Stremio reproduce la URL final.</p>
+      </div>
+      <div class="card">
+        <h2>Etiquetas diseñadas</h2>
+        <p>Sin nombres de proveedores ni hosts. Nombre: <code>🔵 1080p · HLS</code>. Detalle: <code>🇲🇽 Latino · 💾 1.40 GB</code> más el título. Orden por idioma y calidad, con topes por proveedor para no inundar la lista.</p>
       </div>
     </div>
 
-    <div class="card">
-      <h2>Instalar en Stremio</h2>
-      <p>Copia la URL o pulsa <strong>Instalar en Stremio</strong> directamente:</p>
-      <div id="manifestBox" class="urlbox">${escapeHtml(manifestUrl)}</div>
-      <div class="row" style="margin-top: 12px;">
-        <a class="btn" href="${escapeHtml(stremioUrl)}">Instalar en Stremio</a>
-        <button class="btn secondary" type="button" onclick="copyManifest()">Copiar URL</button>
+    <section id="estado">
+      <div class="card">
+        <h2>Estado de los scrapers</h2>
+        <p>Métricas en vivo desde <code>/health</code>: aciertos, vacíos, errores y timeouts por proveedor.</p>
+        <pre id="providerStatus">Cargando métricas…</pre>
       </div>
-    </div>
+    </section>
 
-    <div class="card">
-      <h2>Probar resolución de streams</h2>
-      <div class="grid2">
-        <div>
-          <label for="testType">Tipo</label>
-          <select id="testType">
-            <option value="movie">Película (movie)</option>
-            <option value="series">Serie / Anime (series)</option>
-          </select>
+    <section>
+      <div class="card">
+        <h2>Probar resolución de streams</h2>
+        <div class="form-grid">
+          <div>
+            <label class="field" for="testType">Tipo</label>
+            <select id="testType">
+              <option value="movie">Película (movie)</option>
+              <option value="series">Serie / Anime (series)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field" for="testId">ID (IMDb tt… o tmdb:ID[:S:E])</label>
+            <input id="testId" type="text" value="tt0137523" placeholder="Ej. tt0137523 o tmdb:550 o tt0903747:1:1" />
+          </div>
         </div>
-        <div>
-          <label for="testId">ID (IMDb tt… o tmdb:ID[:S:E])</label>
-          <input id="testId" type="text" value="tt0137523" placeholder="Ej. tt0137523 o tmdb:550 o tt0903747:1:1" />
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn btn-primary" type="button" onclick="runProbe()">Probar /debug</button>
         </div>
+        <pre id="probeOut">Pulsa "Probar /debug" para inspeccionar los streams resueltos…</pre>
       </div>
-      <div class="row" style="margin-top: 12px;">
-        <button class="btn" type="button" onclick="runProbe()">Probar /debug</button>
-      </div>
-      <pre id="probeOut">Pulsa "Probar /debug" para inspeccionar los streams resueltos…</pre>
-    </div>
+    </section>
   </div>
 
+  ${renderFooter(ADDON_VERSION)}
+
   <script>
-    async function copyManifest() {
+    async function copyManifest(btn) {
       const url = document.getElementById('manifestBox').textContent;
-      await navigator.clipboard.writeText(url);
-      alert('URL copiada: ' + url);
+      try { await navigator.clipboard.writeText(url); } catch { /* clipboard bloqueado */ }
+      if (btn) {
+        const old = btn.textContent;
+        btn.textContent = '✓ Copiada';
+        setTimeout(() => { btn.textContent = old; }, 1600);
+      }
+    }
+    async function loadStatus() {
+      const out = document.getElementById('providerStatus');
+      try {
+        const res = await fetch('/health');
+        const data = await res.json();
+        const metrics = data.metrics || {};
+        const names = Object.keys(metrics);
+        if (names.length === 0) {
+          out.textContent = 'Sin tráfico todavía. Las métricas aparecen tras la primera resolución (prueba /debug abajo).';
+          return;
+        }
+        const rows = names.map((name) => {
+          const m = metrics[name];
+          return [
+            name.padEnd(14),
+            ('ok:' + m.ok).padEnd(7),
+            ('vacío:' + m.empty).padEnd(10),
+            ('err:' + m.errors).padEnd(7),
+            ('timeout:' + m.timeouts).padEnd(11),
+            ('media:' + m.avgMs + 'ms').padEnd(14),
+            m.lastError ? ('último: ' + m.lastError) : '',
+          ].join(' ');
+        });
+        const http = data.http || {};
+        out.textContent = rows.join('\\n') + '\\n\\nHTTP: ' + (http.requests || 0) + ' peticiones, ' +
+          (http.deduped || 0) + ' deduplicadas, ' + (http.retries || 0) + ' reintentos, ' +
+          (http.aborted || 0) + ' canceladas por presupuesto.';
+      } catch (err) {
+        out.textContent = 'No se pudieron cargar las métricas: ' + err.message;
+      }
     }
     async function runProbe() {
       const type = document.getElementById('testType').value;
       const id = encodeURIComponent(document.getElementById('testId').value.trim());
       const out = document.getElementById('probeOut');
-      out.textContent = 'Resolviendo streams en los 8 proveedores activos...';
+      out.textContent = 'Resolviendo streams en los proveedores activos...';
       try {
         const res = await fetch('/debug/' + type + '/' + id + '.json');
         const data = await res.json();
         out.textContent = JSON.stringify(data, null, 2);
+        loadStatus();
       } catch (err) {
         out.textContent = 'Error: ' + err.message;
       }
     }
+    function escHtml(str) {
+      return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    async function loadEstrenos() {
+      // Solo datos reales del catálogo TMDB del addon: si no hay clave o no hay
+      // resultados, la fila permanece oculta (nada de contenido de relleno).
+      try {
+        const res = await fetch('/catalog/movie/mh-estrenos.json');
+        const data = await res.json();
+        const metas = (data.metas || []).filter((m) => m && m.poster).slice(0, 20);
+        if (metas.length === 0) return;
+        const row = document.getElementById('estrenosRow');
+        row.innerHTML = metas.map((m) => {
+          const tmdbId = String(m.id || '').replace(/^tmdb:/, '');
+          const href = 'https://www.themoviedb.org/movie/' + encodeURIComponent(tmdbId);
+          return '<a class="poster" href="' + href + '" target="_blank" rel="noopener">' +
+            '<img src="' + escHtml(m.poster) + '" alt="' + escHtml(m.name) + '" loading="lazy" />' +
+            '<div class="p-title">' + escHtml(m.name) + '</div></a>';
+        }).join('');
+        document.getElementById('estrenosSection').hidden = false;
+      } catch { /* sin catálogo: la fila no se muestra */ }
+    }
+    loadStatus();
+    loadEstrenos();
   </script>
 </body>
 </html>`;
 }
 
 export function createApp({ baseConfig = getBaseConfig() } = {}) {
+  setHttpLimits({
+    global: baseConfig.httpGlobalConcurrency,
+    perHost: baseConfig.httpHostConcurrency,
+  });
+
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', true);
+
+  // Brand assets (logo, hero background) generated for Fanpelis.
+  app.use('/assets', express.static(ASSETS_DIR, { maxAge: '1d', fallthrough: true }));
+  app.get('/favicon.ico', (req, res) => res.redirect(302, '/assets/logo-small.png'));
 
   // Stremio CORS headers on all routes
   app.use((req, res, next) => {
@@ -256,8 +306,8 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     res.json({
       ok: true,
       status: 'healthy',
-      addon: 'Master HLS',
-      version: '1.3.0',
+      addon: 'Fanpelis',
+      version: ADDON_VERSION,
       tmdbConfigured: Boolean(baseConfig.tmdbApiKey),
       directStreamsOnly: true,
       providers: {
@@ -266,10 +316,35 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         pelis182: baseConfig.enablePelis182,
         cinehdplus: baseConfig.enableCineHDPlus,
         moviemaster: baseConfig.enableMovieMaster,
-        ultrapelishd: baseConfig.enableUltraPelisHD,
         spinflix: baseConfig.enableSpinFlix,
         cuevana3: baseConfig.enableCuevana3,
+        fanpelis: baseConfig.enableFanPelis,
+        pelisforte: baseConfig.enablePelisForte,
+        areadocumental: baseConfig.enableAreaDocumental,
+        documaniatv: baseConfig.enableDocumaniaTV,
+        movienerds: baseConfig.enableMovienerds,
+        p2p: baseConfig.enableP2P,
       },
+      p2p: {
+        enabled: baseConfig.enableP2P,
+        minQuality: `${baseConfig.p2pMinQuality || 1080}p`,
+        maxQuality: '2160p (4K)',
+        language: baseConfig.p2pLanguage || 'es',
+        profile: baseConfig.p2pProfile || 'prefer',
+        spanishOnly: Boolean(baseConfig.p2pSpanishOnly),
+        torrentio: baseConfig.p2pTorrentio !== false,
+        torrentioCustomConfig: Boolean(baseConfig.torrentioConfigUrl),
+        mediafusion: Boolean(baseConfig.mediafusionUrl),
+        comet: Boolean(baseConfig.cometUrl),
+      },
+      limits: {
+        maxStreams: baseConfig.maxStreams,
+        maxStreamsPerProvider: baseConfig.maxStreamsPerProvider,
+        providerTimeoutMs: baseConfig.providerTimeoutMs,
+        verifyTimeoutMs: baseConfig.verifyTimeoutMs,
+      },
+      metrics: getProviderMetrics(),
+      http: getHttpStats(),
     });
   });
 
@@ -281,10 +356,48 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
 
   app.get('/manifest.json', (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=300');
-    res.json(buildManifest(baseConfig));
+    res.json(buildManifest(baseConfig, getPublicBaseUrl(req, baseConfig)));
   });
 
+  // Per-user configuration: /configure renders the picker; every configured
+  // install gets its own /<base64url-config>/... namespace (Stremio-style).
+  function withUserConfig(handler) {
+    return (req, res) => {
+      const user = parseUserConfig(req.params.cfg);
+      if (!user) return res.status(404).json({ error: 'Invalid configuration' });
+      req.userConfig = user;
+      return handler(req, res);
+    };
+  }
+
+  const configFor = (req) => (req.userConfig ? mergeConfig(baseConfig, req.userConfig) : baseConfig);
+
+  function handleConfigure(req, res) {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(
+      renderConfigurePage({
+        baseUrl: getPublicBaseUrl(req, baseConfig),
+        initial: req.userConfig || null,
+        hasServerTmdb: Boolean(baseConfig.tmdbApiKey),
+        version: ADDON_VERSION,
+      }),
+    );
+  }
+
+  app.get('/configure', handleConfigure);
+  app.get('/:cfg/configure', withUserConfig(handleConfigure));
+
+  app.get(
+    '/:cfg/manifest.json',
+    withUserConfig((req, res) => {
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.json(buildManifest(configFor(req), getPublicBaseUrl(req, baseConfig)));
+    }),
+  );
+
   async function handleStream(req, res, isDebug = false) {
+    const config = configFor(req);
     const target = parseStremioId(req.params.type, req.params.id);
 
     if (!target) {
@@ -295,9 +408,18 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     }
 
     try {
-      const result = await resolveAllStreams(target, baseConfig, {
+      const result = await resolveAllStreams(target, config, {
         bypassCache: isDebug && req.query.nocache === '1',
       });
+
+      if (config.logRequests && !isDebug) {
+        const providerSummary = Object.entries(result.diagnostics?.providers || {})
+          .map(([name, s]) => `${name}:${s.found}${s.timedOut ? '(timeout)' : s.error ? '(err)' : ''}`)
+          .join(' ');
+        console.log(
+          `[stream] ${target.type}/${target.rawId} -> ${result.streams.length} streams in ${result.diagnostics?.elapsedMs}ms${result.diagnostics?.cacheHit ? ' (cache)' : ''} | ${providerSummary}`,
+        );
+      }
 
       if (isDebug) {
         return res.json({
@@ -327,6 +449,59 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     handleStream(req, res, true),
   );
 
+  app.get(
+    ['/:cfg/stream/:type/:id.json', '/:cfg/stream/:type/:id'],
+    withUserConfig((req, res) => handleStream(req, res, false)),
+  );
+
+  async function handleCatalog(req, res) {
+    try {
+      const extra = parseCatalogExtra(req.params.extra);
+      const { metas } = await resolveCatalog(
+        { type: req.params.type, id: req.params.id, extra },
+        configFor(req),
+      );
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      return res.json({ metas });
+    } catch {
+      return res.json({ metas: [] });
+    }
+  }
+
+  app.get(
+    ['/catalog/:type/:id.json', '/catalog/:type/:id', '/catalog/:type/:id/:extra.json', '/catalog/:type/:id/:extra'],
+    handleCatalog,
+  );
+
+  app.get(
+    [
+      '/:cfg/catalog/:type/:id.json',
+      '/:cfg/catalog/:type/:id',
+      '/:cfg/catalog/:type/:id/:extra.json',
+      '/:cfg/catalog/:type/:id/:extra',
+    ],
+    withUserConfig(handleCatalog),
+  );
+
+  async function handleMeta(req, res) {
+    const target = parseStremioId(req.params.type, req.params.id);
+    if (!target) return res.json({ meta: null });
+    try {
+      const { meta } = await resolveTmdbMeta(target, configFor(req));
+      res.setHeader('Cache-Control', 'public, max-age=21600');
+      return res.json({ meta: meta || null });
+    } catch {
+      return res.json({ meta: null });
+    }
+  }
+
+  app.get(['/meta/:type/:id.json', '/meta/:type/:id'], handleMeta);
+
+  app.get(
+    ['/:cfg/meta/:type/:id.json', '/:cfg/meta/:type/:id'],
+    withUserConfig(handleMeta),
+  );
+
   app.use((req, res) => {
     res.status(404).json({ error: 'Not found' });
   });
@@ -340,9 +515,23 @@ const isMainModule =
 if (isMainModule) {
   const baseConfig = getBaseConfig();
   const app = createApp({ baseConfig });
-  app.listen(baseConfig.port, '0.0.0.0', () => {
+  const server = app.listen(baseConfig.port, '0.0.0.0', () => {
     console.log(
-      `[Master HLS] Stremio Addon listening on http://0.0.0.0:${baseConfig.port} (manifest: /manifest.json)`,
+      `[Fanpelis] Stremio Addon v${ADDON_VERSION} listening on http://0.0.0.0:${baseConfig.port} (manifest: /manifest.json)`,
     );
   });
+
+  // Graceful shutdown for Render deploys/restarts: stop accepting new
+  // connections and let in-flight resolutions finish (max 10s).
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Fanpelis] ${signal} received, closing server…`);
+    const force = setTimeout(() => process.exit(0), 10_000);
+    force.unref();
+    server.close(() => process.exit(0));
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }

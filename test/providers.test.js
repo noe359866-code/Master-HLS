@@ -27,7 +27,6 @@ import {
   pickSpinFlixCandidates,
   resolveSpinFlixStreams,
 } from '../src/providers/spinflix.js';
-import { formatCookieHeader, resolveUltraPelisHDStreams } from '../src/providers/ultrapelishd.js';
 import { resolveUnLimPlayStreams } from '../src/providers/unlimplay.js';
 import { rot13 } from '../src/utils/crypto.js';
 
@@ -204,7 +203,7 @@ test('resolveFlixLatamStreams resolves Embed69 dot-base64 link to MP4', async (t
 test('resolveUnLimPlayStreams supports API v1 JSON and public embed fallback', async (t) => {
   let baseUrl = '';
   const server = http.createServer((req, res) => {
-    if (req.url === '/api/v1/movie/550' && req.headers['x-api-key'] === 'ulp_demo') {
+    if (req.url === '/api/v1/movie/550' && req.headers['x-api-key'] === 'ulp_test') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -231,7 +230,7 @@ test('resolveUnLimPlayStreams supports API v1 JSON and public embed fallback', a
   // With API Key
   const apiStreams = await resolveUnLimPlayStreams(
     { type: 'movie', tmdbId: '550', imdbId: 'tt0137523' },
-    { unlimplayBaseUrl: baseUrl, unlimplayApiKey: 'ulp_demo', providerTimeoutMs: 5000 },
+    { unlimplayBaseUrl: baseUrl, unlimplayApiKey: 'ulp_test', providerTimeoutMs: 5000 },
   );
   assert.equal(apiStreams.length, 1);
   assert.equal(apiStreams[0].url, 'https://cdn.unlim.example/550/master.m3u8');
@@ -343,7 +342,7 @@ test('resolveCineHDIntermediary decodes vid payload and resolveCineHDPlusStreams
   assert.equal(streams[0].url, 'https://cdn.cinehd.example/fight/720p.m3u8');
 });
 
-test('MovieMaster resolves official iframe player API and demo catalog fallback', async (t) => {
+test('MovieMaster resolves official iframe player API and catalog search fallback', async (t) => {
   let baseUrl = '';
   let sawIframeHeader = false;
 
@@ -412,7 +411,7 @@ test('MovieMaster resolves official iframe player API and demo catalog fallback'
   // 1. Direct TMDB player endpoint (/e/movie/603)
   const movieStreams = await resolveMovieMasterStreams(
     { type: 'movie', tmdbId: '603', title: 'The Matrix', year: 1999 },
-    { moviemasterDemoUrl: baseUrl, moviemasterApiUrl: baseUrl, providerTimeoutMs: 5000 },
+    { moviemasterBaseUrl: baseUrl, moviemasterApiUrl: baseUrl, providerTimeoutMs: 5000 },
   );
   assert.equal(sawIframeHeader, true);
   assert.equal(movieStreams.length, 2);
@@ -420,79 +419,14 @@ test('MovieMaster resolves official iframe player API and demo catalog fallback'
   assert.equal(movieStreams[0].format, 'hls');
   assert.equal(movieStreams[1].format, 'mp4');
 
-  // 2. Demo catalog fallback without tmdbId -> episode page -> iframe -> /api/sources/...
+  // 2. Catalog search fallback without tmdbId -> episode page -> iframe -> /api/sources/...
   const seriesStreams = await resolveMovieMasterStreams(
     { type: 'series', title: 'Attack on Titan', season: 1, episode: 2, year: 2013 },
-    { moviemasterDemoUrl: baseUrl, moviemasterApiUrl: baseUrl, providerTimeoutMs: 5000 },
+    { moviemasterBaseUrl: baseUrl, moviemasterApiUrl: baseUrl, providerTimeoutMs: 5000 },
   );
   assert.equal(seriesStreams.length, 1);
   assert.equal(seriesStreams[0].provider, 'MovieMaster');
   assert.equal(seriesStreams[0].url, 'https://cdn.moviemaster.example/aot/s1e2.m3u8');
-});
-
-test('UltraPelisHD sends member cookies only to site pages and extracts HLS/MP4 streams', async (t) => {
-  let siteBase = '';
-  let extBase = '';
-  let siteCookieSeen = '';
-  let extCookieSeen = '';
-
-  const siteServer = http.createServer((req, res) => {
-    siteCookieSeen = req.headers.cookie || '';
-    if (!siteCookieSeen.includes('mm_member=')) {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end('<h2>Crea tu cuenta para ver este título</h2>');
-      return;
-    }
-    if (req.url.startsWith('/search?q=')) {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<a href="/movie/fight-club-1999"><h3>Fight Club</h3><span>1999</span></a>`);
-      return;
-    }
-    if (req.url === '/movie/fight-club-1999') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<iframe src="${extBase}/embed/voe1"></iframe>`);
-      return;
-    }
-    res.writeHead(404).end();
-  });
-
-  const extServer = http.createServer((req, res) => {
-    extCookieSeen = req.headers.cookie || '';
-    if (req.url === '/embed/voe1') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<script>var hls = "https://cdn.ultrapelis.example/fight/master.m3u8";</script>`);
-      return;
-    }
-    res.writeHead(404).end();
-  });
-
-  await new Promise((resolve) => siteServer.listen(0, '127.0.0.1', resolve));
-  await new Promise((resolve) => extServer.listen(0, '127.0.0.1', resolve));
-  t.after(() => {
-    siteServer.close();
-    extServer.close();
-  });
-
-  siteBase = `http://127.0.0.1:${siteServer.address().port}`;
-  extBase = `http://127.0.0.1:${extServer.address().port}`;
-
-  const defaultCookie = formatCookieHeader();
-  assert.match(defaultCookie, /mm_mk=044109deae459b51144f6108a625787a/);
-  assert.match(defaultCookie, /mm_in=1/);
-  assert.match(defaultCookie, /mm_member=9ca026a29af11039f9e4585af6cc7f53c8090b54efce24b7fcd14b6d1765e131/);
-  assert.match(defaultCookie, /mmz_g_other=1/);
-
-  const streams = await resolveUltraPelisHDStreams(
-    { type: 'movie', title: 'Fight Club', year: 1999 },
-    { ultrapelisBaseUrl: siteBase, providerTimeoutMs: 5000 },
-  );
-
-  assert.match(siteCookieSeen, /mm_member=/);
-  assert.equal(extCookieSeen, '');
-  assert.equal(streams.length, 1);
-  assert.equal(streams[0].provider, 'UltraPelisHD');
-  assert.equal(streams[0].format, 'hls');
-  assert.equal(streams[0].url, 'https://cdn.ultrapelis.example/fight/master.m3u8');
 });
 
 test('SpinFlix resolves movie and series HLS streams via LaMovieBot API', async (t) => {

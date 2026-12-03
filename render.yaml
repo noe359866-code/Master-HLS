@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: master-hls-stremio
+    name: fanpelis-stremio
     runtime: node
     plan: free
     buildCommand: npm ci --omit=dev

@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio';
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
+import { fulfilledValues, mapLimit } from '../utils/async.js';
 import { decodeCineHDVidPayload } from '../utils/crypto.js';
 import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, fetchWithTimeout, getOrigin, resolveUrl } from '../utils/http.js';
 import { detectQuality, isBlacklistedUrl, normalizeLanguage } from '../utils/stream.js';
@@ -64,7 +65,9 @@ function scoreCandidate(candidate, media) {
   }
 
   const candTitle = normalizeText(candidate.title || '');
-  const titles = [media.title, media.originalTitle, media.englishTitle].filter(Boolean).map(normalizeText);
+  const titles = [media.title, media.originalTitle, ...(Array.isArray(media.titles) ? media.titles : [])]
+    .filter(Boolean)
+    .map(normalizeText);
 
   let bestTitleScore = 0;
   for (const t of titles) {
@@ -151,7 +154,7 @@ export function parseCineHDHtmlSearch(html, baseUrl = BASE_URL) {
 
 export async function searchCineHDPlus(media, { baseUrl = BASE_URL, timeoutMs = 8000 } = {}) {
   const queries = [];
-  for (const q of [media.title, media.originalTitle, media.englishTitle]) {
+  for (const q of [media.title, media.originalTitle, ...(Array.isArray(media.titles) ? media.titles : [])]) {
     const clean = String(q || '').replace(/[:\-–—]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (clean && !queries.includes(clean)) queries.push(clean);
   }
@@ -457,19 +460,6 @@ export async function resolveCineHDIntermediary(
   return null;
 }
 
-async function mapLimit(items, limit, worker) {
-  const results = new Array(items.length);
-  let index = 0;
-  async function next() {
-    while (index < items.length) {
-      const i = index++;
-      results[i] = await worker(items[i], i);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, next));
-  return results;
-}
-
 export async function resolveCineHDPlusStreams(media, config = {}) {
   const baseUrl = String(config.cinehdBaseUrl || BASE_URL).replace(/\/+$/, '');
   const timeoutMs = config.providerTimeoutMs || 15_000;
@@ -536,5 +526,5 @@ export async function resolveCineHDPlusStreams(media, config = {}) {
     }));
   });
 
-  return extractedGroups.flat();
+  return fulfilledValues(extractedGroups);
 }

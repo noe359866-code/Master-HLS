@@ -53,9 +53,14 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
     enablePelis182: false,
     enableCineHDPlus: false,
     enableMovieMaster: false,
-    enableUltraPelisHD: false,
     enableSpinFlix: false,
     enableCuevana3: false,
+    enableFanPelis: false,
+    enablePelisForte: false,
+    enableAreaDocumental: false,
+    enableDocumaniaTV: false,
+    enableMovienerds: false,
+    enableP2P: false,
     enableUnLimPlay: true,
     verifyStreams: true,
   };
@@ -78,10 +83,13 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   assert.equal(manifestRes.status, 200);
   assert.equal(manifestRes.headers.get('access-control-allow-origin'), '*');
   const manifest = await manifestRes.json();
-  assert.equal(manifest.id, 'com.masterhls.stremio');
+  assert.equal(manifest.id, 'com.fanpelis.stremio');
+  assert.equal(manifest.name, 'Fanpelis');
+  assert.ok(manifest.logo.endsWith('/assets/logo.png'));
+  assert.ok(manifest.background.endsWith('/assets/hero.jpg'));
   assert.deepEqual(manifest.resources, ['stream']);
   assert.deepEqual(manifest.types, ['movie', 'series']);
-  assert.equal(manifest.behaviorHints.configurable, false);
+  assert.equal(manifest.behaviorHints.configurable, true);
   assert.equal(manifest.behaviorHints.configurationRequired, false);
 
   // 3. /stream/movie/tmdb:550.json verifies live HLS + MP4 and returns direct URLs (no /proxy/)
@@ -108,4 +116,83 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   const badRes = await fetch(`${addonBase}/stream/movie/kitsu:999.json`);
   assert.equal(badRes.status, 200);
   assert.deepEqual(await badRes.json(), { streams: [] });
+});
+
+test('/health exposes limits, provider metrics and HTTP stats; landing shows scraper status', async (t) => {
+  const baseConfig = {
+    ...getBaseConfig({}),
+    tmdbApiKey: '',
+    enableFlixLatam: false,
+    enableUnLimPlay: false,
+    enablePelis182: false,
+    enableCineHDPlus: false,
+    enableMovieMaster: false,
+    enableSpinFlix: false,
+    enableCuevana3: false,
+    enableFanPelis: false,
+    enablePelisForte: false,
+    enableAreaDocumental: false,
+    enableDocumaniaTV: false,
+    enableMovienerds: false,
+    enableP2P: false,
+    logRequests: false,
+  };
+  const app = createApp({ baseConfig });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.version, '1.11.0');
+  assert.equal(health.providers.fanpelis, false);
+  assert.equal(health.providers.pelisforte, false);
+  assert.equal(health.providers.areadocumental, false);
+  assert.equal(health.providers.documaniatv, false);
+  assert.ok(health.limits);
+  assert.equal(health.limits.maxStreams, 15);
+  assert.equal(health.limits.maxStreamsPerProvider, 5);
+  assert.ok(health.metrics);
+  assert.ok(health.http);
+  assert.equal(typeof health.http.requests, 'number');
+
+  const landing = await (await fetch(`${base}/`)).text();
+  assert.match(landing, /Estado de los scrapers/);
+  assert.match(landing, /providerStatus/);
+  assert.match(landing, /loadStatus/);
+  assert.match(landing, /Catálogos TMDB/);
+  assert.match(landing, /Netflix/);
+  // Provider names are no longer advertised on the landing hero.
+  assert.ok(!landing.includes('✓ FlixLatam'));
+  // Apple TV+ × Prime Video design system.
+  assert.match(landing, /00a8e1/i);
+  assert.match(landing, /Tus plataformas, en filas/);
+  assert.match(landing, /Apple TV\+/);
+  assert.match(landing, /class="nav"/);
+});
+
+test('getBaseConfig enables all 13 sources by default; manifest hides provider names', async (t) => {
+  const defaults = getBaseConfig({});
+  for (const flag of ['enableFanPelis', 'enablePelisForte', 'enableAreaDocumental', 'enableDocumaniaTV', 'enableMovienerds', 'enableP2P']) {
+    assert.equal(defaults[flag], true, `${flag} should default to true`);
+  }
+  assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
+  assert.equal(defaults.pelisforteBaseUrl, 'https://www2.pelisforte.se');
+  assert.equal(defaults.areadocumentalBaseUrl, 'https://www.area-documental.com');
+  assert.equal(defaults.documaniatvBaseUrl, 'https://www.documaniatv.com');
+  assert.equal(defaults.movienerdsBaseUrl, 'https://movienerds.site');
+
+  const app = createApp({ baseConfig: { ...defaults, tmdbApiKey: '', logRequests: false } });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const manifest = await (await fetch(`${base}/manifest.json`)).json();
+  // Provider names must NOT leak into the user-facing manifest description.
+  for (const name of ['FanPelis', 'PelisForte', 'AreaDocumental', 'DocumaniaTV', 'Movienerds', 'FlixLatam', 'Cuevana3']) {
+    assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
+  }
+  const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(Object.keys(health.providers).length, 13);
 });
