@@ -61,7 +61,7 @@ export function getBaseConfig(env = process.env) {
     enableDocumaniaTV: envBool(env.ENABLE_DOCUMANIATV, true),
     enableMovienerds: envBool(env.ENABLE_MOVIENERDS, true),
     enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, true),
-    enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
+    enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, false),
     enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),
     // P2P (torrent) sources, hard-gated to 1080p–4K in src/providers/p2p.js.
     enableP2P: envBool(env.ENABLE_P2P, true),

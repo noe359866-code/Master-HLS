@@ -177,9 +177,9 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig enables all 16 sources by default; manifest hides provider names', async (t) => {
+test('getBaseConfig lists 16 sources and leaves experimental PelisJuanita disabled', async (t) => {
   const defaults = getBaseConfig({});
-  for (const flag of ['enableFanPelis', 'enablePelisForte', 'enableAreaDocumental', 'enableDocumaniaTV', 'enableMovienerds', 'enableCineCalidad', 'enablePelisJuanita', 'enableLaMovie', 'enableP2P']) {
+  for (const flag of ['enableFanPelis', 'enablePelisForte', 'enableAreaDocumental', 'enableDocumaniaTV', 'enableMovienerds', 'enableCineCalidad', 'enableLaMovie', 'enableP2P']) {
     assert.equal(defaults[flag], true, `${flag} should default to true`);
   }
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
@@ -204,5 +204,8 @@ test('getBaseConfig enables all 16 sources by default; manifest hides provider n
   }
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(Object.keys(health.providers).length, 16);
-  for (const name of ['cinecalidad', 'pelisjuanita', 'lamovie']) assert.equal(health.providers[name], true);
+  assert.equal(health.providers.cinecalidad, true);
+  assert.equal(health.providers.lamovie, true);
+  assert.equal(health.providers.pelisjuanita, false);
+  assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '1' }).enablePelisJuanita, true);
 });

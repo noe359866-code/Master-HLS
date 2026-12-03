@@ -8,7 +8,6 @@ on:
       - 'scripts/smoke-providers.js'
       - 'scripts/compare-lamovie.js'
       - 'scripts/trace-lamovie-browser.js'
-      - 'scripts/trace-pending-catalogs.js'
       - 'scripts/trace-pelisjuanita.js'
       - 'src/providers/spanish-catalogs.js'
       - 'src/providers/cuevana3.js'
@@ -17,6 +16,11 @@ on:
       - 'src/utils/http.js'
       - 'src/utils/stream.js'
   workflow_dispatch:
+    inputs:
+      inspect_frontends:
+        description: Inspeccionar las peticiones públicas de los frontends con Chromium
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,14 +40,17 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Comparar cliente público de LaMovie con LaMovieBot
+        if: inputs.inspect_frontends
         run: node scripts/compare-lamovie.js
       - name: Observar peticiones públicas de LaMovie desde Chromium
+        if: inputs.inspect_frontends
         continue-on-error: true
         run: |
           export CHROME_PATH="$(command -v google-chrome)"
           npm install --prefix "$RUNNER_TEMP/lamovie-browser" --no-package-lock --no-save playwright-core@1.59.1
           node scripts/trace-lamovie-browser.js
       - name: Inspeccionar el catálogo público de PelisJuanita
+        if: inputs.inspect_frontends
         continue-on-error: true
         run: |
           export CHROME_PATH="$(command -v google-chrome)"

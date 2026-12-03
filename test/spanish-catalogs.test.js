@@ -94,7 +94,8 @@ test('new sources can be disabled independently and require real search metadata
   const config = getBaseConfig({ ENABLE_CINECALIDAD: '0', ENABLE_LAMOVIE: '0', PELISJUANITA_BASE_URL: 'https://fixture.test/' });
   assert.equal(config.enableCineCalidad, false);
   assert.equal(config.enableLaMovie, false);
-  assert.equal(config.enablePelisJuanita, true);
+  assert.equal(config.enablePelisJuanita, false);
+  assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '1' }).enablePelisJuanita, true);
   assert.equal(config.pelisjuanitaBaseUrl, 'https://fixture.test');
   const fetchMock = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected request'); });
   assert.deepEqual(await resolveLaMovieStreams({ type: 'movie', title: 'TMDB 123' }, config), []);
@@ -148,4 +149,14 @@ test('LaMovie uses its own JSON API for movies and the exact requested episode',
   assert.deepEqual(requests, [
     '/wp-api/v1/search', '/wp-api/v1/player', '/wp-api/v1/search', '/wp-api/v1/single/episodes/list', '/wp-api/v1/player',
   ]);
+});
+
+test('PelisJuanita does not treat a JavaScript shell as a playable result', async (t) => {
+  const { origin, requests } = await fixture(t, () => `
+    <title>Resultados de Interestelar</title><div id="root"></div>
+    <script src="/assets/site/site-signals.js"></script>
+    <script type="application/json">{"hooks":{"search.commit":[]}}</script>`);
+  const streams = await resolvePelisJuanitaStreams({ type: 'movie', title: 'Interestelar', year: 2014 }, { pelisjuanitaBaseUrl: origin });
+  assert.deepEqual(streams, []);
+  assert.deepEqual(requests, ['/', '/buscar']);
 });
