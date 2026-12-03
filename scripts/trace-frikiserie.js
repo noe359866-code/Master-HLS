@@ -2,7 +2,7 @@ import { fetchText } from '../src/utils/http.js';
 
 const origin = 'https://www.frikiserie.com';
 const url = `${origin}/assets/data/capitulos.json`;
-const response = await fetchText(url, { timeoutMs: 8000, retries: 0, maxBytes: 5_000_000 });
+const response = await fetchText(url, { timeoutMs: 8000, retries: 0, maxBytes: 25_000_000 });
 const safe = (text) => String(text ?? '').replace(/[^\w./-]/g, '').slice(0, 70);
 function report(message) { console.log(`::notice::FrikiSeries ${message}`); }
 function format(value) {
@@ -28,4 +28,8 @@ try {
     }
   }
   show(data, 'raíz');
-} catch { report(`capítulos HTTP ${response.status} bytes=${response.text.length}: sin JSON completo`); }
+} catch {
+  const beginning = response.text.slice(0, 1000);
+  const keys = [...new Set([...beginning.matchAll(/"([a-zA-Z0-9_-]{1,45})"\s*:/g)].map((match) => safe(match[1])))];
+  report(`capítulos HTTP ${response.status} bytes=${response.text.length} raíz=${beginning.trim().startsWith('[') ? 'array' : 'objeto'}; campos=${keys.join(',') || '-'}; sin JSON completo`);
+}
