@@ -56,6 +56,25 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH,
 const context = await browser.newContext({ serviceWorkers: 'block' });
 const page = await context.newPage();
 const observed = new Set();
+const jsonReports = [];
+function jsonShape(data) {
+  const seen = new Set();
+  function visit(value, path, depth) {
+    if (seen.size > 20 || depth > 4 || value == null || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      seen.add(`${path}[](${value.length})`);
+      visit(value[0], `${path}[]`, depth + 1);
+      return;
+    }
+    const keys = Object.keys(value).slice(0, 28);
+    seen.add(`${path || 'raíz'}:{${keys.map(safe).join(',')}}`);
+    for (const key of [...keys].sort((a, b) => Number(/embed|player|video|stream|source|season|episode/i.test(b)) - Number(/embed|player|video|stream|source|season|episode/i.test(a)))) {
+      visit(value[key], path ? `${path}.${safe(key)}` : safe(key), depth + 1);
+    }
+  }
+  visit(data, '', 0);
+  return [...seen].join(' ');
+}
 page.on('pageerror', (error) => {
   const category = /failed to fetch|network|module/i.test(error.message) ? 'red/módulo' : error.name;
   observed.add(`JS: ${safe(category)}`);
@@ -63,6 +82,11 @@ page.on('pageerror', (error) => {
 page.on('response', (response) => {
   const url = new URL(response.url());
   const request = response.request();
+  if (url.origin === origin && url.pathname.startsWith('/api/rest/v1/') && jsonReports.length < 8 && !/\/(cast|home|listing)$/.test(url.pathname)) {
+    const query = [...url.searchParams].map(([key, value]) => `${safe(key)}${/^(?:q|s|slug|type|kind|page|limit|season|episode|season_number|episode_number|id|tmdb_id)$/i.test(key) && /^[a-z0-9 -]{1,55}$/i.test(value) ? `=${value}` : ''}`).join(',');
+    const task = response.json().then((data) => `PelisJuanita API ${pathShape(url)} HTTP ${response.status()} claves=${query || '-'} ${jsonShape(data)}`).catch(() => `PelisJuanita API ${pathShape(url)} HTTP ${response.status()} claves=${query || '-'} sin JSON`);
+    jsonReports.push(task);
+  }
   if (['fetch', 'xhr', 'script'].includes(request.resourceType()) && observed.size < 24) {
     observed.add(`${request.resourceType()} ${request.method()} ${url.host}${url.origin === origin ? pathShape(url) : ''} HTTP ${response.status()}`);
   }
@@ -75,6 +99,9 @@ await context.route('**/*', (route) => {
     (url.origin === origin && !['image', 'media', 'font'].includes(kind)) ||
     (kind === 'script' && url.origin === frontendOrigin && (frontendScripts.has(url.href) || /\.(?:m?js)$/i.test(url.pathname)))
   );
+  if (!permitted && request.method() === 'POST' && url.origin === origin && url.pathname === '/api/state' && jsonReports.length < 8) {
+    try { jsonReports.push(Promise.resolve(`PelisJuanita POST omitido /api/state campos=${jsonShape(request.postDataJSON())}`)); } catch { /* non-JSON */ }
+  }
   if (!permitted && ['fetch', 'xhr', 'script', 'document'].includes(kind) && observed.size < 24) {
     observed.add(`omitido ${kind} ${request.method()} ${url.host}${url.origin === origin ? pathShape(url) : ''}`);
   }
@@ -91,6 +118,7 @@ async function readShape() {
 try {
   for (const url of targets) {
     observed.clear();
+    jsonReports.length = 0;
     const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 9000 }).catch(() => null);
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     const path = pathShape(new URL(url));
@@ -103,6 +131,7 @@ try {
         report(`PelisJuanita acción ${path}: ${await readShape()}`);
       }
     }
+    for (const message of await Promise.all(jsonReports)) report(message);
     report(`PelisJuanita navegador ${path} HTTP ${response?.status() || 0}: ${shape}; red=${[...observed].slice(0, 12).join(' | ') || '-'}`);
   }
 } finally {
