@@ -951,7 +951,7 @@ const HOST_RULES = [
   },
   {
     name: 'VOE',
-    re: /voe\.(?:sx|to|la|cx)|voe-?unbl|v-o-e|katherineschoolphone|audaciousdefaulthouse|richardsignfish|susanexpectcare|jilliandescribecompany|christopheruntilpoint|walterprettytheir|dianaavoidthey|lancewhosedifficult/i,
+    re: /voe\.(?:sx|to|la|cx)|\bvox\b|voe-?unbl|v-o-e|katherineschoolphone|audaciousdefaulthouse|richardsignfish|susanexpectcare|jilliandescribecompany|christopheruntilpoint|walterprettytheir|dianaavoidthey|lancewhosedifficult/i,
     fn: extractVoe,
   },
   {

@@ -1,8 +1,93 @@
 import * as cheerio from 'cheerio';
-import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
+import { extractStreamsFromEmbed } from '../extractors/hosts.js';
+import { fulfilledValues, mapLimit } from '../utils/async.js';
 import { buildTitleQueries, resolvePageStreams, scoreTitle } from '../utils/embeds.js';
+import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, getOrigin, resolveUrl } from '../utils/http.js';
+import { detectQuality, isBlacklistedUrl } from '../utils/stream.js';
+import { normalizeVideoAppUrl, resolveVideoAppPlayer } from './videoapp.js';
 
 const BASE_URL = 'https://fanpelis.to';
+const VIDEOAPP_HOST_RE = /^(?:www\.)?(?:videoapp\.(?:mov|zip|lat|org|site)|videoapi\.la)$/i;
+const UNSUPPORTED_HOST_RE = /mega\.nz|mediafire\.com|1fichier|uptobox|^magnet:/i;
+
+function normalizeFanPelisLanguage(rawLang = '') {
+  const plain = String(rawLang || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  if (/castellano|\bespana\b|\besp\b/.test(plain)) return 'CAST';
+  if (/subtitulad|\bsub\b|vose/.test(plain) && !/dual|latino/.test(plain)) return 'SUB';
+  return 'LAT';
+}
+
+function extractApiYear(post) {
+  const raw = `${post?.release_date || ''} ${post?.title || ''}`;
+  const m = raw.match(/\b(19\d{2}|20\d{2})\b/);
+  return m ? Number(m[1]) : null;
+}
+
+export function pickFanPelisApiPost(posts, meta) {
+  if (!Array.isArray(posts)) return null;
+  const allowedTypes = meta.type === 'movie' ? ['movies'] : ['tvshows', 'animes'];
+
+  let best = null;
+  let bestScore = 0;
+
+  for (const post of posts) {
+    if (!post || !post._id || !allowedTypes.includes(String(post.type || '').toLowerCase())) continue;
+
+    const cleanTitle = String(post.title || '').replace(/\s*\((?:19|20)\d{2}\)\s*$/g, '').trim();
+    const origTitle = String(post.original_title || '').trim();
+    const titleScore = Math.max(
+      cleanTitle ? scoreTitle(cleanTitle, meta) : 0,
+      origTitle ? scoreTitle(origTitle, meta) : 0,
+    );
+    if (titleScore < 55) continue;
+
+    let score = titleScore;
+    const postYear = extractApiYear(post);
+    if (meta.year && postYear) {
+      const diff = Math.abs(Number(meta.year) - postYear);
+      if (diff === 0) score += 25;
+      else if (diff >= 3) score -= 30;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = post;
+    }
+  }
+
+  return bestScore >= 60 ? best : null;
+}
+
+/**
+ * Pick matching episode entries from `/api/rest/episodes?post_id=<id>`,
+ * ordering the canonical slug first and `-2` mirror reuploads second.
+ */
+export function pickFanPelisApiEpisodes(episodes, meta) {
+  if (!Array.isArray(episodes)) return [];
+  const s = Number(meta.season);
+  const e = Number(meta.episode);
+  if (!Number.isInteger(s) || !Number.isInteger(e)) return [];
+
+  const matches = episodes.filter((ep) => {
+    if (!ep || !ep._id) return false;
+    if (Number(ep.season_number) !== s || Number(ep.episode_number) !== e) return false;
+    if (meta.tmdbId && ep.show_id && /^\d+$/.test(String(ep.show_id))) {
+      if (String(ep.show_id) !== String(meta.tmdbId)) return false;
+    }
+    return true;
+  });
+
+  return matches.sort((a, b) => {
+    const aMirror = /-\d+$/.test(String(a.slug || '').replace(new RegExp(`-episodio-${e}`), ''));
+    const bMirror = /-\d+$/.test(String(b.slug || '').replace(new RegExp(`-episodio-${e}`), ''));
+    if (aMirror !== bMirror) return aMirror ? 1 : -1;
+    return Number(a._id) - Number(b._id);
+  });
+}
 
 /** Parse FanPelis search/catalog cards into { url, title, year, type }. */
 export function parseFanPelisCards(html, baseUrl = BASE_URL) {
@@ -97,14 +182,160 @@ export function findFanPelisEpisode(html, baseUrl, season, episode) {
   return findFanPelisEpisodes(html, baseUrl, season, episode)[0] || null;
 }
 
+async function extractFanPelisEmbedStreams(embed, { baseUrl, videoappBaseUrl, timeoutMs }) {
+  const rawUrl = normalizeVideoAppUrl(embed?.url || '', videoappBaseUrl);
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl) || isBlacklistedUrl(rawUrl) || UNSUPPORTED_HOST_RE.test(rawUrl)) {
+    return [];
+  }
+
+  const language = normalizeFanPelisLanguage(embed?.lang || embed?.language);
+  const quality = detectQuality(rawUrl, embed?.quality || '');
+
+  let isVideoApp = false;
+  try {
+    isVideoApp = VIDEOAPP_HOST_RE.test(new URL(rawUrl).hostname);
+  } catch {
+    isVideoApp = false;
+  }
+
+  if (isVideoApp) {
+    const vaStreams = await resolveVideoAppPlayer(rawUrl, {
+      provider: 'FanPelis',
+      referer: `${baseUrl}/`,
+      videoappBaseUrl,
+      timeoutMs: Math.min(timeoutMs, 7500),
+    });
+    return vaStreams.map((s) => ({
+      ...s,
+      provider: 'FanPelis',
+      host: s.host || 'VideoApp',
+      language: s.language && s.language !== 'No identificado' ? s.language : language,
+      quality: s.quality || quality || '',
+    }));
+  }
+
+  const streams = await extractStreamsFromEmbed(rawUrl, {
+    language,
+    referer: `${baseUrl}/`,
+    timeoutMs: Math.min(timeoutMs, 8000),
+  });
+  return streams.map((s) => ({
+    ...s,
+    provider: 'FanPelis',
+    language: s.language || language,
+    quality: s.quality || quality || '',
+  }));
+}
+
+async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs) {
+  let activeBase = baseUrl;
+  let apiUrl = String(config.fanpelisApiUrl || `${activeBase}/api/rest`).replace(/\/+$/, '');
+  const postType = meta.type === 'movie' ? 'movies' : 'tvshows,animes';
+  const getHeaders = () => buildApiHeaders({ Referer: `${activeBase}/` });
+
+  let apiAvailable = false;
+  let matchedPost = null;
+
+  for (const query of queries) {
+    const searchUrl = `${apiUrl}/search?${new URLSearchParams({
+      query,
+      page: '1',
+      post_type: postType,
+      posts_per_page: '16',
+    })}`;
+    const res = await fetchJson(searchUrl, {
+      headers: getHeaders(),
+      timeoutMs: Math.min(timeoutMs, 6000),
+      retries: 0,
+    });
+
+    if (res.ok && res.data && typeof res.data === 'object') {
+      apiAvailable = true;
+      const redirectedOrigin = res.url ? getOrigin(res.url) : '';
+      if (!config.fanpelisApiUrl && redirectedOrigin && redirectedOrigin !== activeBase) {
+        activeBase = redirectedOrigin;
+        apiUrl = `${activeBase}/api/rest`;
+      }
+      const posts = Array.isArray(res.data?.data?.posts) ? res.data.data.posts : [];
+      const candidate = pickFanPelisApiPost(posts, meta);
+      if (candidate) {
+        matchedPost = candidate;
+        break;
+      }
+    } else if (!apiAvailable) {
+      // Endpoint `/api/rest/search` is not available on this host; fall back to HTML immediately
+      return { apiAvailable: false, streams: [] };
+    }
+  }
+
+  if (!matchedPost) return { apiAvailable, streams: [] };
+
+  let targetPostIds = [matchedPost._id];
+  if (meta.type === 'series') {
+    if (!(Number.isInteger(meta.season) && Number.isInteger(meta.episode))) {
+      return { apiAvailable, streams: [] };
+    }
+    const epUrl = `${apiUrl}/episodes?${new URLSearchParams({ post_id: String(matchedPost._id) })}`;
+    const epRes = await fetchJson(epUrl, {
+      headers: getHeaders(),
+      timeoutMs: Math.min(timeoutMs, 6500),
+      retries: 1,
+    });
+    const epList = Array.isArray(epRes.data?.data) ? epRes.data.data : [];
+    const matchedEps = pickFanPelisApiEpisodes(epList, meta);
+    if (!matchedEps.length) return { apiAvailable, streams: [] };
+    targetPostIds = matchedEps.slice(0, 2).map((ep) => ep._id);
+  }
+
+  const collectedEmbeds = [];
+  const seenEmbedUrls = new Set();
+
+  for (const postId of targetPostIds) {
+    const playerUrl = `${apiUrl}/player?${new URLSearchParams({ post_id: String(postId), _any: '1' })}`;
+    const playerRes = await fetchJson(playerUrl, {
+      headers: getHeaders(),
+      timeoutMs: Math.min(timeoutMs, 6500),
+      retries: 1,
+    });
+    const embeds = Array.isArray(playerRes.data?.data?.embeds) ? playerRes.data.data.embeds : [];
+    for (const emb of embeds) {
+      const url = String(emb?.url || '').trim();
+      if (!url || seenEmbedUrls.has(url)) continue;
+      seenEmbedUrls.add(url);
+      collectedEmbeds.push(emb);
+    }
+  }
+
+  if (!collectedEmbeds.length) return { apiAvailable, streams: [] };
+
+  const groups = await mapLimit(collectedEmbeds.slice(0, 6), 3, (emb) =>
+    extractFanPelisEmbedStreams(emb, {
+      baseUrl: activeBase,
+      videoappBaseUrl: config.videoappBaseUrl,
+      timeoutMs,
+    }),
+  );
+
+  return { apiAvailable, streams: fulfilledValues(groups) };
+}
+
 export async function resolveFanPelisStreams(meta, config = {}) {
   const baseUrl = String(config.fanpelisBaseUrl || BASE_URL).replace(/\/+$/, '');
   const timeoutMs = Math.min(config.providerTimeoutMs || 15_000, 12_000);
-  const headers = buildBrowserHeaders({ Referer: `${baseUrl}/` });
+  if (meta.type === 'series' && !(Number.isInteger(meta.season) && Number.isInteger(meta.episode))) {
+    return [];
+  }
+
   const queries = buildTitleQueries(meta, 3);
   if (!queries.length) return [];
 
-  // 1. Search and pick the best matching movie/series page.
+  // 1. Fast JSON API (`/api/rest/search` -> `/api/rest/episodes` -> `/api/rest/player`)
+  const apiResult = await resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs);
+  if (apiResult.streams.length > 0) return apiResult.streams;
+  if (apiResult.apiAvailable) return [];
+
+  // 2. HTML fallback (`/?s=...` -> card page -> episode page -> embedded players)
+  const headers = buildBrowserHeaders({ Referer: `${baseUrl}/` });
   let best = null;
   let bestScore = 0;
   for (const q of queries) {
@@ -125,17 +356,14 @@ export async function resolveFanPelisStreams(meta, config = {}) {
   }
   if (!best || bestScore < 60) return [];
 
-  // 2. For series, navigate to the requested episode page (trying mirror `-2` URLs on empty response).
   let targetUrls = [best.url];
   if (meta.type === 'series') {
-    if (!(Number.isInteger(meta.season) && Number.isInteger(meta.episode))) return [];
     const seriesRes = await fetchText(best.url, { headers, timeoutMs: Math.min(timeoutMs, 8000) });
     if (!seriesRes.ok || !seriesRes.text) return [];
     targetUrls = findFanPelisEpisodes(seriesRes.text, seriesRes.url || best.url, meta.season, meta.episode).slice(0, 2);
     if (!targetUrls.length) return [];
   }
 
-  // 3. Open the watch page and resolve every embedded player.
   for (const targetUrl of targetUrls) {
     const pageRes = await fetchText(targetUrl, {
       headers: buildBrowserHeaders({ Referer: best.url }),

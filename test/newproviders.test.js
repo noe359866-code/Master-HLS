@@ -8,7 +8,14 @@ import {
   resolvePageStreams,
   scoreTitle,
 } from '../src/utils/embeds.js';
-import { resolveFanPelisStreams, findFanPelisEpisode, parseFanPelisCards } from '../src/providers/fanpelis.js';
+import {
+  findFanPelisEpisode,
+  parseFanPelisCards,
+  pickFanPelisApiEpisodes,
+  pickFanPelisApiPost,
+  resolveFanPelisStreams,
+} from '../src/providers/fanpelis.js';
+import { normalizeVideoAppUrl } from '../src/providers/videoapp.js';
 import { resolvePelisForteStreams, parsePelisForteCards } from '../src/providers/pelisforte.js';
 import { resolveAreaDocumentalStreams, parseAreaDocumentalResults } from '../src/providers/areadocumental.js';
 import { resolveDocumaniaTVStreams, parseDocumaniaResults, documaniaVideoId } from '../src/providers/documaniatv.js';
@@ -153,6 +160,91 @@ test('resolveFanPelisStreams navigates series to the requested episode', async (
   assert.equal(streams.length, 1);
   assert.equal(streams[0].url, 'https://cdn.fan.example/batman/s1e3.mp4');
   assert.equal(streams[0].format, 'mp4');
+});
+
+test('resolveFanPelisStreams resolves via /api/rest/ JSON and upgrades videoapp.zip embeds', async (t) => {
+  assert.equal(
+    normalizeVideoAppUrl('https://videoapp.zip/e/tv/1396/1/1', 'https://videoapp.mov'),
+    'https://videoapp.mov/e/tv/1396/1/1',
+  );
+
+  const matchedPost = pickFanPelisApiPost(
+    [{ _id: 20103, title: 'Breaking Bad (2008)', original_title: 'Breaking Bad', type: 'tvshows', release_date: '2008-01-20' }],
+    { type: 'series', title: 'Breaking Bad', year: 2008 },
+  );
+  assert.equal(matchedPost?._id, 20103);
+
+  const orderedEps = pickFanPelisApiEpisodes(
+    [
+      { _id: 26786, slug: 'breaking-bad-temporada-1-episodio-1-2', show_id: '1396', season_number: 1, episode_number: 1 },
+      { _id: 26785, slug: 'breaking-bad-temporada-1-episodio-1', show_id: '1396', season_number: 1, episode_number: 1 },
+    ],
+    { season: 1, episode: 1, tmdbId: '1396' },
+  );
+  assert.deepEqual(orderedEps.map((e) => e._id), [26785, 26786]);
+
+  let base = '';
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, base || 'http://127.0.0.1');
+    const json = (data) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: false, data }));
+    };
+
+    if (u.pathname === '/api/rest/search' && u.searchParams.get('query') === 'Breaking Bad') {
+      return json({
+        posts: [
+          {
+            _id: 20103,
+            title: 'Breaking Bad (2008)',
+            original_title: 'Breaking Bad',
+            type: 'tvshows',
+            release_date: '2008-01-20',
+          },
+        ],
+      });
+    }
+    if (u.pathname === '/api/rest/episodes' && u.searchParams.get('post_id') === '20103') {
+      return json([
+        { _id: 26785, slug: 'breaking-bad-temporada-1-episodio-1', show_id: '1396', season_number: 1, episode_number: 1 },
+      ]);
+    }
+    if (u.pathname === '/api/rest/player' && u.searchParams.get('post_id') === '26785') {
+      return json({
+        embeds: [
+          { lang: 'latino', quality: 'Full HD', url: `${base}/vimeos-host/embed-1x01.html` },
+          { lang: 'castellano', quality: 'Full HD', url: 'https://videoapp.zip/e/tv/1396/1/1' },
+        ],
+        downloads: [{ url: 'magnet:?xt=urn:btih:ignored' }],
+      });
+    }
+    if (u.pathname === '/vimeos-host/embed-1x01.html') {
+      res.writeHead(200, HTML);
+      return res.end(`<script>jwplayer("p").setup({file:"https://cdn.fan.example/bb/lat-1x01.m3u8"});</script>`);
+    }
+    if (u.pathname === '/e/tv/1396/1/1') {
+      res.writeHead(200, HTML);
+      return res.end(`<video src="https://cdn.videoapp.example/bb/cast-1x01.m3u8"></video>`);
+    }
+
+    res.writeHead(404).end();
+  });
+
+  await listen(server);
+  t.after(() => server.close());
+  base = origin(server);
+
+  const streams = await resolveFanPelisStreams(
+    { type: 'series', tmdbId: '1396', title: 'Breaking Bad', year: 2008, season: 1, episode: 1 },
+    { fanpelisBaseUrl: base, videoappBaseUrl: base, providerTimeoutMs: 5000 },
+  );
+  assert.deepEqual(
+    streams.map((s) => ({ url: s.url, quality: s.quality })),
+    [
+      { url: 'https://cdn.fan.example/bb/lat-1x01.m3u8', quality: '1080p' },
+      { url: 'https://cdn.videoapp.example/bb/cast-1x01.m3u8', quality: '1080p' },
+    ],
+  );
 });
 
 /* ------------------------------ PelisForte ------------------------------ */

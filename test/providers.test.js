@@ -12,11 +12,17 @@ import {
 } from '../src/providers/cinehdplus.js';
 import {
   decodeHtmlEntities,
+  extractCuevanaServerName,
+  extractJsRedirectFromHtml,
   normalizeCuevanaLanguage,
+  parseCuevanaHtmlEpisodes,
+  parseCuevanaHtmlSearch,
   pickCuevanaPost,
   resolveCuevana3Streams,
 } from '../src/providers/cuevana3.js';
 import {
+  extractFlixLatamEpisodeUrl,
+  extractFlixLatamPlayerIframes,
   normalizeFlixLatamPlayerUrl,
   parseFlixLatamSearch,
   resolveFlixLatamStreams,
@@ -855,3 +861,284 @@ test('Pelis182 matches "- Todas las Temporadas", CineHDPlus follows 302 bridge b
   assert.equal(cuevanaInline.length, 1);
   assert.equal(cuevanaInline[0].url, 'https://cdn.cuevana.example/interstellar/master.m3u8');
 });
+
+test('FlixLatam supports div.pframe Moe/.ODDIV players, direct child iframes, /series/ prefix, and DooPlay #seasons episode links', async (t) => {
+  let base = '';
+  base = await withFixture(t, (req, res) => {
+    const u = new URL(req.url, base || 'http://127.0.0.1');
+
+    // Search returns /series/ prefix
+    if (u.pathname === '/search' && u.searchParams.get('s') === 'Serie Moe') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`
+        <div class="result-item">
+          <article>
+            <div class="title"><a href="${base}/series/serie-moe">Serie Moe</a></div>
+            <span class="year">2024</span>
+          </article>
+        </div>
+      `);
+    }
+
+    // /temporada/1/capitulo/3 returns 404 -> triggers DooPlay #seasons .se-c fallback on /series/serie-moe
+    if (u.pathname === '/series/serie-moe') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`
+        <div id="seasons">
+          <div class="se-c">
+            <div class="se-q"><span class="se-t">1</span></div>
+            <div class="se-a">
+              <ul class="episodios">
+                <li>
+                  <div class="numerando">1 - 1</div>
+                  <div class="episodiotitle"><a href="${base}/series/serie-moe#s1-e1">Ep 1 anchor</a></div>
+                </li>
+                <li>
+                  <div class="numerando">1 - 3</div>
+                  <div class="episodiotitle"><a href="${base}/episodio/serie-moe-1x3">Ep 3 custom</a></div>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      `);
+    }
+
+    // Custom episode page has two div.pframe iframes:
+    //  1) Primary /vidurl/ fails (500)
+    //  2) Secondary Moe player uses .ODDIV + go_to_playerVast (vox VOE alias)
+    //  3) Tertiary wrapper uses a direct child <iframe> (StreamWish)
+    if (u.pathname === '/episodio/serie-moe-1x3') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`
+        <iframe src="https://www.youtube.com/embed/trailer123"></iframe>
+        <div class="pframe"><iframe src="${base}/vidurl/tt7654321-1x03/"></iframe></div>
+        <div class="pframe"><iframe data-src="${base}/moe-player/1x03"></iframe></div>
+        <div class="pframe"><iframe src="${base}/direct-wrapper/1x03"></iframe></div>
+      `);
+    }
+
+    if (u.pathname === '/vidurl/tt7654321-1x03/') {
+      res.writeHead(500).end('upstream error');
+      return;
+    }
+
+    if (u.pathname === '/moe-player/1x03') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`
+        <div class="ODDIV">
+          <div class="OD_1">
+            <li onclick="go_to_playerVast('/vox-host/e/ep103', 1)"><span>vox</span></li>
+            <li onclick="go_to_playerVast('https://1fichier.com/?skip', 1)"><span>1fichier</span></li>
+          </div>
+        </div>
+      `);
+    }
+
+    if (u.pathname === '/vox-host/e/ep103') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<script>var sources = { "hls": "https://cdn.vox.example/moe/1x03.m3u8" };</script>`);
+    }
+
+    if (u.pathname === '/direct-wrapper/1x03') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<iframe src="${base}/streamwish/e/sw103"></iframe>`);
+    }
+
+    if (u.pathname === '/streamwish/e/sw103') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<script>jwplayer("v").setup({sources:[{file:"https://cdn.sw.example/moe/1x03-sw.m3u8"}]});</script>`);
+    }
+
+    res.writeHead(404).end();
+  });
+
+  // Unit checks for player iframe extraction & DooPlay episode URL extraction
+  const iframes = extractFlixLatamPlayerIframes(
+    `<iframe src="https://www.youtube.com/embed/abc"></iframe>
+     <div class="pframe"><iframe src="/moe-player/1x03"></iframe></div>
+     <div id="single_relacionados"><iframe src="/vidurl/tt0000001/"></iframe></div>`,
+    `${base}/episodio/serie-moe-1x3`,
+  );
+  assert.deepEqual(iframes, [`${base}/moe-player/1x03`]);
+
+  const seriesHtml = `
+    <div id="seasons"><div class="se-c">
+      <div class="se-q"><span class="se-t">1</span></div>
+      <div class="se-a"><ul class="episodios">
+        <li><div class="numerando">1 - 1</div><div class="episodiotitle"><a href="${base}/series/serie-moe#s1-e1">Anchor</a></div></li>
+        <li><div class="numerando">1 - 3</div><div class="episodiotitle"><a href="${base}/episodio/serie-moe-1x3">Real</a></div></li>
+      </ul></div>
+    </div></div>`;
+  assert.equal(extractFlixLatamEpisodeUrl(seriesHtml, `${base}/series/serie-moe`, 1, 1), null);
+  assert.equal(
+    extractFlixLatamEpisodeUrl(seriesHtml, `${base}/series/serie-moe`, 1, 3),
+    `${base}/episodio/serie-moe-1x3`,
+  );
+
+  const parsedSeries = parseFlixLatamSearch(
+    `<article class="item"><div class="title"><a href="${base}/series/serie-moe">Serie Moe</a></div><span>2024</span></article>`,
+    base,
+    'series',
+  );
+  assert.equal(parsedSeries.length, 1);
+  assert.equal(parsedSeries[0].url, `${base}/series/serie-moe`);
+
+  // End-to-end resolution
+  const streams = await resolveFlixLatamStreams(
+    { type: 'series', title: 'Serie Moe', year: 2024, season: 1, episode: 3 },
+    { flixlatamBaseUrl: base, providerTimeoutMs: 6000 },
+  );
+  assert.deepEqual(
+    streams.map((s) => ({ url: s.url, host: s.host })),
+    [
+      { url: 'https://cdn.vox.example/moe/1x03.m3u8', host: 'VOE' },
+      { url: 'https://cdn.sw.example/moe/1x03-sw.m3u8', host: 'StreamWish' },
+    ],
+  );
+});
+
+test('Cuevana3 handles ?server= host labels, 0-placeholder episode hints, mysync JS redirects, and WP/Ryusaki HTML fallback', async (t) => {
+  // 1. Unit checks on live FastAPI server naming + JS redirect extraction + HTML parsers
+  assert.equal(
+    extractCuevanaServerName(
+      { server: 'Online', url: 'https://cuevanas3.pro/player.php?t=abc&server=vimeos' },
+      'https://cuevanas3.pro',
+    ),
+    'Vimeos',
+  );
+  assert.equal(
+    extractCuevanaServerName(
+      { server: 'Online', url: 'https://cuevanas3.pro/player.php?t=abc&server=videoapp' },
+      'https://cuevanas3.pro',
+    ),
+    'VideoApp',
+  );
+  assert.equal(
+    extractJsRedirectFromHtml(
+      `<script>window.location.replace("https://voe.sx/e/mysync123");</script>`,
+      'https://app.mysync.mov/stream/abc',
+    ),
+    'https://voe.sx/e/mysync123',
+  );
+  assert.equal(
+    parseCuevanaHtmlSearch(
+      `<article class="tooltip-content"><h2><a href="https://cuevana.test/animes/solo-leveling">Solo Leveling</a></h2><span>2024</span></article>`,
+      'https://cuevana.test',
+    )[0]?.type,
+    'animes',
+  );
+  assert.equal(
+    parseCuevanaHtmlEpisodes(
+      `<div class="se-c"><div class="se-q"><span class="se-t">2</span></div><ul><li class="episodio"><span class="numerando">2x4</span><a href="/episodio/solo-leveling-2x4/">Ep 4</a></li></ul></div>`,
+      'https://cuevana.test/animes/solo-leveling',
+      2,
+    )[0]?.episode,
+    4,
+  );
+
+  // 2. FastAPI episode with `season: 0, episode: 0` placeholder + `?server=vimeos`
+  const fastBase = await withFixture(t, (req, res) => {
+    const u = new URL(req.url, 'http://fixture.test');
+    const json = (data) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
+    if (u.pathname === '/wp-api/v1/search') {
+      return json({ posts: [{ _id: 73, title: 'Breaking Bad (2008)', type: 'tvshows', years: [279] }] });
+    }
+    if (u.pathname === '/wp-api/v1/single/episodes/list') {
+      return json({ posts: [{ _id: 76, season_number: 1, episode_number: 1 }] });
+    }
+    if (u.pathname === '/wp-api/v1/player') {
+      return json({
+        embeds: [
+          {
+            server: 'Online',
+            quality: 'Full HD',
+            lang: 'latino',
+            season: 0,
+            episode: 0,
+            url: `${fastBase}/player.php?t=tok1&server=vimeos`,
+          },
+        ],
+      });
+    }
+    if (u.pathname === '/player.php') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<script>jwplayer("p").setup({file:"https://cdn.vimeos.example/bb/1x01.m3u8"});</script>`);
+    }
+    res.writeHead(404).end();
+  });
+
+  const fastStreams = await resolveCuevana3Streams(
+    { type: 'series', title: 'Breaking Bad', year: 2008, season: 1, episode: 1 },
+    { cuevana3BaseUrl: fastBase, providerTimeoutMs: 5000 },
+  );
+  assert.equal(fastStreams.length, 1);
+  assert.equal(fastStreams[0].host, 'Vimeos');
+  assert.equal(fastStreams[0].quality, '1080p');
+  assert.equal(fastStreams[0].url, 'https://cdn.vimeos.example/bb/1x01.m3u8');
+
+  // 3. WordPress + Ryusaki Sync + app.mysync.mov JS-redirect fallback when /wp-api/v1 returns 404
+  let wpBase = '';
+  let sawNonce = '';
+  wpBase = await withFixture(t, async (req, res) => {
+    const u = new URL(req.url, wpBase || 'http://127.0.0.1');
+    if (u.pathname.startsWith('/wp-api/v1/')) {
+      return res.writeHead(404).end();
+    }
+    if (u.pathname === '/' && u.searchParams.get('s') === 'Dandadan') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`
+        <article class="tooltip-content">
+          <h2><a href="${wpBase}/animes/dandadan/">Dandadan</a></h2>
+          <span>2024</span>
+        </article>
+      `);
+    }
+    if (u.pathname === '/animes/dandadan/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`
+        <div id="season-wrapper" data-post-id="901"></div>
+        <div id="player-wrapper" data-id="240411"></div>
+        <script>window.wpApiSettings = {"root":"/wp-json/","nonce":"nonce_abc_123"};</script>
+      `);
+    }
+    if (u.pathname === '/wp-json/cuevana/v1/get-season-episodes') {
+      sawNonce = String(req.headers['x-wp-nonce'] || '');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ season: 1, episodes: [{ snum: 1, enum: 2, name: 'Ep 2' }] }));
+    }
+    if (u.pathname === '/animes/dandadan/temporada-1/episodio-2/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`
+        <div id="player-wrapper" data-id="240411"></div>
+        <button data-server-id="srv-voe" data-server-name="voe" data-lang="Subtitulado">VOE</button>
+        <script>window.wpApiSettings = {"nonce":"nonce_ep_456"};</script>
+      `);
+    }
+    if (u.pathname === '/wp-json/ryusaki-sync/v1/request-stream' && req.method === 'POST') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ success: true, streamUrl: `${wpBase}/app.mysync.mov/stream/tok99` }));
+    }
+    if (u.pathname === '/app.mysync.mov/stream/tok99') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<script>window.location.replace("${wpBase}/voe-host/e/ddd1x02");</script>`);
+    }
+    if (u.pathname === '/voe-host/e/ddd1x02') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<script>var sources = {"hls": "https://cdn.ryusaki.example/ddd/1x02.m3u8"};</script>`);
+    }
+    res.writeHead(404).end();
+  });
+
+  const ryuStreams = await resolveCuevana3Streams(
+    { type: 'series', title: 'Dandadan', year: 2024, season: 1, episode: 2 },
+    { cuevana3BaseUrl: wpBase, providerTimeoutMs: 6000 },
+  );
+  assert.equal(sawNonce, 'nonce_abc_123');
+  assert.equal(ryuStreams.length, 1);
+  assert.equal(ryuStreams[0].provider, 'Cuevana3');
+  assert.equal(ryuStreams[0].host, 'VOE');
+  assert.equal(ryuStreams[0].url, 'https://cdn.ryusaki.example/ddd/1x02.m3u8');
+});
+
+
