@@ -32,8 +32,11 @@ jobs:
         if: matrix.node == 22
         run: |
           docker build -t fanpelis-ci .
-          container=$(docker run --detach --rm --publish 127.0.0.1::7000 fanpelis-ci)
+          container=$(docker run --detach --publish 127.0.0.1::7000 fanpelis-ci)
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
           base="http://$(docker port "$container" 7000/tcp)"
-          curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 "$base/health" >/dev/null
+          if ! curl --fail --silent --show-error --noproxy '*' --max-time 3 --retry 12 --retry-all-errors --retry-delay 1 "$base/health" >/dev/null; then
+            echo "::error::Container did not become ready at $base: $(docker logs "$container" 2>&1 | tail -n 8 | tr '\n' ' ')"
+            exit 1
+          fi
           BRANDING_BASE_URL="$base" node --test test/branding.test.js
