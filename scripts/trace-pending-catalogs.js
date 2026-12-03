@@ -1,0 +1,81 @@
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import * as cheerio from 'cheerio';
+import { fetchText, resolveUrl } from '../src/utils/http.js';
+
+const titlePattern = /interstellar|interestelar|inception|el[- ]origen/i;
+const safe = (part) => /^[a-z0-9_.-]{1,90}$/i.test(part) ? part : '-';
+function report(message) {
+  console.log(`::notice::${message.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`);
+}
+function inspect(html, pageUrl) {
+  const $ = cheerio.load(html || '');
+  const origin = new URL(pageUrl).origin;
+  const matches = new Map();
+  const cardShapes = new Set();
+  $('a[href]').each((_, el) => {
+    const href = resolveUrl(pageUrl, $(el).attr('href'));
+    if (!href) return;
+    const url = new URL(href);
+    if (url.origin !== origin || url.pathname === '/' || !titlePattern.test([url.pathname, $(el).text(), $(el).attr('title'), $(el).find('img').first().attr('alt')].join(' '))) return;
+    matches.set(url.pathname, url.href);
+    cardShapes.add($(el).closest('article, li, .item, .result-item').get(0)?.tagName || $(el).parent().get(0)?.tagName || 'a');
+  });
+  const hostOf = (raw) => {
+    const url = resolveUrl(pageUrl, raw);
+    return url ? new URL(url).hostname : '';
+  };
+  const frameHosts = [...new Set($('iframe').map((_, el) => hostOf($(el).attr('data-src') || $(el).attr('src'))).get().filter(Boolean))];
+  const playerAttrs = [...new Set($('button, iframe, li, a').toArray().flatMap((el) => Object.keys(el.attribs || {}).filter((key) => /^data-(?:embed|player|post|type|nume|url|src|server|id|link|idp|option)[a-z0-9-]*$/i.test(key))))];
+  const paths = [...matches.keys()].slice(0, 6).map((path) => path.split('/').map((part) => part ? safe(part) : '').join('/'));
+  return { matches, shape: `enlaces=${$('a[href]').length}; fichas=${paths.join(',') || '-'}; tarjetas=${[...cardShapes].slice(0, 5).join(',') || '-'}; iframes=${$('iframe').length}; hosts=${frameHosts.slice(0, 5).join(',') || '-'}; atributos=${playerAttrs.slice(0, 10).join(',') || '-'}; video=${$('video,source').length}; options=${$('.dooplay_player_option, .player-option, #playeroptions').length}; scripts=${$('script[src]').length}` };
+}
+
+for (const query of ['Interstellar', 'Interestelar']) {
+  const url = `https://www.cinecalidad.am/?s=${query}`;
+  const search = await fetchText(url, { timeoutMs: 7500, retries: 0 });
+  const observation = inspect(search.text, search.url || url);
+  report(`CineCalidad HTTP: ${query} ${search.status}; ${observation.shape}`);
+  const first = [...observation.matches.values()].slice(0, 2);
+  for (const detail of first) {
+    const page = await fetchText(detail, { timeoutMs: 6500, retries: 0 });
+    report(`CineCalidad ficha HTTP ${page.status} ${new URL(detail).pathname.split('/').filter(Boolean).map(safe).join('/')}; ${inspect(page.text, page.url || detail).shape}`);
+  }
+  if (first.length) break;
+}
+
+const require = createRequire(join(process.env.RUNNER_TEMP, 'lamovie-browser', 'package.json'));
+const { chromium } = require('playwright-core');
+const origin = 'https://pelisjuanita.org';
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
+const context = await browser.newContext({ serviceWorkers: 'block' });
+const page = await context.newPage();
+const observed = new Set();
+await context.route('**/*', (route) => {
+  const request = route.request();
+  const url = new URL(request.url());
+  if (['fetch', 'xhr'].includes(request.resourceType()) && observed.size < 22) {
+    const path = url.origin === origin ? url.pathname.split('/').slice(0, 5).map((part) => part ? safe(part) : '').join('/') : '';
+    const keys = url.origin === origin ? [...url.searchParams.keys()].slice(0, 6).map(safe).join(',') : '';
+    observed.add(`${request.method()} ${url.host}${path}; claves=${keys || '-'}`);
+  }
+  return url.origin === origin && ['GET', 'HEAD'].includes(request.method()) && !['image', 'media', 'font'].includes(request.resourceType()) ? route.continue() : route.abort();
+});
+try {
+  for (const path of ['/', '/buscar?q=Interstellar', '/buscar?q=Interestelar']) {
+    const res = await page.goto(origin + path, { waitUntil: 'domcontentloaded', timeout: 9500 }).catch(() => null);
+    await page.waitForLoadState('networkidle', { timeout: 3500 }).catch(() => {});
+    const info = inspect(await page.content(), page.url());
+    report(`PelisJuanita Chromium ${path === '/' ? 'portada' : path.includes('Interstellar') ? 'Interstellar' : 'Interestelar'} HTTP ${res?.status() ?? '-'}: ${info.shape}`);
+    const detail = [...info.matches.values()].find((url) => new URL(url).pathname !== '/buscar');
+    if (detail) {
+      const response = await page.goto(detail, { waitUntil: 'domcontentloaded', timeout: 9500 }).catch(() => null);
+      await page.waitForLoadState('networkidle', { timeout: 3500 }).catch(() => {});
+      report(`PelisJuanita ficha HTTP ${response?.status() ?? '-'}: ${inspect(await page.content(), page.url()).shape}`);
+      break;
+    }
+  }
+  for (const request of observed) report(`PelisJuanita Chromium: ${request}`);
+} finally {
+  await browser.close();
+}

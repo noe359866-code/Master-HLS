@@ -8,6 +8,7 @@ on:
       - 'scripts/smoke-providers.js'
       - 'scripts/compare-lamovie.js'
       - 'scripts/trace-lamovie-browser.js'
+      - 'scripts/trace-pending-catalogs.js'
       - 'src/providers/spanish-catalogs.js'
       - 'src/providers/cuevana3.js'
       - 'src/providers/lamovie.js'
@@ -41,5 +42,10 @@ jobs:
           export CHROME_PATH="$(command -v google-chrome)"
           npm install --prefix "$RUNNER_TEMP/lamovie-browser" --no-package-lock --no-save playwright-core@1.59.1
           node scripts/trace-lamovie-browser.js
+      - name: Inspeccionar búsqueda y fichas de CineCalidad y PelisJuanita
+        continue-on-error: true
+        run: |
+          export CHROME_PATH="$(command -v google-chrome)"
+          node scripts/trace-pending-catalogs.js
       - name: Consultar proveedores sin credenciales
         run: node scripts/smoke-providers.js
