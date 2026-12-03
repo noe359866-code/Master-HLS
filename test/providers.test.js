@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import test from 'node:test';
 import { parseStremioId } from '../src/config.js';
@@ -15,7 +16,11 @@ import {
   pickCuevanaPost,
   resolveCuevana3Streams,
 } from '../src/providers/cuevana3.js';
-import { resolveFlixLatamStreams } from '../src/providers/flixlatam.js';
+import {
+  normalizeFlixLatamPlayerUrl,
+  parseFlixLatamSearch,
+  resolveFlixLatamStreams,
+} from '../src/providers/flixlatam.js';
 import {
   extractFromMovieMasterPlayerText,
   parseMovieMasterSearch,
@@ -27,7 +32,6 @@ import {
   pickSpinFlixCandidates,
   resolveSpinFlixStreams,
 } from '../src/providers/spinflix.js';
-import { resolveUnLimPlayStreams } from '../src/providers/unlimplay.js';
 import { rot13 } from '../src/utils/crypto.js';
 
 test('parseStremioId handles IMDb, TMDB, and rejects unsupported prefixes', () => {
@@ -198,50 +202,6 @@ test('resolveFlixLatamStreams resolves Embed69 dot-base64 link to MP4', async (t
   assert.equal(streams[0].provider, 'FlixLatam');
   assert.equal(streams[0].format, 'mp4');
   assert.equal(streams[0].url, 'https://cdn.mixdrop.example/movie.mp4');
-});
-
-test('resolveUnLimPlayStreams supports API v1 JSON and public embed fallback', async (t) => {
-  let baseUrl = '';
-  const server = http.createServer((req, res) => {
-    if (req.url === '/api/v1/movie/550' && req.headers['x-api-key'] === 'ulp_test') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          sources: [
-            { server: 'StreamWish', lang: 'latino', type: 'hls', url: 'https://cdn.unlim.example/550/master.m3u8' },
-            { server: 'IframeOnly', lang: 'latino', type: 'iframe', url: 'https://example.com/embed.html' },
-          ],
-        }),
-      );
-      return;
-    }
-    if (req.url === '/f/embed/movie/550') {
-      res.writeHead(200, { 'Content-Type': 'text/html' });
-      res.end(`<script>var hls = "https://cdn.unlim.example/public/index.m3u8";</script>`);
-      return;
-    }
-    res.writeHead(404).end();
-  });
-
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
-  baseUrl = `http://127.0.0.1:${server.address().port}`;
-
-  // With API Key
-  const apiStreams = await resolveUnLimPlayStreams(
-    { type: 'movie', tmdbId: '550', imdbId: 'tt0137523' },
-    { unlimplayBaseUrl: baseUrl, unlimplayApiKey: 'ulp_test', providerTimeoutMs: 5000 },
-  );
-  assert.equal(apiStreams.length, 1);
-  assert.equal(apiStreams[0].url, 'https://cdn.unlim.example/550/master.m3u8');
-
-  // Public embed fallback
-  const pubStreams = await resolveUnLimPlayStreams(
-    { type: 'movie', tmdbId: '550' },
-    { unlimplayBaseUrl: baseUrl, unlimplayApiKey: '', providerTimeoutMs: 5000 },
-  );
-  assert.equal(pubStreams.length, 1);
-  assert.equal(pubStreams[0].url, 'https://cdn.unlim.example/public/index.m3u8');
 });
 
 test('CineHDPlus parsers handle quick-search JSON, episodes, and server tabs', () => {
@@ -625,7 +585,7 @@ test('FlixLatam title fallback follows the link for the exact season and episode
     { flixlatamBaseUrl: `${base}/`, providerTimeoutMs: 5000 },
   );
   assert.deepEqual(streams.map((stream) => stream.url), ['https://cdn.fixture.test/s02e01.mp4']);
-  assert.deepEqual(requests, ['/', '/buscar/', '/serie/serie-de-prueba/temporada/2/capitulo/1', '/vidurl/tt0199999-2x01/']);
+  assert.deepEqual(requests, ['/search', '/', '/buscar/', '/serie/serie-de-prueba/temporada/2/capitulo/1', '/vidurl/tt0199999-2x01/']);
   assert.equal(playerReferer, `${base}/serie/serie-de-prueba/temporada/2/capitulo/1`);
 });
 
@@ -690,4 +650,208 @@ test('SpinFlix does not return blocked URLs through either fallback', async (t) 
   const streams = await resolveSpinFlixStreams({ type: 'movie', title: 'Prueba' }, { spinflixApiUrl: base });
   assert.deepEqual(streams.map((stream) => stream.url), [good]);
   assert.equal(fallbackHits, 1);
+});
+
+test('FlixLatam solves Anubis challenge, decrypts LINK_CHALLENGE+LINK_SALT and matches /search?s= anime/hash slugs', async (t) => {
+  const linkChallenge = 'flx_chal';
+  const linkSalt = 'flx_salt';
+  const aesKey = crypto.createHash('sha256').update(`${linkChallenge}${linkSalt}`, 'utf8').digest();
+
+  let base = '';
+  let passedAnubis = false;
+  base = await withFixture(t, (req, res) => {
+    const u = new URL(req.url, base || 'http://127.0.0.1');
+
+    if (u.pathname === '/.within.website/x/cmd/anubis/api/pass-challenge') {
+      passedAnubis = true;
+      res.writeHead(302, {
+        'Set-Cookie': 'within.website-x-cmd-anubis-auth=ok_token; Path=/',
+        Location: u.searchParams.get('redir') || '/',
+      });
+      return res.end();
+    }
+
+    if (u.pathname === '/vidurl/tt9419884/') {
+      const cookie = String(req.headers.cookie || '');
+      if (!cookie.includes('within.website-x-cmd-anubis-auth=ok_token')) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end(
+          `<script id="anubis_challenge">{"challenge":{"id":"anb1","randomData":"flixseed","difficulty":1}}</script>`,
+        );
+      }
+      const iv = crypto.randomBytes(16);
+      const cipher = crypto.createCipheriv('aes-256-cbc', aesKey, iv);
+      const enc = Buffer.concat([iv, cipher.update(`${base}/mivalyo/embed/str`, 'utf8'), cipher.final()]).toString('base64');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`
+        <script>
+          const LINK_CHALLENGE = '${linkChallenge}';
+          const LINK_SALT = '${linkSalt}';
+          let dataLink = [{"video_language":"LAT","sortedEmbeds":[{"servername":"vidhide","link":"${enc}"}]}];
+        </script>
+      `);
+    }
+
+    if (u.pathname === '/mivalyo/embed/str') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<script>var links = {"hls4":"${base}/cdn/drstrange.m3u8"};</script>`);
+    }
+
+    if (u.pathname === '/search' && u.searchParams.get('s') === 'Charlotte') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`
+        <article class="item">
+          <div class="poster"><a href="${base}/anime/charlotte-lpTgwO#s1-e1"><img alt="Ver Charlotte online"></a></div>
+          <div class="data"><h2><a href="${base}/anime/charlotte-lpTgwO#s1-e1">Charlotte</a></h2><span>2015</span></div>
+        </article>
+      `);
+    }
+
+    if (u.pathname === '/anime/charlotte-lpTgwO/temporada/1/capitulo/2') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<iframe src="${base}/vidurl/tt4742882-1x02/"></iframe>`);
+    }
+
+    if (u.pathname === '/vidurl/tt4742882-1x02/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<video src="${base}/cdn/charlotte-1x02.mp4"></video>`);
+    }
+
+    res.writeHead(404).end();
+  });
+
+  assert.equal(
+    normalizeFlixLatamPlayerUrl('https://xupalace.org/embed.php?customid=tt1234567-1x01', base),
+    'https://embed69.org/f/tt1234567-1x01/',
+  );
+  const parsed = parseFlixLatamSearch(
+    `<article class="item"><h2><a href="${base}/anime/charlotte-lpTgwO#s1-e1">Charlotte</a></h2><span>2015</span></article>`,
+    base,
+    'series',
+  );
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].url, `${base}/anime/charlotte-lpTgwO`);
+  assert.equal(parsed[0].year, 2015);
+
+  // 1. Movie via /vidurl/tt9419884/ protected by Anubis + LINK_CHALLENGE/LINK_SALT
+  const movieStreams = await resolveFlixLatamStreams(
+    { type: 'movie', imdbId: 'tt9419884', title: 'Doctor Strange en el multiverso de la locura', year: 2022 },
+    { flixlatamBaseUrl: base, providerTimeoutMs: 6000 },
+  );
+  assert.equal(passedAnubis, true);
+  assert.equal(movieStreams.length, 1);
+  assert.equal(movieStreams[0].url, `${base}/cdn/drstrange.m3u8`);
+  assert.equal(movieStreams[0].host, 'VidHide');
+
+  // 2. Anime/series fallback via /search?s=Charlotte -> /anime/charlotte-lpTgwO/temporada/1/capitulo/2
+  const animeStreams = await resolveFlixLatamStreams(
+    { type: 'series', title: 'Charlotte', year: 2015, season: 1, episode: 2 },
+    { flixlatamBaseUrl: base, providerTimeoutMs: 6000 },
+  );
+  assert.equal(animeStreams.length, 1);
+  assert.equal(animeStreams[0].url, `${base}/cdn/charlotte-1x02.mp4`);
+});
+
+test('Pelis182 matches "- Todas las Temporadas", CineHDPlus follows 302 bridge blogs, and Cuevana3 resolves inline player.php', async (t) => {
+  // 1. Pelis182 complete-series suffix ("Breaking Bad - Todas las Temporadas")
+  const p182Cards = parseCatalogCards(
+    `<section class="catalog-shell">
+      <article class="p182-card">
+        <a href="https://pelis182.net/breaking-bad-todas-las-temporadas/">
+          <span class="p182-card__badge">SERIE</span>
+          <h3>Breaking Bad - Todas las Temporadas</h3>
+          <div class="p182-card__meta"><span>0</span></div>
+        </a>
+      </article>
+    </section>`,
+    'https://pelis182.net',
+  );
+  assert.equal(p182Cards.length, 1);
+  assert.equal(p182Cards[0].isSeries, true);
+  assert.equal(p182Cards[0].seasonNum, null);
+
+  let base = '';
+  base = await withFixture(t, (req, res) => {
+    const u = new URL(req.url, base || 'http://127.0.0.1');
+    // Pelis182 complete series
+    if (u.pathname === '/' && u.searchParams.get('s')?.toLowerCase().includes('breaking bad')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<section class="catalog-shell"><article class="p182-card"><a href="${base}/breaking-bad-todas-las-temporadas/"><span class="p182-card__badge">SERIE</span><h3>Breaking Bad - Todas las Temporadas</h3></a></article></section>`);
+    }
+    if (u.pathname === '/breaking-bad-todas-las-temporadas/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<article class="watch-page"><h1 class="watch-title">Breaking Bad - Todas las Temporadas</h1><section id="p182-theater"><div class="server-row episode-row"><button class="server-button" data-iframe='&lt;iframe src="${base}/paulinito/bb-2x03"&gt;&lt;/iframe&gt;'>T2X3</button></div></section></article>`);
+    }
+    if (u.pathname === '/paulinito/bb-2x03') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<script>sources: [{"file":"https://cdn.9bg.net/bb/2x03.m3u8","type":"application/x-mpegURL"}]</script>`);
+    }
+
+    // CineHDPlus 302 -> non-embed bridge blog article -> vid payload -> real embed
+    if (u.pathname === '/ir/goto.php') {
+      res.writeHead(302, { Location: `${base}/que-es-una-hipoteca/` });
+      return res.end();
+    }
+    if (u.pathname === '/que-es-una-hipoteca/') {
+      const vid = Buffer.from(rot13(`${base}/voe/e/realvid`), 'utf8').toString('base64');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<form><input type="hidden" name="vid" value="${vid}"></form>`);
+    }
+
+    // Cuevana3 inline player.php (no child <iframe>) + original_title match
+    if (u.pathname === '/wp-api/v1/search') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(
+        JSON.stringify({
+          data: {
+            posts: [
+              {
+                _id: '27675',
+                title: 'Interestelar (2014)',
+                original_title: 'Interstellar',
+                type: 'movies',
+                release_date: '2014-11-05',
+              },
+            ],
+          },
+        }),
+      );
+    }
+    if (u.pathname === '/wp-api/v1/player' && u.searchParams.get('postId') === '27675') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(
+        JSON.stringify({
+          data: {
+            embeds: [{ server: 'vimeos', language: 'Latino', url: `${base}/player.php?t=tok&server=vimeos` }],
+          },
+        }),
+      );
+    }
+    if (u.pathname === '/player.php') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<script>jwplayer("p").setup({file:"https://cdn.cuevana.example/interstellar/master.m3u8"});</script>`);
+    }
+
+    res.writeHead(404).end();
+  });
+
+  const bbStreams = await resolvePelis182Streams(
+    { type: 'series', titles: ['Breaking Bad'], season: 2, episode: 3 },
+    { pelis182BaseUrl: base, providerTimeoutMs: 5000 },
+  );
+  assert.equal(bbStreams.length, 1);
+  assert.equal(bbStreams[0].url, 'https://cdn.9bg.net/bb/2x03.m3u8');
+
+  const bridged = await resolveCineHDIntermediary(`${base}/ir/goto.php?h=abc`, {
+    referer: `${base}/pelicula-1/test/`,
+    timeoutMs: 3000,
+  });
+  assert.equal(bridged, `${base}/voe/e/realvid`);
+
+  const cuevanaInline = await resolveCuevana3Streams(
+    { type: 'movie', title: 'Interstellar', year: 2014 },
+    { cuevana3BaseUrl: base, providerTimeoutMs: 5000 },
+  );
+  assert.equal(cuevanaInline.length, 1);
+  assert.equal(cuevanaInline[0].url, 'https://cdn.cuevana.example/interstellar/master.m3u8');
 });

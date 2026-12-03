@@ -23,7 +23,10 @@ export function parsePelisForteCards(html, baseUrl = BASE_URL) {
       $(el).text().trim();
     if (!title) return;
 
-    const yearMatch = `${title} ${$(el).text()} ${card.text()} ${href}`.match(/\b(19\d{2}|20\d{2})\b/);
+    const yearSource = `${title} ${href} ${$(el).text()} ${card.text()}`;
+    const yearMatch =
+      yearSource.match(/\b(19\d{2}|20\d{2})\b/) ||
+      yearSource.match(/(?:^|\D)(19\d{2}|20[0-3]\d)(?=\D|$)/);
     results.push({
       url: href,
       title: title

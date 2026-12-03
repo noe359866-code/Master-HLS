@@ -1,6 +1,8 @@
 import * as cheerio from 'cheerio';
+import { remainingBudgetMs } from '../utils/context.js';
 import { buildTitleQueries, resolvePageStreams, scoreTitle } from '../utils/embeds.js';
 import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
+import { resolveWpApiStreams } from './cuevana3.js';
 
 // These adapters use public, server-rendered catalog and player pages. No
 // private API endpoints or provider-specific player protocols are assumed.
@@ -29,8 +31,12 @@ function pickDetail(html, pageUrl, media, { detailPath, matchSlug }) {
     if (type !== media.type) return;
 
     const card = anchor.closest('article, .item, .result-item, .search-result, li');
+    const firstBlock = anchor.children('div, span, p').first().text().trim();
     const rawTitle = anchor.find('h1, h2, h3, h4, h5, h6, .title, .entry-title').first().text().trim()
-      || anchor.attr('title')?.trim() || anchor.find('img[alt]').first().attr('alt')?.trim() || anchor.text().trim();
+      || anchor.attr('title')?.trim()
+      || anchor.find('img[alt]').first().attr('alt')?.trim()
+      || (firstBlock && firstBlock.length <= 120 ? firstBlock : '')
+      || anchor.text().trim();
     const title = rawTitle
       .replace(/^ver\s+/i, '').replace(/\s+online$/i, '').replace(/\s+\(?(?:19|20)\d{2}\)?$/i, '').trim();
     // Some catalog links wrap the entire card, including the synopsis, so
@@ -134,8 +140,32 @@ function catalogResolver(provider, baseKey, defaultBase, { detailPath = DETAIL_P
   };
 }
 
-export const resolveCineCalidadStreams = catalogResolver('CineCalidad', 'cinecalidadBaseUrl', 'https://www.cinecalidad.am', {
-  detailPath: /^\/(ver-pelicula|peliculas?|movies?|series?)\/([^/]+)\/?$/i,
+export const resolveCineCalidadHtmlStreams = catalogResolver('CineCalidad', 'cinecalidadBaseUrl', 'https://www.cinecalidad.am', {
+  detailPath: /^\/(ver-pelicula|ver-serie|peliculas?|movies?|series?)\/([^/]+)\/?$/i,
   matchSlug: true,
 });
+
+export async function resolveCineCalidadStreams(media, config = {}, { observe } = {}) {
+  const configuredBase = String(config.cinecalidadBaseUrl || 'https://www.cinecalidad.am').replace(/\/+$/, '');
+  const isOfficialCineCalidadHost = /^https?:\/\/(?:www\.)?cinecalidad\.(?:am|org|gg|lat|so|ms)$/i.test(configuredBase);
+  const apiUrl = String(config.cinecalidadApiUrl || '').trim();
+
+  if (apiUrl || isOfficialCineCalidadHost) {
+    const wpBase = /^https?:\/\/(?:www\.)?cinecalidad\.org$/i.test(configuredBase)
+      ? configuredBase
+      : 'https://cinecalidad.org';
+    const streams = await resolveWpApiStreams(media, {
+      baseUrl: wpBase,
+      apiUrl: apiUrl || `${wpBase}/wp-api/v1`,
+      provider: 'CineCalidad',
+      timeoutMs: config.providerTimeoutMs,
+      observe,
+    });
+    if (streams.length || remainingBudgetMs() < 1500) return streams;
+    if (/^https?:\/\/(?:www\.)?cinecalidad\.org$/i.test(configuredBase)) return [];
+  }
+
+  return resolveCineCalidadHtmlStreams(media, config, { observe });
+}
+
 export const resolveLaMovieHtmlStreams = catalogResolver('LaMovie', 'lamovieBaseUrl', 'https://lamovie.org');

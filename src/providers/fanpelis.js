@@ -10,11 +10,11 @@ export function parseFanPelisCards(html, baseUrl = BASE_URL) {
   const results = [];
   const seen = new Set();
 
-  $('a[href*="peliculas/"], a[href*="series/"]').each((_, el) => {
+  $('a[href*="peliculas/"], a[href*="series/"], a[href*="animes/"]').each((_, el) => {
     const href = resolveUrl(baseUrl, $(el).attr('href') || '');
     if (!href || seen.has(href)) return;
     const path = new URL(href).pathname;
-    const kind = path.match(/^\/(peliculas|series)\/[^/]+\/?$/i)?.[1];
+    const kind = path.match(/^\/(peliculas|series|animes)\/[^/]+\/?$/i)?.[1];
     if (!kind) return;
 
     const card = $(el).closest('article, .card, li, div');
@@ -27,7 +27,7 @@ export function parseFanPelisCards(html, baseUrl = BASE_URL) {
     seen.add(href);
 
     const yearMatch = `${title} ${$(el).text()} ${card.text()} ${href}`.match(/\b(19\d{2}|20\d{2})\b/);
-    const type = kind.toLowerCase() === 'series' ? 'series' : 'movie';
+    const type = kind.toLowerCase() === 'peliculas' ? 'movie' : 'series';
     results.push({
       url: href,
       title: title.replace(/\s*\(\d{4}\)\s*$/, '').trim(),
@@ -51,45 +51,57 @@ function scoreCard(card, meta) {
   return score;
 }
 
-/** Find the matching episode link on a series page for season/episode. */
-export function findFanPelisEpisode(html, baseUrl, season, episode) {
+/** Find all matching episode links (including `-2` reuploads) on a series page for season/episode. */
+export function findFanPelisEpisodes(html, baseUrl, season, episode) {
   const s = Number(season);
   const e = Number(episode);
-  if (season == null || !Number.isInteger(s) || !Number.isInteger(e) || s < 0 || e < 1) return null;
+  if (season == null || !Number.isInteger(s) || !Number.isInteger(e) || s < 0 || e < 1) return [];
 
   const $ = cheerio.load(String(html || ''));
-  let best = null;
-  let bestScore = 0;
+  const matches = [];
+  const seen = new Set();
+
   $('a[href*="episodio/"]').each((_, el) => {
     const href = resolveUrl(baseUrl, $(el).attr('href'));
-    if (!href) return;
+    if (!href || seen.has(href)) return;
     const path = new URL(href).pathname;
     if (!/^\/episodio\//i.test(path)) return;
     const slugSeason = path.match(/(?:^|[/-])temporada-(\d+)(?=[/-]|$)/i)?.[1];
-    const slugEpisode = path.match(/-episodio-(\d+)(?=[/-]|$)/i)?.[1];
+    // Support both `-episodio-3` and FanPelis mirror reuploads like `-episodio-3-2`,
+    // while still rejecting `-episodio-30`.
+    const epMatch = path.match(/-episodio-(\d+)(?:-([2-9]))?(?=\/|$)/i);
+    const slugEpisode = epMatch?.[1];
+    const isMirrorSuffix = Boolean(epMatch?.[2]);
     if (slugSeason != null && Number(slugSeason) !== s) return;
     if (slugEpisode != null && Number(slugEpisode) !== e) return;
+    if (slugEpisode == null && /-episodio-\d+/i.test(path)) return;
 
     const text = $(el).text().trim();
     const fullLabel = text.match(/\b(\d+)\s*x\s*(\d+)\b/i) || text.match(/\bT\s*(\d+)\s*E\s*(\d+)\b/i);
     const shortLabel = text.match(/\b(?:episodio|EP)\s*\|?\s*(\d+)\b/i);
     let score = 0;
-    if (slugSeason != null && slugEpisode != null) score = 3;
+    if (slugSeason != null && slugEpisode != null) score = isMirrorSuffix ? 2.5 : 3;
     else if (fullLabel && Number(fullLabel[1]) === s && Number(fullLabel[2]) === e) score = 2;
     else if (!fullLabel && slugSeason != null && Number(shortLabel?.[1]) === e) score = 1;
-    if (score > bestScore) {
-      best = href;
-      bestScore = score;
+    if (score > 0) {
+      seen.add(href);
+      matches.push({ href, score });
     }
   });
-  return best;
+
+  return matches.sort((a, b) => b.score - a.score).map((m) => m.href);
+}
+
+/** Find the best matching episode link on a series page for season/episode. */
+export function findFanPelisEpisode(html, baseUrl, season, episode) {
+  return findFanPelisEpisodes(html, baseUrl, season, episode)[0] || null;
 }
 
 export async function resolveFanPelisStreams(meta, config = {}) {
   const baseUrl = String(config.fanpelisBaseUrl || BASE_URL).replace(/\/+$/, '');
   const timeoutMs = Math.min(config.providerTimeoutMs || 15_000, 12_000);
   const headers = buildBrowserHeaders({ Referer: `${baseUrl}/` });
-  const queries = buildTitleQueries(meta, 2);
+  const queries = buildTitleQueries(meta, 3);
   if (!queries.length) return [];
 
   // 1. Search and pick the best matching movie/series page.
@@ -113,29 +125,33 @@ export async function resolveFanPelisStreams(meta, config = {}) {
   }
   if (!best || bestScore < 60) return [];
 
-  // 2. For series, navigate to the requested episode page.
-  let targetUrl = best.url;
+  // 2. For series, navigate to the requested episode page (trying mirror `-2` URLs on empty response).
+  let targetUrls = [best.url];
   if (meta.type === 'series') {
     if (!(Number.isInteger(meta.season) && Number.isInteger(meta.episode))) return [];
     const seriesRes = await fetchText(best.url, { headers, timeoutMs: Math.min(timeoutMs, 8000) });
     if (!seriesRes.ok || !seriesRes.text) return [];
-    const epUrl = findFanPelisEpisode(seriesRes.text, seriesRes.url || best.url, meta.season, meta.episode);
-    if (!epUrl) return [];
-    targetUrl = epUrl;
+    targetUrls = findFanPelisEpisodes(seriesRes.text, seriesRes.url || best.url, meta.season, meta.episode).slice(0, 2);
+    if (!targetUrls.length) return [];
   }
 
   // 3. Open the watch page and resolve every embedded player.
-  const pageRes = await fetchText(targetUrl, {
-    headers: buildBrowserHeaders({ Referer: best.url }),
-    timeoutMs: Math.min(timeoutMs, 8500),
-  });
-  if (!pageRes.ok || !pageRes.text) return [];
+  for (const targetUrl of targetUrls) {
+    const pageRes = await fetchText(targetUrl, {
+      headers: buildBrowserHeaders({ Referer: best.url }),
+      timeoutMs: Math.min(timeoutMs, 8500),
+    });
+    if (!pageRes.ok || !pageRes.text) continue;
 
-  return resolvePageStreams(pageRes.text, pageRes.url || targetUrl, {
-    provider: 'FanPelis',
-    language: 'LAT',
-    referer: pageRes.url || targetUrl,
-    timeoutMs: Math.min(timeoutMs, 8000),
-    maxEmbeds: 6,
-  });
+    const streams = await resolvePageStreams(pageRes.text, pageRes.url || targetUrl, {
+      provider: 'FanPelis',
+      language: 'LAT',
+      referer: pageRes.url || targetUrl,
+      timeoutMs: Math.min(timeoutMs, 8000),
+      maxEmbeds: 6,
+    });
+    if (streams.length > 0) return streams;
+  }
+
+  return [];
 }

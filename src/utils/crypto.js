@@ -229,20 +229,74 @@ function extractBalancedJsonArray(text, startIdx) {
 }
 
 /**
+ * Solve Anubis proof-of-work challenge (used by embed69.org):
+ * finds the smallest nonce >= 0 such that SHA-256(randomData + nonce) has
+ * `difficulty` leading hex zeros (each hex digit = 4 bits).
+ */
+export function solveAnubisChallenge(randomData, difficulty) {
+  const diff = Number(difficulty);
+  if (!randomData || !Number.isFinite(diff) || diff < 0 || diff > 7) return null;
+  const fullBytes = Math.floor(diff / 2);
+  const halfByte = diff % 2 !== 0;
+  const maxIter = 5_000_000;
+
+  for (let nonce = 0; nonce < maxIter; nonce++) {
+    const digest = crypto.createHash('sha256').update(`${randomData}${nonce}`, 'utf8').digest();
+    let valid = true;
+    for (let i = 0; i < fullBytes; i++) {
+      if (digest[i] !== 0) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid && halfByte && (digest[fullBytes] >> 4) !== 0) valid = false;
+    if (valid) return { hash: digest.toString('hex'), nonce };
+  }
+  return null;
+}
+
+export function extractAnubisChallenge(html) {
+  const m = String(html || '').match(/<script[^>]+id=["']anubis_challenge["'][^>]*>([\s\S]*?)<\/script>/i);
+  if (!m) return null;
+  try {
+    const parsed = JSON.parse(m[1]);
+    const ch = parsed?.challenge || parsed;
+    if (!ch?.randomData || ch.difficulty === undefined || !ch?.id) return null;
+    return {
+      id: String(ch.id),
+      randomData: String(ch.randomData),
+      difficulty: Number(ch.difficulty),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Parse Embed69 / FlixLatam player HTML and decrypt all embed server URLs.
+ * Supports:
+ *   1) Current Embed69 key derivation: SHA-256(LINK_CHALLENGE + LINK_SALT)
+ *   2) Legacy PoW key derivation: SHA-256(POW_CHALLENGE + nonce + POW_SALT)
+ *   3) Dot-base64 JWT-like payloads (a.<base64>.c)
  */
 export function resolveEmbed69Html(html) {
   const input = String(html || '');
 
+  const aesKeys = [];
+  const linkChallenge = input.match(/LINK_CHALLENGE\s*=\s*['"]([^'"]+)['"]/)?.[1];
+  const linkSalt = input.match(/LINK_SALT\s*=\s*['"]([^'"]+)['"]/)?.[1];
+  if (linkChallenge && linkSalt) {
+    aesKeys.push(crypto.createHash('sha256').update(`${linkChallenge}${linkSalt}`, 'utf8').digest());
+  }
+
   const cMatch = input.match(/POW_CHALLENGE\s*=\s*['"]([^'"]+)['"]/);
   const dMatch = input.match(/POW_DIFFICULTY\s*=\s*(\d+)/);
   const sMatch = input.match(/POW_SALT\s*=\s*['"]([^'"]+)['"]/);
-
-  let aesKey = null;
   if (cMatch && dMatch && sMatch) {
     const difficulty = Number.parseInt(dMatch[1], 10);
     if (Number.isFinite(difficulty) && difficulty >= 0 && difficulty <= 7) {
-      aesKey = solvePow(cMatch[1], difficulty, sMatch[1]);
+      const powKey = solvePow(cMatch[1], difficulty, sMatch[1]);
+      if (powKey) aesKeys.push(powKey);
     }
   }
 
@@ -274,13 +328,19 @@ export function resolveEmbed69Html(html) {
         resolved = link;
       } else if (link.split('.').length === 3) {
         resolved = decodeDotBase64Link(link);
-      } else if (aesKey) {
-        resolved = decryptAesCbc(link, aesKey);
+      } else {
+        for (const key of aesKeys) {
+          const plain = decryptAesCbc(link, key);
+          if (plain) {
+            resolved = plain.replace(/`/g, '').trim();
+            if (/^https?:\/\//i.test(resolved)) break;
+          }
+        }
       }
 
       if (resolved && /^https?:\/\//i.test(resolved)) {
         servers.push({
-          url: resolved.trim(),
+          url: resolved.replace(/`/g, '').trim(),
           host: servername,
           language: lang,
         });

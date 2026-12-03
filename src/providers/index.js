@@ -10,21 +10,26 @@ import {
   verifyCandidatesParallel,
 } from '../utils/stream.js';
 import { resolveAreaDocumentalStreams } from './areadocumental.js';
+import { resolveAnimeAV1Streams } from './animeav1.js';
+import { resolveAnimeFLVStreams } from './animeflv.js';
 import { resolveCineHDPlusStreams } from './cinehdplus.js';
 import { resolveCuevana3Streams } from './cuevana3.js';
 import { resolveDocumaniaTVStreams } from './documaniatv.js';
 import { resolveFanPelisStreams } from './fanpelis.js';
 import { resolveFlixLatamStreams } from './flixlatam.js';
 import { resolveFrikiSerieStreams } from './frikiserie.js';
+import { resolveHenaojaraStreams } from './henaojara.js';
+import { resolveLatanimeStreams } from './latanime.js';
 import { resolveMovieMasterStreams } from './moviemaster.js';
 import { resolveMovienerdsStreams } from './movienerds.js';
 import { resolvePelis182Streams } from './pelis182.js';
 import { resolvePelisForteStreams } from './pelisforte.js';
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
+import { resolvePorygonSubsStreams } from './porygonsubs.js';
 import { resolveLaMovieStreams } from './lamovie.js';
 import { resolveCineCalidadStreams } from './spanish-catalogs.js';
 import { resolveSpinFlixStreams } from './spinflix.js';
-import { resolveUnLimPlayStreams } from './unlimplay.js';
+import { resolveTioAnimeStreams } from './tioanime.js';
 import { resolveVideoAppStreams } from './videoapp.js';
 
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
@@ -163,7 +168,6 @@ export function clearStreamCache() {
 }
 
 const PROVIDER_RESOLVERS = [
-  ['UnLimPlay', 'enableUnLimPlay', resolveUnLimPlayStreams],
   ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
   ['Pelis182', 'enablePelis182', resolvePelis182Streams],
   ['CineHDPlus', 'enableCineHDPlus', resolveCineHDPlusStreams],
@@ -180,6 +184,12 @@ const PROVIDER_RESOLVERS = [
   ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
   ['VideoApp', 'enableVideoApp', resolveVideoAppStreams],
   ['FrikiSeries', 'enableFrikiSerie', resolveFrikiSerieStreams],
+  ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams],
+  ['AnimeAV1', 'enableAnimeAV1', resolveAnimeAV1Streams],
+  ['Henaojara', 'enableHenaojara', resolveHenaojaraStreams],
+  ['TioAnime', 'enableTioAnime', resolveTioAnimeStreams],
+  ['Latanime', 'enableLatanime', resolveLatanimeStreams],
+  ['PorygonSubs', 'enablePorygonSubs', resolvePorygonSubsStreams],
 ];
 
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {
@@ -189,7 +199,6 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
     raw: target.rawId,
     type: target.type,
     providers: enabledProviders.map(([name]) => name),
-    uk: Boolean(config.unlimplayApiKey),
     tk: Boolean(config.tmdbApiKey),
     v: Boolean(config.verifyStreams),
     ms: config.maxStreams,

@@ -177,7 +177,7 @@ export async function resolveSpinFlixStreams(media, config = {}) {
   if (!queries.length) return [];
 
   let candidates = [];
-  for (const q of queries.slice(0, 2)) {
+  for (const q of queries.slice(0, 3)) {
     const res = await fetchJson(`${apiUrl}/search?q=${encodeURIComponent(q)}&page=1`, {
       headers,
       timeoutMs: Math.min(timeoutMs, 7000),

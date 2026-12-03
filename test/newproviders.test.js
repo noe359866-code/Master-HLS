@@ -333,3 +333,82 @@ test('FanPelis rejects ambiguous labels and never substitutes another season or 
   assert.equal(findFanPelisEpisode('<a href="/episodio/batman-temporada-1-especial">EP | 03</a>', base, 1, 3),
     'https://fanpelis.to/episodio/batman-temporada-1-especial');
 });
+
+test('FanPelis supports /animes/ cards and falls back to -2 mirror episode URLs', async (t) => {
+  let base = '';
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/?s=')) {
+      res.writeHead(200, HTML);
+      res.end(`<a href="${base}/animes/naruto-2002"><h3>Naruto</h3><span>2002</span></a>`);
+      return;
+    }
+    if (req.url === '/animes/naruto-2002') {
+      res.writeHead(200, HTML);
+      res.end(`
+        <a href="${base}/episodio/naruto-temporada-1-episodio-1">EP | 1</a>
+        <a href="${base}/episodio/naruto-temporada-1-episodio-1-2">EP | 1</a>`);
+      return;
+    }
+    if (req.url === '/episodio/naruto-temporada-1-episodio-1') {
+      res.writeHead(200, HTML);
+      res.end('<div>Servidor caído</div>');
+      return;
+    }
+    if (req.url === '/episodio/naruto-temporada-1-episodio-1-2') {
+      res.writeHead(200, HTML);
+      res.end('<video src="https://cdn.fan.example/naruto-1x01.m3u8"></video>');
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await listen(server);
+  t.after(() => server.close());
+  base = origin(server);
+
+  const streams = await resolveFanPelisStreams(
+    { type: 'series', titles: ['Naruto'], year: 2002, season: 1, episode: 1 },
+    { fanpelisBaseUrl: base, providerTimeoutMs: 5000 },
+  );
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, 'https://cdn.fan.example/naruto-1x01.m3u8');
+});
+
+test('DocumaniaTV falls back to XML sitemap when search.php fails', async (t) => {
+  let base = '';
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/search.php')) {
+      res.writeHead(500).end();
+      return;
+    }
+    if (req.url === '/sitemap-index.xml') {
+      res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
+      res.end(`<sitemapindex><sitemap><loc>${base}/uploads/sitemap-1.xml</loc></sitemap></sitemapindex>`);
+      return;
+    }
+    if (req.url === '/uploads/sitemap-1.xml') {
+      res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
+      res.end(`<urlset><url><loc>${base}/biografias/musk-video_5e5b91df8.html</loc></url></urlset>`);
+      return;
+    }
+    if (req.url.startsWith('/ajax.php')) {
+      res.writeHead(500).end();
+      return;
+    }
+    if (req.url === '/biografias/musk-video_5e5b91df8.html') {
+      res.writeHead(200, HTML);
+      res.end('<script>jwplayer("v").setup({file:"https://cdn.docu.example/musk-page.mp4"});</script>');
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await listen(server);
+  t.after(() => server.close());
+  base = origin(server);
+
+  const streams = await resolveDocumaniaTVStreams(
+    { type: 'movie', titles: ['Musk'], year: 2021 },
+    { documaniatvBaseUrl: base, providerTimeoutMs: 5000 },
+  );
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, 'https://cdn.docu.example/musk-page.mp4');
+});

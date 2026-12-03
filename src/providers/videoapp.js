@@ -1,9 +1,10 @@
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
 import { resolvePageStreams } from '../utils/embeds.js';
-import { buildBrowserHeaders, fetchText } from '../utils/http.js';
+import { buildBrowserHeaders, fetchText, getOrigin } from '../utils/http.js';
 import { classifyMediaUrl, isBlacklistedUrl } from '../utils/stream.js';
 
-const DEFAULT_BASE = 'https://videoapp.zip';
+const DEFAULT_BASE = 'https://videoapp.mov';
+const AUTHORIZED_EMBED_REFERER = 'https://pelisjuanita.org/';
 const language = 'No identificado';
 
 // VideoApp returns an HTML player (often wrapping Vimeos), not a Stremio URL.
@@ -14,7 +15,12 @@ export async function resolveVideoAppPlayer(url, { provider, referer, timeoutMs,
     return (await extractStreamsFromEmbed(url, { referer, language, timeoutMs }))
       .map((stream) => ({ ...stream, provider }));
   }
-  const response = await fetchText(url, { headers: buildBrowserHeaders({ Referer: referer }), timeoutMs, retries: 0 });
+  const origin = referer ? getOrigin(referer) : '';
+  const headers = buildBrowserHeaders({
+    Referer: referer,
+    ...(origin ? { Origin: origin } : {}),
+  });
+  const response = await fetchText(url, { headers, timeoutMs, retries: 0 });
   observe?.({ stage: 'player', requestedUrl: url, response });
   if (!response.ok || !response.text) return [];
   return resolvePageStreams(response.text, response.url || url, {
@@ -35,8 +41,11 @@ export async function resolveVideoAppStreams(media, config = {}, { observe } = {
     return [];
   }
   const base = new URL(config.videoappBaseUrl || DEFAULT_BASE);
+  const isOfficialVideoApp = /^(?:www\.)?(?:videoapp\.(?:mov|zip|lat|org|site)|videoapi\.la)$/i.test(base.hostname);
   return resolveVideoAppPlayer(new URL(path, base).href, {
-    provider: 'VideoApp', referer: new URL('/', base).href,
-    timeoutMs: Math.min(config.providerTimeoutMs || 15_000, 6000), observe,
+    provider: 'VideoApp',
+    referer: isOfficialVideoApp ? AUTHORIZED_EMBED_REFERER : new URL('/', base).href,
+    timeoutMs: Math.min(config.providerTimeoutMs || 15_000, 6000),
+    observe,
   });
 }

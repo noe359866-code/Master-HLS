@@ -134,7 +134,7 @@ test('configured stream endpoint only returns direct results, even for old P2P-o
   const api = http.createServer((req, res) => {
     const path = new URL(req.url, upstreamUrl).pathname;
     res.setHeader('Content-Type', 'application/json');
-    if (path === '/api/v1/movie/921234') {
+    if (path === '/e/movie/921234') {
       hits.direct++;
       return res.end(JSON.stringify({ sources: Array.from({ length: 4 }, (_, i) => ({
         lang: 'latino', type: 'mp4', url: `${upstreamUrl}/file/${i}/1080p.mp4`,
@@ -169,12 +169,12 @@ test('configured stream endpoint only returns direct results, even for old P2P-o
   const baseConfig = getBaseConfig({});
   for (const key of Object.keys(baseConfig)) if (key.startsWith('enable')) baseConfig[key] = false;
   Object.assign(baseConfig, {
-    enableUnLimPlay: true,
+    enableMovieMaster: true,
     // Even legacy in-memory settings cannot reactivate the removed provider.
     enableP2P: true,
     tmdbApiKey: 'test-key',
-    unlimplayApiKey: 'test-key',
-    unlimplayBaseUrl: upstreamUrl,
+    moviemasterBaseUrl: upstreamUrl,
+    moviemasterApiUrl: upstreamUrl,
     torrentioBaseUrl: upstreamUrl,
     verifyStreams: false,
     logRequests: false,

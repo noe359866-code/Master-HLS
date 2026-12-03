@@ -17,7 +17,11 @@ export function stripSeasonSuffix(title) {
   return String(title || '')
     .trim()
     .replace(/\s*\(\s*(?:19|20)\d{2}\s*\)\s*$/, '')
-    .replace(/\s*[–—\-:|]+\s*temporada\s+\d+.*$/i, '')
+    .replace(
+      /\s*[–—\-:|]+\s*(?:temporadas?\s+\d+.*|todas\s+las\s+temporadas.*|temporadas?\s+completas?.*|serie\s+completa.*|season\s+\d+.*)$/i,
+      '',
+    )
+    .replace(/\s+\b(?:todas\s+las\s+temporadas|temporadas?\s+completas?|serie\s+completa)\s*$/i, '')
     .trim();
 }
 
@@ -54,7 +58,10 @@ export function parseCatalogCards(html, baseUrl = 'https://pelis182.net') {
 
     const badgeText = card.find('.p182-card__badge').text().trim();
     const seasonNum = extractSeasonNumber(title, url);
-    const isSeries = /serie/i.test(badgeText) || seasonNum !== null;
+    const isCompleteSeries = /todas[- ]las[- ]temporadas|temporadas[- ]completas|serie[- ]completa/i.test(
+      `${title} ${url}`,
+    );
+    const isSeries = /serie/i.test(badgeText) || seasonNum !== null || isCompleteSeries;
 
     let year = null;
     card.find('.p182-card__meta span').each((__, span) => {

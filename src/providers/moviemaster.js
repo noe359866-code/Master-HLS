@@ -2,7 +2,15 @@ import * as cheerio from 'cheerio';
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
 import { fulfilledValues, mapLimit } from '../utils/async.js';
 import { decodeBase64Payloads, unpackAllDeanEdwards, unescapeSource } from '../utils/crypto.js';
-import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, getOrigin, resolveUrl } from '../utils/http.js';
+import {
+  DEFAULT_USER_AGENT,
+  buildApiHeaders,
+  buildBrowserHeaders,
+  fetchJson,
+  fetchText,
+  getOrigin,
+  resolveUrl,
+} from '../utils/http.js';
 import { classifyMediaUrl, detectQuality, isBlacklistedUrl, normalizeLanguage } from '../utils/stream.js';
 
 const MOVIE_MASTER_BASE_URL = 'https://demo.moviemaster.lat';
@@ -70,6 +78,180 @@ function buildIframeHeaders(referer = `${MOVIE_MASTER_BASE_URL}/`) {
   });
 }
 
+function parseEmbedTarget(playerUrl) {
+  try {
+    const u = new URL(playerUrl);
+    const parts = u.pathname.split('/').filter(Boolean);
+    const idx = parts.findIndex((p) => p === 'e' || p === 'embed');
+    if (idx < 0 || !parts[idx + 2]) return null;
+    const kind = parts[idx + 1] === 'tv' ? 'tv' : parts[idx + 1] === 'movie' ? 'movie' : null;
+    const tmdb = parts[idx + 2];
+    if (!kind || !/^\d+$/.test(tmdb)) return null;
+    return {
+      type: kind,
+      tmdb,
+      season: kind === 'tv' ? Number(parts[idx + 3]) || 1 : null,
+      episode: kind === 'tv' ? Number(parts[idx + 4]) || 1 : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildMediaParams(target) {
+  if (!target) return '';
+  const base = `tmdb=${encodeURIComponent(target.tmdb)}&type=${target.type}`;
+  return target.type === 'tv' ? `${base}&season=${target.season}&episode=${target.episode}` : base;
+}
+
+export function extractPmUiToken(html) {
+  const m = String(html || '').match(/(?:window\.)?PM_UI\s*=\s*["']([^"']+)["']/);
+  return m ? m[1].trim() : '';
+}
+
+export function extractPmPassToken(html) {
+  const src = String(html || '');
+  const m =
+    src.match(/(?:window\.)?PM_PASS\s*=\s*["']([^"']+)["']/) ||
+    src.match(/data-pass\s*=\s*["']([^"']+)["']/i);
+  return m ? m[1].trim() : '';
+}
+
+function mapServerLang(rawLang, fallback = 'Latino') {
+  const up = String(rawLang || '').trim().toUpperCase();
+  if (up === 'LAT' || up === 'LATINO') return 'Latino';
+  if (up === 'ESP' || up === 'CAST' || up === 'CASTELLANO') return 'Castellano';
+  if (up === 'SUB' || up === 'SUBTITULADO' || up === 'ENG') return 'Subtitulado';
+  return langString(rawLang) || fallback;
+}
+
+const LANG_ORDER = ['Latino', 'Castellano', 'Subtitulado'];
+
+async function resolvePmUiProtocol(
+  html,
+  playerUrl,
+  { timeoutMs = 8000, cookie = '', providerName = 'MovieMaster', langHint = '' } = {},
+) {
+  const pmUi = extractPmUiToken(html);
+  const pmPass = !pmUi ? extractPmPassToken(html) : '';
+  const target = parseEmbedTarget(playerUrl);
+  if ((!pmUi && !pmPass) || !target) return [];
+
+  const origin = getOrigin(playerUrl) || API_BASE_URL;
+  const mediaParams = buildMediaParams(target);
+  const tokenParam = pmUi ? `ui=${encodeURIComponent(pmUi)}` : `pass=${encodeURIComponent(pmPass)}`;
+  const apiHeaders = buildApiHeaders({
+    Referer: playerUrl,
+    Origin: origin,
+    ...(cookie ? { Cookie: cookie } : {}),
+  });
+
+  const serversUrl = `${origin}/servers?${mediaParams}&${tokenParam}`;
+  const serversRes = await fetchJson(serversUrl, {
+    headers: apiHeaders,
+    timeoutMs: Math.min(timeoutMs, 6000),
+    retries: 1,
+  });
+  const rawServers = Array.isArray(serversRes.data?.servers) ? serversRes.data.servers : [];
+  if (rawServers.length === 0) return [];
+
+  // Prefer direct servers over proxy/wrapped ones, ordered LAT -> ESP -> SUB.
+  const valid = [];
+  const seenIds = new Set();
+  for (const s of rawServers) {
+    const id = String(s?.id || '').trim();
+    if (!id || seenIds.has(id)) continue;
+    if (s?.type && !/^(?:hls|mp4)$/i.test(String(s.type))) continue;
+    seenIds.add(id);
+    const language = mapServerLang(s.lang, langString(langHint) || 'Latino');
+    const langRank = LANG_ORDER.indexOf(language);
+    const penalty = (s.mode === 'proxy' ? 2 : 0) + (s.detras ? 1 : 0);
+    valid.push({
+      id,
+      language,
+      quality: String(s.quality || s.res || ''),
+      declaredType: String(s.type || 'hls'),
+      weight: (langRank >= 0 ? langRank : 9) * 10 + penalty,
+    });
+  }
+  valid.sort((a, b) => a.weight - b.weight);
+
+  // Pick up to 2 options per language (max 6 total) to respect per-IP rate limits.
+  const perLang = new Map();
+  const picked = [];
+  for (const item of valid) {
+    const c = perLang.get(item.language) || 0;
+    if (c >= 2) continue;
+    perLang.set(item.language, c + 1);
+    picked.push(item);
+    if (picked.length >= 6) break;
+  }
+
+  const videoHeaders = buildApiHeaders({
+    Referer: `${origin}/`,
+    Origin: origin,
+    ...(cookie ? { Cookie: cookie } : {}),
+  });
+
+  const resolved = await mapLimit(picked, 3, async (srv) => {
+    const extraToken = !pmUi && pmPass ? `&pass=${encodeURIComponent(pmPass)}` : '';
+    const videoEndpoint = `${origin}/video?${mediaParams}&embed=${encodeURIComponent(srv.id)}&noiframe=1&r=1${extraToken}`;
+    const videoRes = await fetchJson(videoEndpoint, {
+      headers: videoHeaders,
+      timeoutMs: Math.min(timeoutMs, 6000),
+      retries: 1,
+    });
+    if (!videoRes.ok || !videoRes.data) return [];
+
+    const rawUrl = String(
+      videoRes.data.url || videoRes.data.file || videoRes.data.stream || videoRes.data.src || '',
+    ).trim();
+    if (!rawUrl || isBlockedHostUrl(rawUrl)) return [];
+
+    const format = classifyMediaUrl(rawUrl, videoRes.data.type || srv.declaredType);
+    if (format) {
+      const subtitles = Array.isArray(videoRes.data.subtitles || videoRes.data.tracks)
+        ? (videoRes.data.subtitles || videoRes.data.tracks)
+            .filter((t) => t?.url || t?.file)
+            .map((t) => ({ url: t.url || t.file, lang: t.lang || t.srclang || 'spa' }))
+        : [];
+      return [
+        {
+          url: rawUrl,
+          format,
+          host: 'MovieMaster',
+          provider: providerName,
+          language: srv.language,
+          quality: detectQuality(rawUrl, videoRes.data.quality || srv.quality),
+          headers: {
+            'User-Agent': DEFAULT_USER_AGENT,
+            Referer: `${origin}/`,
+            Origin: origin,
+          },
+          subtitles,
+        },
+      ];
+    }
+
+    if (/^https?:\/\//i.test(rawUrl) && !isMovieMasterDomain(rawUrl)) {
+      const hostStreams = await extractStreamsFromEmbed(rawUrl, {
+        referer: `${origin}/`,
+        language: srv.language,
+        timeoutMs: Math.min(timeoutMs, 7000),
+      });
+      return hostStreams.map((s) => ({
+        ...s,
+        provider: providerName,
+        language: s.language || srv.language,
+        quality: s.quality || srv.quality || '',
+      }));
+    }
+    return [];
+  });
+
+  return fulfilledValues(resolved);
+}
+
 export function isMovieMasterDomain(url, extraOrigin = '') {
   try {
     const parsed = new URL(url);
@@ -77,7 +259,7 @@ export function isMovieMasterDomain(url, extraOrigin = '') {
     if (host === 'moviemaster.lat' || host.endsWith('.moviemaster.lat')) return true;
     if (extraOrigin) {
       const extraHost = new URL(extraOrigin).hostname.toLowerCase();
-      if (host === extraHost && /^\/e\/(?:movie|tv)\//i.test(parsed.pathname)) {
+      if (host === extraHost && /^\/(?:e|embed)\/(?:movie|tv)\//i.test(parsed.pathname)) {
         return true;
       }
     }
@@ -261,10 +443,16 @@ export function extractMovieMasterPageEmbeds(html, pageUrl) {
       const lang = $el.attr('data-lang') || $el.text();
       const quality = $el.attr('data-quality') || $el.text();
       addEmbed(val, lang, quality);
+    } else if (val && /<iframe/i.test(val)) {
+      const srcMatch = val.match(/src\s*=\s*["']([^"']+)["']/i);
+      if (srcMatch) {
+        const lang = $el.attr('data-lang') || (srcMatch[1].match(/[?&]lang=([A-Z]+)/i)?.[1] ?? '') || $el.text();
+        addEmbed(srcMatch[1], lang, $el.attr('data-quality') || '');
+      }
     }
   });
 
-  for (const m of String(html || '').matchAll(/https?:\/\/api\.moviemaster\.lat\/e\/(?:movie|tv)\/[^"'\s<>\\]+/gi)) {
+  for (const m of String(html || '').matchAll(/https?:\/\/(?:api(?:-encrypted)?\.)?moviemaster\.lat\/(?:e|embed)\/(?:movie|tv)\/[^"'\s<>\\]+/gi)) {
     addEmbed(m[0], '');
   }
 
@@ -470,6 +658,17 @@ export async function resolvePlayerUrl(
   const extracted = extractFromMovieMasterPlayerText(res.text, res.url || playerUrl);
   const streams = extracted.directStreams.map((s) => ({ ...s, provider: providerName }));
 
+  // Real MovieMaster player protocol: window.PM_UI -> GET /servers -> GET /video
+  const pmUiStreams = await resolvePmUiProtocol(res.text, res.url || playerUrl, {
+    timeoutMs,
+    cookie,
+    providerName,
+    langHint,
+  });
+  for (const s of pmUiStreams) {
+    if (!streams.some((existing) => existing.url === s.url)) streams.push(s);
+  }
+
   // Follow any discovered internal JSON/API endpoints
   for (const apiUrl of extracted.apiUrls.slice(0, 4)) {
     const apiHeaders = buildApiHeaders({ Referer: res.url || playerUrl, Origin: getOrigin(res.url || playerUrl) });
@@ -569,17 +768,19 @@ export async function resolveMovieMasterStreams(media, config = {}) {
   const collected = [];
 
   // 1. Direct official MovieMaster player via TMDB ID (with iframe headers)
-  if (media.tmdbId) {
-    const playerUrl =
-      media.type === 'series'
-        ? `${apiBaseUrl}/e/tv/${media.tmdbId}/${media.season}/${media.episode}`
-        : `${apiBaseUrl}/e/movie/${media.tmdbId}`;
+  if (media.tmdbId && /^\d+$/.test(String(media.tmdbId))) {
+    if (media.type !== 'series' || (Number.isInteger(media.season) && Number.isInteger(media.episode))) {
+      const playerUrl =
+        media.type === 'series'
+          ? `${apiBaseUrl}/e/tv/${media.tmdbId}/${media.season}/${media.episode}`
+          : `${apiBaseUrl}/e/movie/${media.tmdbId}`;
 
-    const directPlayerStreams = await resolvePlayerUrl(playerUrl, {
-      referer: `${catalogBaseUrl}/`,
-      timeoutMs: Math.min(timeoutMs, 10_000),
-    });
-    collected.push(...directPlayerStreams);
+      const directPlayerStreams = await resolvePlayerUrl(playerUrl, {
+        referer: `${apiBaseUrl}/`,
+        timeoutMs: Math.min(timeoutMs, 10_000),
+      });
+      collected.push(...directPlayerStreams);
+    }
   }
 
   // 2. Fallback / supplement via demo.moviemaster.lat catalog pages.

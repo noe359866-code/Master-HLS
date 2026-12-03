@@ -14,33 +14,22 @@ function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 }
 
-function onlyUnLimPlay(base, extra = {}) {
-  return {
+function onlyMovieMaster(base, extra = {}) {
+  const config = {
     ...getBaseConfig({}),
     tmdbApiKey: '',
-    unlimplayBaseUrl: base,
-    enableUnLimPlay: true,
-    enableFlixLatam: false,
-    enablePelis182: false,
-    enableCineHDPlus: false,
-    enableMovieMaster: false,
-    enableSpinFlix: false,
-    enableCuevana3: false,
-    enableFanPelis: false,
-    enableCineCalidad: false,
-    enablePelisJuanita: false,
-    enableLaMovie: false,
-    enableVideoApp: false,
-    enableFrikiSerie: false,
-    enablePelisForte: false,
-    enableAreaDocumental: false,
-    enableDocumaniaTV: false,
-    enableMovienerds: false,
+    moviemasterBaseUrl: base,
+    moviemasterApiUrl: base,
+    enableMovieMaster: true,
     verifyStreams: false,
     logRequests: false,
     providerTimeoutMs: 5000,
     ...extra,
   };
+  for (const key of Object.keys(config)) {
+    if (key.startsWith('enable') && key !== 'enableMovieMaster') config[key] = false;
+  }
+  return config;
 }
 
 test('resolveAllStreams applies per-provider and total caps and records metrics', async (t) => {
@@ -49,18 +38,15 @@ test('resolveAllStreams applies per-provider and total caps and records metrics'
   resetProviderMetrics();
 
   const server = http.createServer((req, res) => {
-    if (req.url === '/api/v1/movie/550') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          sources: Array.from({ length: 6 }, (_, i) => ({
-            server: `S${i}`,
-            lang: 'latino',
-            type: 'hls',
-            url: `https://cdn.example.com/${i}/master.m3u8`,
-          })),
-        }),
-      );
+    if (req.url === '/e/movie/550') {
+      const sources = Array.from({ length: 6 }, (_, i) => ({
+        server: `S${i}`,
+        lang: 'latino',
+        type: 'hls',
+        url: `https://cdn.example.com/${i}/master.m3u8`,
+      }));
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<script>const sources = ${JSON.stringify(sources)};</script>`);
       return;
     }
     res.writeHead(404).end();
@@ -68,8 +54,7 @@ test('resolveAllStreams applies per-provider and total caps and records metrics'
   const port = await listen(server);
   t.after(() => server.close());
 
-  const config = onlyUnLimPlay(`http://127.0.0.1:${port}`, {
-    unlimplayApiKey: 'k',
+  const config = onlyMovieMaster(`http://127.0.0.1:${port}`, {
     maxStreams: 10,
     maxStreamsPerProvider: 2,
   });
@@ -78,17 +63,17 @@ test('resolveAllStreams applies per-provider and total caps and records metrics'
 
   assert.equal(result.streams.length, 2);
   assert.equal(result.diagnostics.rawCandidates, 6);
-  assert.equal(result.diagnostics.providers.UnLimPlay.found, 6);
+  assert.equal(result.diagnostics.providers.MovieMaster.found, 6);
 
   const metrics = getProviderMetrics();
-  assert.equal(metrics.UnLimPlay.calls, 1);
-  assert.equal(metrics.UnLimPlay.ok, 1);
-  assert.ok(metrics.UnLimPlay.avgMs >= 0);
+  assert.equal(metrics.MovieMaster.calls, 1);
+  assert.equal(metrics.MovieMaster.ok, 1);
+  assert.ok(metrics.MovieMaster.avgMs >= 0);
 
   // Second call hits the stream cache (no extra provider call).
   const again = await resolveAllStreams(target, config);
   assert.equal(again.diagnostics.cacheHit, true);
-  assert.equal(getProviderMetrics().UnLimPlay.calls, 1);
+  assert.equal(getProviderMetrics().MovieMaster.calls, 1);
 });
 
 test('provider timeout cancels pending work and is reported in diagnostics', async (t) => {
@@ -107,7 +92,7 @@ test('provider timeout cancels pending work and is reported in diagnostics', asy
   const port = await listen(server);
   t.after(() => server.close());
 
-  const config = onlyUnLimPlay(`http://127.0.0.1:${port}`, { providerTimeoutMs: 300 });
+  const config = onlyMovieMaster(`http://127.0.0.1:${port}`, { providerTimeoutMs: 300 });
   const target = parseStremioId('movie', 'tmdb:999');
 
   const started = Date.now();
@@ -115,10 +100,10 @@ test('provider timeout cancels pending work and is reported in diagnostics', asy
   const elapsed = Date.now() - started;
 
   assert.deepEqual(result.streams, []);
-  assert.equal(result.diagnostics.providers.UnLimPlay.timedOut, true);
-  assert.match(result.diagnostics.providers.UnLimPlay.error, /Timeout/);
+  assert.equal(result.diagnostics.providers.MovieMaster.timedOut, true);
+  assert.match(result.diagnostics.providers.MovieMaster.error, /Timeout/);
   assert.ok(elapsed < 1500, `provider timeout should bound the request, took ${elapsed}ms`);
 
   const metrics = getProviderMetrics();
-  assert.equal(metrics.UnLimPlay.timeouts, 1);
+  assert.equal(metrics.MovieMaster.timeouts, 1);
 });

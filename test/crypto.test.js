@@ -9,8 +9,10 @@ import {
   decryptBysePlayback,
   decryptVoeF7Payload,
   evaluateJsConcatSubstrings,
+  extractAnubisChallenge,
   resolveEmbed69Html,
   rot13,
+  solveAnubisChallenge,
   solvePow,
   unpackAllDeanEdwards,
 } from '../src/utils/crypto.js';
@@ -74,6 +76,46 @@ test('resolveEmbed69Html solves PoW + AES-CBC and dot-base64 links', () => {
   assert.equal(servers[0].language, 'LAT');
   assert.equal(servers[1].url, 'https://voe.sx/e/xyz987');
   assert.equal(servers[1].host, 'voe');
+});
+
+test('resolveEmbed69Html decrypts modern LINK_CHALLENGE + LINK_SALT links and solves Anubis PoW', () => {
+  const linkChallenge = 'modern_chal_2026';
+  const linkSalt = 'modern_salt_2026';
+  const key = crypto.createHash('sha256').update(`${linkChallenge}${linkSalt}`, 'utf8').digest();
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv('aes-256-cbc', key, iv);
+  const encrypted = Buffer.concat([
+    iv,
+    cipher.update('`https://mivalyo.com/embed/modern123`', 'utf8'),
+    cipher.final(),
+  ]).toString('base64');
+
+  const html = `
+    <script>
+      const LINK_CHALLENGE = '${linkChallenge}';
+      const LINK_SALT = '${linkSalt}';
+      let dataLink = [
+        {
+          "video_language": "ESP",
+          "sortedEmbeds": [
+            { "servername": "vidhide", "link": "${encrypted}" }
+          ]
+        }
+      ];
+    </script>
+  `;
+
+  const servers = resolveEmbed69Html(html);
+  assert.equal(servers.length, 1);
+  assert.equal(servers[0].url, 'https://mivalyo.com/embed/modern123');
+  assert.equal(servers[0].language, 'ESP');
+
+  const anubisHtml = `<script id="anubis_challenge">{"challenge":{"id":"ch-1","randomData":"seed42","difficulty":2}}</script>`;
+  const extracted = extractAnubisChallenge(anubisHtml);
+  assert.deepEqual(extracted, { id: 'ch-1', randomData: 'seed42', difficulty: 2 });
+  const solved = solveAnubisChallenge(extracted.randomData, extracted.difficulty);
+  assert.ok(solved);
+  assert.ok(solved.hash.startsWith('00'));
 });
 
 test('decodeDotBase64Link handles malformed input gracefully', () => {

@@ -3,6 +3,7 @@ import http from 'node:http';
 import test from 'node:test';
 import {
   cleanCardTitle,
+  extractPmUiToken,
   findMovieMasterEpisode,
   movieMasterEpisodeUrl,
   parseMovieMasterSearch,
@@ -269,4 +270,104 @@ test('resolveMovieMasterStreams navigates the series page to the canonical episo
   assert.equal(episodeHit, true);
   assert.equal(streams.length, 1);
   assert.equal(streams[0].url, 'https://cdn.mm.example/show/s1e2.m3u8');
+});
+
+test('resolveMovieMasterStreams resolves window.PM_UI -> /servers -> /video handshake for movies and series', async (t) => {
+  assert.equal(extractPmUiToken('<script>window.PM_UI = "tok_abc123";</script>'), 'tok_abc123');
+  assert.equal(extractPmUiToken('<html>no token</html>'), '');
+
+  let base = '';
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    calls.push(req.url);
+    const u = new URL(req.url, base);
+
+    if (u.pathname === '/e/movie/603') {
+      assert.equal(req.headers['sec-fetch-dest'], 'iframe');
+      res.writeHead(200, HTML);
+      res.end('<html><script>window.PM_UI = "ui_matrix_token";</script></html>');
+      return;
+    }
+    if (u.pathname === '/servers' && u.searchParams.get('tmdb') === '603') {
+      assert.equal(u.searchParams.get('type'), 'movie');
+      assert.equal(u.searchParams.get('ui'), 'ui_matrix_token');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          servers: [
+            { id: 'srv_sub', lang: 'SUB', type: 'hls' },
+            { id: 'srv_lat', lang: 'LAT', type: 'hls' },
+            { id: 'srv_esp', lang: 'ESP', type: 'hls' },
+          ],
+        }),
+      );
+      return;
+    }
+    if (u.pathname === '/video' && u.searchParams.get('tmdb') === '603') {
+      const embed = u.searchParams.get('embed');
+      assert.equal(u.searchParams.get('noiframe'), '1');
+      assert.equal(u.searchParams.get('r'), '1');
+      const map = {
+        srv_lat: 'https://cdn.mm.example/603/lat-1080p.m3u8',
+        srv_esp: 'https://cdn.mm.example/603/esp-1080p.m3u8',
+        srv_sub: 'https://cdn.mm.example/603/sub-1080p.m3u8',
+      };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ url: map[embed] || '' }));
+      return;
+    }
+
+    if (u.pathname === '/e/tv/66732/1/2') {
+      res.writeHead(200, HTML);
+      res.end('<html><script>window.PM_UI="ui_tv_token";</script></html>');
+      return;
+    }
+    if (u.pathname === '/servers' && u.searchParams.get('tmdb') === '66732') {
+      assert.equal(u.searchParams.get('type'), 'tv');
+      assert.equal(u.searchParams.get('season'), '1');
+      assert.equal(u.searchParams.get('episode'), '2');
+      assert.equal(u.searchParams.get('ui'), 'ui_tv_token');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ servers: [{ id: 'tv_lat_1', lang: 'LAT', type: 'hls' }] }));
+      return;
+    }
+    if (u.pathname === '/video' && u.searchParams.get('tmdb') === '66732') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ url: 'https://cdn.mm.example/66732/s1e2.m3u8' }));
+      return;
+    }
+
+    res.writeHead(404).end();
+  });
+  await listen(server);
+  t.after(() => server.close());
+  base = origin(server);
+
+  const movieStreams = await resolveMovieMasterStreams(
+    { type: 'movie', tmdbId: '603', title: 'Matrix', year: 1999 },
+    { moviemasterBaseUrl: base, moviemasterApiUrl: base, providerTimeoutMs: 5000 },
+  );
+  assert.equal(movieStreams.length, 3);
+  assert.deepEqual(
+    movieStreams.map((s) => s.language),
+    ['Latino', 'Castellano', 'Subtitulado'],
+  );
+  assert.equal(movieStreams[0].url, 'https://cdn.mm.example/603/lat-1080p.m3u8');
+  assert.equal(movieStreams[0].headers.Referer, `${base}/`);
+  assert.ok(movieStreams[0].headers['User-Agent']);
+
+  const tvStreams = await resolveMovieMasterStreams(
+    { type: 'series', tmdbId: '66732', title: 'Stranger Things', season: 1, episode: 2, year: 2016 },
+    { moviemasterBaseUrl: base, moviemasterApiUrl: base, providerTimeoutMs: 5000 },
+  );
+  assert.equal(tvStreams.length, 1);
+  assert.equal(tvStreams[0].url, 'https://cdn.mm.example/66732/s1e2.m3u8');
+  assert.equal(tvStreams[0].language, 'Latino');
+
+  // Non-numeric tmdbId (e.g. an IMDb tt... mistakenly passed) never hits /e/movie/...
+  const invalidIdStreams = await resolveMovieMasterStreams(
+    { type: 'movie', tmdbId: 'tt0133093', title: 'NoSuchCatalogTitleXYZ', year: 1999 },
+    { moviemasterBaseUrl: base, moviemasterApiUrl: base, providerTimeoutMs: 5000 },
+  );
+  assert.deepEqual(invalidIdStreams, []);
 });
