@@ -11,17 +11,6 @@ export function clearCatalogCaches() {
   metaCache.clear();
 }
 
-/* TMDB US watch-provider ids (live-checked 2026-11). Pipe = OR. */
-const PLATFORMS = [
-  { key: 'netflix', name: '🟥 Netflix', providers: '8|1796' },
-  { key: 'disney', name: '🏰 Disney+', providers: '337' },
-  { key: 'prime', name: '📦 Prime Video', providers: '9|2100' },
-  { key: 'max', name: '🟣 Max', providers: '1899' },
-  { key: 'apple', name: '🍎 Apple TV+', providers: '350' },
-  { key: 'paramount', name: '⛰️ Paramount+', providers: '2303|2616' },
-  { key: 'crunchyroll', name: '🍥 Crunchyroll', providers: '283' },
-];
-
 const GENRE_NAMES = {
   movie: {
     28: 'Acción', 12: 'Aventura', 16: 'Animación', 35: 'Comedia', 80: 'Crimen', 99: 'Documental',
@@ -35,67 +24,68 @@ const GENRE_NAMES = {
   },
 };
 
-const ACTION_GENRE = { movie: 28, series: 10759 };
-const DRAMA_GENRE = { movie: 18, series: 18 };
+const CATALOG_TYPES = ['movie', 'series'];
+const PAGE_SIZE = 20;
 
-/** Build the static catalog spec list (manifest + query metadata). */
-function buildSpecs() {
-  const specs = [];
-  const add = (type, key, name, kind, opts = {}) => {
-    specs.push({ id: `mh-${key}`, key, type, name, kind, ...opts });
-  };
+// One editorial order for the manifest and the configurator. Keys are stable:
+// changing a display name must not break installed URLs or saved selections.
+const CATALOG_GROUPS = [
+  { key: 'discover', label: 'Descubrir', caption: 'Estrenos, cartelera y títulos populares.', items: [
+    { key: 'estrenos', label: 'Estrenos', kind: 'discover', dynamic: 'estrenos', essential: true },
+    { key: 'en-cines', label: 'En cines', types: ['movie'], kind: 'now_playing', essential: true },
+    { key: 'tendencia', label: 'Tendencias', kind: 'trending', essential: true },
+    { key: 'populares', label: 'Populares', kind: 'popular' },
+  ] },
+  { key: 'platforms', label: 'Plataformas', caption: 'Disponibilidad por suscripción en la región elegida.', items: [
+    { key: 'apple', label: 'Apple TV+', providers: '350' },
+    { key: 'crunchyroll', label: 'Crunchyroll', providers: '283' },
+    { key: 'disney', label: 'Disney+', providers: '337' },
+    { key: 'max', label: 'Max', providers: '1899' },
+    { key: 'netflix', label: 'Netflix', providers: '8|1796' },
+    { key: 'paramount', label: 'Paramount+', providers: '2303|2616' },
+    { key: 'prime', label: 'Prime Video', providers: '9|2100' },
+  ] },
+  { key: 'genres', label: 'Géneros', caption: 'Explora por el tipo de historia que te apetece.', items: [
+    { key: 'accion', label: 'Acción', names: { series: 'Acción y aventura' }, genres: { movie: 28, series: 10759 } },
+    { key: 'drama', label: 'Drama', genres: { movie: 18, series: 18 } },
+  ] },
+  { key: 'search', label: 'Búsqueda', caption: 'Activa los resultados de Fanpelis al buscar en Stremio.', items: [
+    { key: 'buscar', label: 'Buscar', kind: 'search', essential: true },
+  ] },
+];
 
-  for (const type of ['movie', 'series']) {
-    add(type, 'estrenos', '🆕 Estrenos', 'discover', { dynamic: 'estrenos' });
-    if (type === 'movie') add(type, 'en-cines', '🎬 En cines', 'now_playing');
-    add(type, 'tendencia', '📈 Tendencia', 'trending');
-    add(type, 'populares', '🔥 Populares', 'popular');
-    add(type, 'accion', '💥 Acción', 'discover', { genre: ACTION_GENRE[type], sort: 'popularity.desc', voteMin: 50 });
-    add(type, 'drama', '🎭 Drama', 'discover', { genre: DRAMA_GENRE[type], sort: 'popularity.desc', voteMin: 50 });
-    for (const p of PLATFORMS) {
-      add(type, p.key, p.name, 'discover', { providers: p.providers, sort: 'popularity.desc' });
-    }
-    add(type, 'buscar', '🔎 Buscar', 'search', { searchable: true });
-  }
-  return specs;
-}
-
-const SPECS = buildSpecs();
+const entries = CATALOG_GROUPS.flatMap(({ items }) => items);
+const SPECS = CATALOG_TYPES.flatMap((type) => entries
+  .filter(({ types }) => !types || types.includes(type))
+  .map(({ key, label, names, genres, kind = 'discover', providers, dynamic }) => ({
+    id: `mh-${key}`, key, type, name: names?.[type] || label, kind, genre: genres?.[type], providers, dynamic,
+  })));
 
 /** Unique catalog keys (for user-config validation). */
 export function getCatalogKeys() {
-  return [...new Set(SPECS.map((s) => s.key))];
+  return entries.map(({ key }) => key);
 }
 
 /** Grouped catalog options for the configuration UI. */
 export function getCatalogOptions() {
-  const clean = (name) => name.replace(/^[^A-Za-zÁÉÍÓÚÑáéíóúñ]+/, '').trim();
-  return [
-    { group: 'Descubrimiento', items: [
-      { key: 'estrenos', label: 'Estrenos' },
-      { key: 'en-cines', label: 'En cines (solo películas)' },
-      { key: 'tendencia', label: 'Tendencia' },
-      { key: 'populares', label: 'Populares' },
-    ] },
-    { group: 'Géneros', items: [
-      { key: 'accion', label: 'Acción' },
-      { key: 'drama', label: 'Drama' },
-    ] },
-    { group: 'Plataformas', items: PLATFORMS.map((p) => ({ key: p.key, label: clean(p.name) })) },
-    { group: 'Búsqueda', items: [{ key: 'buscar', label: 'Buscar' }] },
-  ];
+  return CATALOG_GROUPS.map(({ key, label, caption, items }) => ({
+    key, label, caption,
+    items: items.map(({ key: itemKey, label: itemLabel, types = CATALOG_TYPES, essential = false }) => ({
+      key: itemKey, label: itemLabel, types: [...types], essential,
+    })),
+  }));
 }
 
 /** Manifest catalog entries, filtered by the user's config (types + keys). */
 export function getCatalogManifest(config = {}) {
-  const types = Array.isArray(config.catalogTypes) ? config.catalogTypes : ['movie', 'series'];
+  const types = Array.isArray(config.catalogTypes) ? config.catalogTypes : CATALOG_TYPES;
   const keys = Array.isArray(config.catalogKeys) ? new Set(config.catalogKeys) : null;
   return SPECS.filter((s) => types.includes(s.type) && (!keys || keys.has(s.key))).map((s) => ({
     type: s.type,
     id: s.id,
     name: s.name,
-    pageSize: 20,
-    extra: s.searchable
+    pageSize: PAGE_SIZE,
+    extra: s.kind === 'search'
       ? [{ name: 'search', isRequired: true }, { name: 'skip' }]
       : [{ name: 'skip' }],
   }));
@@ -121,8 +111,9 @@ function rating(v) {
 }
 
 function mapPreview(r, type) {
-  if (!r?.id) return null;
-  const name = r.title || r.name || r.original_title || r.original_name;
+  if (!Number.isSafeInteger(r?.id) || r.id <= 0 || r.adult === true) return null;
+  const name = [r.title, r.name, r.original_title, r.original_name]
+    .find((value) => typeof value === 'string' && value.trim())?.trim();
   if (!name) return null;
   const genreMap = GENRE_NAMES[type];
   const genres = Array.isArray(r.genre_ids)
@@ -168,7 +159,7 @@ export async function resolveCatalog({ type, id, extra = {} }, config = {}) {
   const base = config.tmdbApiBase;
   const key = config.tmdbApiKey;
   const skip = Math.max(0, Number(extra.skip) || 0);
-  const page = Math.floor(skip / 20) + 1;
+  const page = Math.floor(skip / PAGE_SIZE) + 1;
   const search = String(extra.search || '').trim();
   const media = type === 'series' ? 'tv' : 'movie';
 
@@ -188,14 +179,14 @@ export async function resolveCatalog({ type, id, extra = {} }, config = {}) {
     data = await tmdbFetch(`/${media}/popular`, key, { language: lang, page, region }, 6000, base);
   } else {
     // discover
-    const params = { language: lang, page, include_adult: false, sort_by: spec.sort || 'popularity.desc' };
+    const params = { language: lang, page, include_adult: false, sort_by: 'popularity.desc' };
     if (spec.providers) {
       params.with_watch_providers = spec.providers;
       params.watch_region = region;
       params.with_watch_monetization_types = 'flatrate';
     } else if (spec.genre) {
       params.with_genres = String(spec.genre);
-      params['vote_count.gte'] = spec.voteMin ?? 50;
+      params['vote_count.gte'] = 50;
     } else if (spec.dynamic === 'estrenos') {
       params['vote_count.gte'] = type === 'series' ? 5 : 10;
       if (type === 'series') {
@@ -212,7 +203,14 @@ export async function resolveCatalog({ type, id, extra = {} }, config = {}) {
     data = await tmdbFetch(`/discover/${media}`, key, params, 6000, base);
   }
 
-  const metas = (data?.results || []).map((r) => mapPreview(r, type)).filter(Boolean);
+  const metas = [];
+  const seen = new Set();
+  for (const row of Array.isArray(data?.results) ? data.results : []) {
+    const card = mapPreview(row, type);
+    if (!card || seen.has(card.id)) continue;
+    seen.add(card.id);
+    metas.push(card);
+  }
   const result = { metas };
   catalogCache.set(cacheKey, result, metas.length ? 30 * 60 * 1000 : 2 * 60 * 1000);
   return result;

@@ -98,8 +98,8 @@ Con `TMDB_API_KEY` configurada, el manifiesto añade los recursos `catalog` y `m
 
 - **Por plataforma** (región `CATALOG_REGION`, por defecto `US`): Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+, Crunchyroll.
 - **Por género**: Acción, Drama.
-- **Descubrimiento**: Estrenos (lanzamientos recientes), En cines (solo películas), Tendencia, Populares.
-- **Búsqueda**: catálogo `🔎 Buscar` (extra `search`) para la búsqueda global de Stremio.
+- **Descubrir**: Estrenos (lanzamientos recientes), En cines (solo películas), Tendencias, Populares. En Stremio estas filas salen primero, seguidas de Plataformas, Géneros y Búsqueda.
+- **Búsqueda**: catálogo `Buscar` (extra `search`) para la búsqueda global de Stremio.
 
 Cada ítem del catálogo usa IDs `tmdb:...`; al abrirlo, Stremio pide la ficha a `/meta` (poster, fondo, logo, sinopsis, reparto, dirección, tráilers y, en series, la lista de episodios) y los streams a `/stream`. El texto usa `CATALOG_LANGUAGE` (por defecto `es-MX`, español latino). Sin clave TMDB, el addon sigue entregando streams y los catálogos quedan ocultos.
 
@@ -111,7 +111,8 @@ Cada usuario configura su propio addon sin tocar el servidor: abre `https://tu-d
 
 - **TMDB API Key propia** (opcional si el servidor ya tiene una; viaja en tu URL, base64 sin cifrar).
 - **Idioma** de textos (es-MX por defecto) y **región** de plataformas (US por defecto).
-- **Tipos** (películas/series) y **catálogos exactos**: estrenos, en cines, tendencia, populares, acción, drama, una fila por plataforma (Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+, Crunchyroll) y búsqueda.
+- **Tipos** (películas/series) y **catálogos exactos**: estrenos, en cines, tendencias, populares, acción, drama, una fila por plataforma (Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+, Crunchyroll) y búsqueda.
+- **Selección rápida de catálogos**: Esenciales (Estrenos, En cines, Tendencias y Buscar), Todos o Ninguno. Puedes ajustar cada grupo y ver cuántos catálogos quedan activos por tipo. Las instalaciones existentes conservan los mismos IDs y selecciones.
 - **Resultados**: máximo total y por fuente, dentro de los límites `MAX_STREAMS` y `MAX_STREAMS_PER_PROVIDER` del servidor.
 
 La página genera una URL personal `https://tu-dominio/{config}/manifest.json` que se instala en Stremio (Addons → pegar URL → Install). Nada se guarda en el servidor: toda la configuración vive en la URL. Reabrir `/{config}/configure` precarga tus elecciones para editarlas.

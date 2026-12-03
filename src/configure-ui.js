@@ -70,11 +70,29 @@ export const CONFIGURE_CSS = `
   .setup .check:has(input:checked) { border-color: #654746; }
   .setup .note { border-color: #d58371; color: #cbbab9; }
   .setup .note.warn { border-color: #f0ae71; }
-  .catalog-fold { background: #151315; border: 1px solid var(--border); border-radius: 10px; margin-top: 8px; }
-  .catalog-fold > summary { cursor: pointer; padding: 9px 12px; font-size: .84rem; font-weight: 650; }
-  .catalog-fold .group-count { float: right; font-variant-numeric: tabular-nums; color: var(--subtle); }
-  .catalog-fold .catalog-body { padding: 0 10px 10px; }
-  .catalog-fold .mini-actions { text-align: right; margin-bottom: 6px; }
+  .catalog-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 216px), 1fr)); gap: 14px 18px; margin: 0 0 17px; }
+  .catalog-controls .field { margin: 0 0 7px; font-size: .79rem; color: #decfcb; }
+  .setup .catalog-types { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .catalog-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 3px; border: 1px solid #3c3337; border-radius: 9px; background: #151315; }
+  .catalog-presets button { min-width: 0; min-height: 36px; padding: 4px; color: #d6c9c6; background: transparent; border: 1px solid transparent; border-radius: 6px; font-size: .75rem; font-weight: 650; cursor: pointer; }
+  .catalog-presets button:hover { background: #2b2428; }
+  .catalog-presets button[aria-pressed="true"] { border-color: #704842; color: #ffd0c4; background: #382527; }
+  .catalog-fold { background: #151315; border: 1px solid var(--border); border-radius: 11px; margin-top: 8px; }
+  .catalog-fold > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto 12px; align-items: center; gap: 10px; list-style: none; cursor: pointer; padding: 12px; }
+  .catalog-fold > summary::-webkit-details-marker { display: none; }
+  .catalog-fold > summary::after { content: ''; width: 6px; height: 6px; border-right: 1.5px solid var(--subtle); border-bottom: 1.5px solid var(--subtle); transform: rotate(-45deg); }
+  .catalog-fold[open] > summary::after { transform: rotate(45deg); }
+  .catalog-fold > summary:hover .catalog-group-label strong { color: var(--accent); }
+  .catalog-group-label strong, .catalog-group-label small { display: block; }
+  .catalog-group-label strong { font-size: .9rem; font-weight: 680; }
+  .catalog-group-label small { margin-top: 3px; font-size: .75rem; color: var(--subtle); }
+  .catalog-fold .group-count { border: 1px solid #483a3e; border-radius: 99px; background: #261f23; color: #e1c7c0; padding: 2px 7px; font-size: .73rem; font-variant-numeric: tabular-nums; }
+  .catalog-fold .catalog-body { padding: 0 12px 9px; }
+  .catalog-body .check small { display: block; color: var(--subtle); font-size: .71rem; }
+  .catalog-body .check:has(input:disabled) { opacity: .6; cursor: default; border-color: #3c3337; }
+  .catalog-fold .mini-actions { display: flex; gap: 14px; justify-content: flex-end; padding-top: 5px; }
+  .catalog-text-btn { min-height: 32px; border: 0; padding: 0 2px; background: none; color: var(--accent); font-size: .75rem; cursor: pointer; }
+  .catalog-text-btn:hover { text-decoration: underline; }
   .setup-install { position: sticky; top: 87px; min-width: 0; background: linear-gradient(152deg, #302126 0%, #20191d 46%, #191719 100%); border-color: #63413f; }
   .setup-install .setup-kicker { margin-bottom: 9px; font-size: .7rem; letter-spacing: .14em; }
   .setup-install h2 { margin: 0 0 7px; font-size: 1.49rem; }

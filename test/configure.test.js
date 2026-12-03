@@ -64,6 +64,11 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   assert.match(page, /class="setup-panel setup-install"/);
   assert.match(page, /id="urlBox"[^>]*readonly/);
   assert.match(page, /id="summaryResults"/);
+  assert.match(page, /Tu catálogo en Stremio/);
+  assert.match(page, /data-catalog-preset="essential"[^>]*>Esenciales/);
+  assert.match(page, /data-catalog-preset="all"[^>]*>Todos/);
+  assert.match(page, /data-catalog-preset="none"[^>]*>Ninguno/);
+  assert.match(page, /data-count-group="discover"[\s\S]+data-count-group="platforms"[\s\S]+data-count-group="genres"[\s\S]+data-count-group="search"/);
   const heroAsset = await fetch(`${base}/assets/configure-cinema.webp`);
   assert.equal(heroAsset.status, 200);
   assert.equal(heroAsset.headers.get('content-type'), 'image/webp');

@@ -59,6 +59,7 @@ function limitControl(id, label, caption, max) {
 /** Render the personal installer; preferences are encoded in its URL. */
 export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults, hasServerTmdb = false, version = '' }) {
   const groups = getCatalogOptions();
+  const options = groups.flatMap(({ items }) => items);
   const initialJson = jsonForScript(initial || {});
   const langOptions = CONFIG_LANGS.map(
     (l) => `<option value="${l}">${esc(LANG_LABELS[l] || l)}</option>`,
@@ -67,22 +68,22 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
     (r) => `<option value="${r}">${esc(REGION_LABELS[r] || r)} (${r})</option>`,
   ).join('');
 
-  const catalogGroupsHtml = groups
-    .map((g, gi) => {
-      const items = g.items
-        .map(
-          (it) => `<label class="check"><input type="checkbox" class="cat" value="${esc(it.key)}" checked /> <span>${esc(it.label)}</span></label>`,
-        )
-        .join('\n          ');
-      return `<details class="catalog-fold"${gi === 0 ? ' open' : ''}>
-        <summary>${esc(g.group)} <span class="group-count" data-count-group="${gi}"></span></summary>
-        <div class="catalog-body">
-          <div class="mini-actions"><button type="button" class="linkbtn" data-group="${gi}" data-action="all">Todos</button> · <button type="button" class="linkbtn" data-group="${gi}" data-action="none">Ninguno</button></div>
-          <div class="checks" data-group="${gi}">${items}</div>
+  const catalogGroupsHtml = groups.map(({ key, label, caption, items }, index) => {
+    const checks = items.map((item) => `<label class="check"><input type="checkbox" class="cat" value="${esc(item.key)}" checked /> <span>${esc(item.label)}${item.types.length === 1 ? '<small>Solo películas</small>' : ''}</span></label>`).join('');
+    return `<details class="catalog-fold"${index === 0 ? ' open' : ''}>
+      <summary>
+        <span class="catalog-group-label"><strong>${esc(label)}</strong><small>${esc(caption)}</small></span>
+        <span class="group-count" data-count-group="${key}" aria-label="Opciones activas"></span>
+      </summary>
+      <div class="catalog-body">
+        <div class="checks" data-group="${key}">${checks}</div>
+        <div class="mini-actions">
+          <button type="button" class="catalog-text-btn" data-group="${key}" data-action="all" aria-label="Seleccionar todos en ${esc(label)}">Seleccionar</button>
+          <button type="button" class="catalog-text-btn" data-group="${key}" data-action="none" aria-label="Quitar todos en ${esc(label)}">Quitar</button>
         </div>
-      </details>`;
-    })
-    .join('\n      ');
+      </div>
+    </details>`;
+  }).join('');
 
   return `<!doctype html>
 <html lang="es">
@@ -129,13 +130,25 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         <section class="setup-panel" id="catalogos" aria-labelledby="catalog-title">
           <div class="setup-heading">
             <span class="setup-index" aria-hidden="true">02</span>
-            <div><h2 id="catalog-title">Tus catálogos</h2><p class="section-copy">Elige las filas de películas y series que quieres ver en Stremio.</p></div>
+            <div><h2 id="catalog-title">Tu catálogo en Stremio</h2><p class="section-copy">Elige qué explorar y qué secciones quieres tener a mano.</p></div>
           </div>
-          <div class="checks" style="margin-bottom: 14px;">
-            <label class="check"><input type="checkbox" id="typeMovie" checked /> <span>Películas</span></label>
-            <label class="check"><input type="checkbox" id="typeSeries" checked /> <span>Series</span></label>
+          <div class="catalog-controls">
+            <div>
+              <p class="field">Tipos de contenido</p>
+              <div class="checks catalog-types">
+                <label class="check"><input type="checkbox" id="typeMovie" checked /> <span>Películas</span></label>
+                <label class="check"><input type="checkbox" id="typeSeries" checked /> <span>Series</span></label>
+              </div>
+            </div>
+            <div>
+              <p class="field">Selección rápida</p>
+              <div class="catalog-presets" role="group" aria-label="Selección rápida de catálogos">
+                <button type="button" data-catalog-preset="essential" aria-pressed="false">Esenciales</button>
+                <button type="button" data-catalog-preset="all" aria-pressed="true">Todos</button>
+                <button type="button" data-catalog-preset="none" aria-pressed="false">Ninguno</button>
+              </div>
+            </div>
           </div>
-          <hr class="divider" />
           ${catalogGroupsHtml}
         </section>
 
@@ -168,7 +181,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         <dl class="setup-summary">
           <div><dt>${icon('play')} Reproducción</dt><dd>Directos · HLS y MP4</dd></div>
           <div><dt>${icon('list')} Tope de resultados</dt><dd id="summaryResults">—</dd></div>
-          <div><dt>${icon('grid')} Catálogos elegidos</dt><dd id="summaryCatalogs">—</dd></div>
+          <div><dt>${icon('grid')} Catálogos elegidos</dt><dd id="summaryCatalogs" aria-live="polite">—</dd></div>
         </dl>
         <label class="field" for="urlBox">${icon('link')} Enlace personal</label>
         <input id="urlBox" class="urlbox" type="text" readonly spellcheck="false" />
@@ -190,7 +203,13 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
     const INITIAL = ${initialJson};
     const PLAYBACK = ${jsonForScript(playbackDefaults)};
     const LIMITS = ['maxStreams', 'maxStreamsPerProvider'];
-    const ALL_KEYS = ${jsonForScript(groups.flatMap((g) => g.items.map((i) => i.key)))};
+    const CATALOGS = ${jsonForScript(Object.fromEntries(options.map(({ key, types }) => [key, types])))};
+    const PRESETS = ${jsonForScript({
+      essential: options.filter((option) => option.essential).map(({ key }) => key),
+      all: options.map(({ key }) => key),
+      none: [],
+    })};
+    const catalogInputs = [...document.querySelectorAll('.cat')];
     const $ = (id) => document.getElementById(id);
 
     // Restore a previous configuration when arriving via /<config>/configure.
@@ -230,7 +249,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
       if (types.length === 0) { types.push('movie'); $('typeMovie').checked = true; }
       if (types.length !== 2) cfg.types = types;
       const cats = Array.from(document.querySelectorAll('.cat:checked')).map((c) => c.value);
-      if (cats.length !== ALL_KEYS.length) cfg.cats = cats;
+      if (cats.length !== PRESETS.all.length) cfg.cats = cats;
       for (const key of LIMITS) {
         const value = resultLimit(key);
         if (value !== PLAYBACK[key]) cfg[key] = value;
@@ -244,10 +263,21 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
       const url = hasCfg ? BASE + '/' + b64url(JSON.stringify(cfg)) + '/manifest.json' : BASE + '/manifest.json';
       $('urlBox').value = url;
       $('summaryResults').textContent = resultLimit('maxStreams');
-      $('summaryCatalogs').textContent = (cfg.cats ?? ALL_KEYS).length + ' de ' + ALL_KEYS.length;
+      const types = new Set(cfg.types || ['movie', 'series']);
+      const countRows = (key) => CATALOGS[key].filter((type) => types.has(type)).length;
+      const activeOptions = cfg.cats ?? PRESETS.all;
+      const selected = new Set(activeOptions);
+      const total = PRESETS.all.reduce((sum, key) => sum + countRows(key), 0);
+      const count = activeOptions.reduce((sum, key) => sum + countRows(key), 0);
+      $('summaryCatalogs').textContent = count + ' de ' + total;
+      catalogInputs.forEach((input) => { input.disabled = countRows(input.value) === 0; });
+      document.querySelectorAll('[data-catalog-preset]').forEach((button) => {
+        const keys = PRESETS[button.dataset.catalogPreset];
+        button.setAttribute('aria-pressed', String(keys.length === selected.size && keys.every((key) => selected.has(key))));
+      });
       document.querySelectorAll('[data-count-group]').forEach((count) => {
         const group = document.querySelector('.checks[data-group="' + count.dataset.countGroup + '"]');
-        count.textContent = group.querySelectorAll('.cat:checked').length + '/' + group.querySelectorAll('.cat').length;
+        count.textContent = group.querySelectorAll('.cat:checked:not(:disabled)').length + '/' + group.querySelectorAll('.cat:not(:disabled)').length;
       });
       document.querySelectorAll('[data-limit]').forEach((btn) => {
         const key = btn.dataset.limit;
@@ -266,10 +296,17 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         update();
       });
     });
-    document.querySelectorAll('.linkbtn').forEach((btn) => {
+    document.querySelectorAll('[data-catalog-preset]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const keys = new Set(PRESETS[button.dataset.catalogPreset]);
+        catalogInputs.forEach((input) => { input.checked = keys.has(input.value); });
+        update();
+      });
+    });
+    document.querySelectorAll('.catalog-text-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const group = document.querySelector('.checks[data-group="' + btn.dataset.group + '"]');
-        group.querySelectorAll('.cat').forEach((c) => { c.checked = btn.dataset.action === 'all'; });
+        group.querySelectorAll('.cat:not(:disabled)').forEach((c) => { c.checked = btn.dataset.action === 'all'; });
         update();
       });
     });
