@@ -34,7 +34,6 @@ function onlyUnLimPlay(base, extra = {}) {
     enableAreaDocumental: false,
     enableDocumaniaTV: false,
     enableMovienerds: false,
-    enableP2P: false,
     verifyStreams: false,
     logRequests: false,
     providerTimeoutMs: 5000,

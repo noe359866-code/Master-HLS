@@ -63,7 +63,6 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
     enableAreaDocumental: false,
     enableDocumaniaTV: false,
     enableMovienerds: false,
-    enableP2P: false,
     enableUnLimPlay: true,
     verifyStreams: true,
   };
@@ -140,7 +139,6 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
     enableAreaDocumental: false,
     enableDocumaniaTV: false,
     enableMovienerds: false,
-    enableP2P: false,
     logRequests: false,
   };
   const app = createApp({ baseConfig });
@@ -177,9 +175,9 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig lists 16 sources and enables PelisJuanita by default', async (t) => {
+test('getBaseConfig lists 15 direct sources and enables PelisJuanita by default', async (t) => {
   const defaults = getBaseConfig({});
-  for (const flag of ['enableFanPelis', 'enablePelisForte', 'enableAreaDocumental', 'enableDocumaniaTV', 'enableMovienerds', 'enableCineCalidad', 'enableLaMovie', 'enableP2P']) {
+  for (const flag of ['enableFanPelis', 'enablePelisForte', 'enableAreaDocumental', 'enableDocumaniaTV', 'enableMovienerds', 'enableCineCalidad', 'enableLaMovie']) {
     assert.equal(defaults[flag], true, `${flag} should default to true`);
   }
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
@@ -203,7 +201,9 @@ test('getBaseConfig lists 16 sources and enables PelisJuanita by default', async
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(Object.keys(health.providers).length, 16);
+  assert.equal(Object.keys(health.providers).length, 15);
+  assert.ok(!Object.hasOwn(health, 'p2p'));
+  assert.ok(!Object.hasOwn(health.providers, 'p2p'));
   assert.equal(health.providers.cinecalidad, true);
   assert.equal(health.providers.lamovie, true);
   assert.equal(health.providers.pelisjuanita, true);

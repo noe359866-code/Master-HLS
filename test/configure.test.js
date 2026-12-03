@@ -6,120 +6,50 @@ import { getBaseConfig } from '../src/config.js';
 import { createApp } from '../src/server.js';
 import { encodeUserConfig, mergeConfig, parseUserConfig } from '../src/userconfig.js';
 
-test('user config round-trips through base64url and validates every field', () => {
-  const cfg = {
-    tmdb: 'my-tmdb-key',
-    lang: 'es-ES',
-    region: 'MX',
-    types: ['movie'],
-    cats: ['estrenos', 'accion', 'netflix'],
-    p2p: 0,
-    direct: 1,
-    maxStreams: 8,
-    maxStreamsPerProvider: 3,
-    p2pMin: 2160,
-    trio: 0,
-    p2pLang: 'lat',
-    p2pProfile: 'remux',
-    esOnly: 1,
-    trioUrl: 'https://torrentio.strem.fun/language=spanish,latino|sort=qualitysize/manifest.json',
-    mf: 'https://mediafusion.elfhosted.com/abc/manifest.json',
-    comet: 'https://comet.elfhosted.com/xyz',
+const legacyPreferences = {
+  direct: 0, p2p: 1, p2pMin: 2160, trio: 1, p2pLang: 'lat', p2pProfile: 'remux', esOnly: 1,
+  trioUrl: 'https://legacy.example/torrentio/manifest.json',
+  mf: 'https://legacy.example/mediafusion/manifest.json',
+  comet: 'https://legacy.example/comet/manifest.json',
+};
+
+test('legacy installation configs keep catalogs and limits but ignore retired playback settings', () => {
+  const preferences = {
+    tmdb: 'my-tmdb-key', lang: 'es-ES', region: 'MX', types: ['movie'],
+    cats: ['estrenos', 'accion', 'netflix'], maxStreams: 8, maxStreamsPerProvider: 3,
   };
-  const parsed = parseUserConfig(encodeUserConfig(cfg));
-  assert.equal(parsed.tmdb, 'my-tmdb-key');
-  assert.equal(parsed.lang, 'es-ES');
-  assert.equal(parsed.region, 'MX');
-  assert.deepEqual(parsed.types, ['movie']);
-  assert.deepEqual(parsed.cats, ['estrenos', 'accion', 'netflix']);
-  assert.equal(parsed.p2p, 0);
-  assert.equal(parsed.direct, 1);
-  assert.equal(parsed.maxStreams, 8);
-  assert.equal(parsed.maxStreamsPerProvider, 3);
-  assert.equal(parsed.p2pMin, 2160);
-  assert.equal(parsed.trio, 0);
-  assert.equal(parsed.p2pLang, 'lat');
-  assert.equal(parsed.p2pProfile, 'remux');
-  assert.equal(parsed.esOnly, 1);
-  assert.equal(parsed.trioUrl, undefined); // legacy user override is ignored
-  assert.equal(parsed.mf, 'https://mediafusion.elfhosted.com/abc'); // manifest stripped
-  assert.equal(parsed.comet, 'https://comet.elfhosted.com/xyz');
+  const parsed = parseUserConfig(encodeUserConfig({ ...preferences, ...legacyPreferences }));
+  assert.deepEqual(parsed, preferences);
+
+  const base = getBaseConfig({ ENABLE_P2P: '1', TORRENTIO_CONFIG_URL: 'https://legacy.example' });
+  assert.ok(!Object.hasOwn(base, 'enableP2P'));
+  assert.ok(!Object.hasOwn(base, 'torrentioConfigUrl'));
+  const merged = mergeConfig(base, parsed);
+  assert.equal(merged.tmdbApiKey, 'my-tmdb-key');
+  assert.equal(merged.catalogLanguage, 'es-ES');
+  assert.equal(merged.catalogRegion, 'MX');
+  assert.deepEqual(merged.catalogTypes, ['movie']);
+  assert.deepEqual(merged.catalogKeys, ['estrenos', 'accion', 'netflix']);
+  assert.equal(merged.maxStreams, 8);
+  assert.equal(merged.maxStreamsPerProvider, 3);
+  assert.ok(!Object.hasOwn(merged, 'enableDirectStreams'));
+  assert.equal(mergeConfig(base, null), base);
 });
 
 test('parseUserConfig rejects garbage and strips unknown values', () => {
-  assert.equal(parseUserConfig(''), null);
-  assert.equal(parseUserConfig('!!!not-base64!!!'), null);
-  assert.equal(parseUserConfig('x'.repeat(5000)), null);
-  assert.equal(parseUserConfig(Buffer.from('[1,2]').toString('base64url')), null);
-  assert.equal(parseUserConfig(Buffer.from('"str"').toString('base64url')), null);
-
+  for (const raw of ['', '!!!not-base64!!!', 'x'.repeat(5000), encodeUserConfig([1, 2]), encodeUserConfig('str')]) {
+    assert.equal(parseUserConfig(raw), null);
+  }
   const parsed = parseUserConfig(encodeUserConfig({
-    lang: 'xx-XX',
-    region: 'ZZ',
-    types: ['movie', 'audio', 'movie'],
-    cats: ['netflix', 'fake-catalog', 'netflix'],
-    p2p: 7,
-    direct: '0',
-    maxStreams: 0,
-    maxStreamsPerProvider: 2.5,
-    p2pMin: 720,
-    p2pLang: 'klingon',
-    p2pProfile: '4k-only',
-    esOnly: 5,
-    trioUrl: 'javascript:alert(1)',
-    mf: 'javascript:alert(1)',
-    tmdb: '   ',
+    lang: 'xx-XX', region: 'ZZ', types: ['movie', 'audio', 'movie'],
+    cats: ['netflix', 'fake-catalog', 'netflix'], maxStreams: 0,
+    maxStreamsPerProvider: 2.5, tmdb: '   ', obsolete: 1,
   }));
-  assert.ok(parsed);
-  assert.equal(parsed.lang, undefined);
-  assert.equal(parsed.region, undefined);
-  assert.deepEqual(parsed.types, ['movie']);
-  assert.deepEqual(parsed.cats, ['netflix']);
-  assert.equal(parsed.p2p, undefined);
-  assert.equal(parsed.direct, undefined);
-  assert.equal(parsed.maxStreams, undefined);
-  assert.equal(parsed.maxStreamsPerProvider, undefined);
-  assert.equal(parsed.p2pMin, undefined); // 720 is not a legal floor
-  assert.equal(parsed.p2pLang, undefined);
-  assert.equal(parsed.p2pProfile, undefined);
-  assert.equal(parsed.esOnly, undefined);
-  assert.equal(parsed.trioUrl, undefined);
-  assert.equal(parsed.mf, undefined);
-  assert.equal(parsed.tmdb, undefined);
-});
-
-test('mergeConfig overlays user choices and never lowers the P2P floor below 1080', () => {
-  const base = { ...getBaseConfig({}), tmdbApiKey: '' };
-  const user = parseUserConfig(encodeUserConfig({ tmdb: 'k', lang: 'es-ES', region: 'MX', types: ['series'], cats: ['drama'], p2p: 1, p2pMin: 2160 }));
-  const merged = mergeConfig(base, user);
-  assert.equal(merged.tmdbApiKey, 'k');
-  assert.equal(merged.catalogLanguage, 'es-ES');
-  assert.equal(merged.catalogRegion, 'MX');
-  assert.deepEqual(merged.catalogTypes, ['series']);
-  assert.deepEqual(merged.catalogKeys, ['drama']);
-  assert.equal(merged.enableP2P, true);
-  assert.equal(merged.p2pMinQuality, 2160);
-
-  // No user config -> base untouched.
-  assert.equal(mergeConfig(base, null), base);
-
-  // Defaults keep P2P on with a 1080 floor, Spanish priority and REMUX preference.
-  assert.equal(base.enableP2P, true);
-  assert.equal(base.p2pMinQuality, 1080);
-  assert.equal(base.p2pLanguage, 'es');
-  assert.equal(base.p2pProfile, 'prefer');
-  assert.equal(base.p2pSpanishOnly, false);
-  const lowFloor = getBaseConfig({ P2P_MIN_QUALITY: '480' });
-  assert.equal(lowFloor.p2pMinQuality, 1080);
-
-  const custom = mergeConfig(base, parseUserConfig(encodeUserConfig({ p2pLang: 'all', p2pProfile: 'remux', esOnly: 1 })));
-  assert.equal(custom.p2pLanguage, 'all');
-  assert.equal(custom.p2pProfile, 'remux');
-  assert.equal(custom.p2pSpanishOnly, true);
+  assert.deepEqual(parsed, { types: ['movie'], cats: ['netflix'] });
 });
 
 test('/configure renders the real picker and /<cfg>/ routes honor the user config', async (t) => {
-  const baseConfig = { ...getBaseConfig({}), tmdbApiKey: '', enableP2P: false, logRequests: false };
+  const baseConfig = { ...getBaseConfig({}), tmdbApiKey: '', logRequests: false };
   const app = createApp({ baseConfig });
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
@@ -129,17 +59,8 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   // 1. Configure page: real form, no demo data.
   const page = await (await fetch(`${base}/configure`)).text();
   assert.match(page, /Configura tu Fanpelis/);
-  assert.match(page, /Torrentio/);
-  assert.match(page, /p2pMin/);
-  assert.match(page, /Solo 4K/);
-  assert.match(page, /p2pLang/);
-  assert.match(page, /Solo REMUX/);
-  assert.match(page, /esOnly/);
-  assert.doesNotMatch(page, /trioUrl|torrentio\.strem\.fun\/configure/);
-  assert.match(page, /id="streamMode"/);
-  assert.match(page, /type="radio" name="streamMode" value="both"/);
-  assert.match(page, /type="radio" name="streamMode" value="direct"/);
-  assert.match(page, /type="radio" name="streamMode" value="p2p"/);
+  assert.match(page, /Directos · HLS y MP4/);
+  assert.doesNotMatch(page, /streamMode|P2P|Torrentio|MediaFusion|Comet/i);
   assert.match(page, /class="setup-panel setup-install"/);
   assert.match(page, /id="urlBox"[^>]*readonly/);
   assert.match(page, /id="summaryResults"/);
@@ -157,7 +78,7 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   assert.match(page, /class="nav"/);
 
   // 2. Configured manifest: user key enables catalogs, filtered by types+cats.
-  const cfg = encodeUserConfig({ tmdb: 'user-key', lang: 'es-ES', region: 'MX', types: ['movie'], cats: ['estrenos', 'accion'], p2p: 0, p2pMin: 2160, maxStreams: 4, trioUrl: 'https://legacy.example/private' });
+  const cfg = encodeUserConfig({ tmdb: 'user-key', lang: 'es-ES', region: 'MX', types: ['movie'], cats: ['estrenos', 'accion'], ...legacyPreferences, maxStreams: 4 });
   const manifest = await (await fetch(`${base}/${cfg}/manifest.json`)).json();
   assert.equal(manifest.behaviorHints.configurable, true);
   assert.deepEqual(manifest.types, ['movie']);
@@ -190,7 +111,8 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   // 7. Landing links to the configurator.
   const landing = await (await fetch(`${base}/`)).text();
   assert.match(landing, /href="\/configure"/);
-  assert.match(landing, /P2P 1080p–4K/);
+  assert.match(landing, /HLS · MP4 directos/);
+  assert.doesNotMatch(landing, /P2P|Torrentio|MediaFusion|Comet/i);
 });
 
 test('per-user playback limits cannot exceed the server limits', () => {
@@ -199,11 +121,9 @@ test('per-user playback limits cannot exceed the server limits', () => {
   const merged = mergeConfig(base, prefs);
   assert.equal(merged.maxStreams, 9);
   assert.equal(merged.maxStreamsPerProvider, 3);
-  assert.equal(merged.enableDirectStreams, false);
-  assert.equal(merged.enableP2P, true);
 });
 
-test('configured stream endpoint enforces the selected modes and result limits', async (t) => {
+test('configured stream endpoint only returns direct results, even for old P2P-only installs', async (t) => {
   const hits = { direct: 0, p2p: 0 };
   let upstreamUrl;
   const api = http.createServer((req, res) => {
@@ -228,12 +148,16 @@ test('configured stream endpoint enforces the selected modes and result limits',
   upstreamUrl = `http://127.0.0.1:${api.address().port}`;
 
   const fetchLocal = globalThis.fetch;
+  const externalRequests = [];
   t.mock.method(globalThis, 'fetch', (input, init) => {
     const url = new URL(input);
     if (url.hostname === 'api.themoviedb.org' && url.pathname === '/3/movie/921234') {
       return Promise.resolve(Response.json({ title: 'Fixture', external_ids: { imdb_id: 'tt9212345' } }));
     }
-    assert.equal(url.hostname, '127.0.0.1');
+    if (url.hostname !== '127.0.0.1') {
+      externalRequests.push(url.host);
+      throw new Error('Unexpected external request');
+    }
     return fetchLocal(input, init);
   });
 
@@ -241,6 +165,7 @@ test('configured stream endpoint enforces the selected modes and result limits',
   for (const key of Object.keys(baseConfig)) if (key.startsWith('enable')) baseConfig[key] = false;
   Object.assign(baseConfig, {
     enableUnLimPlay: true,
+    // Even legacy in-memory settings cannot reactivate the removed provider.
     enableP2P: true,
     tmdbApiKey: 'test-key',
     unlimplayApiKey: 'test-key',
@@ -259,19 +184,18 @@ test('configured stream endpoint enforces the selected modes and result limits',
     return (await res.json()).streams;
   }
 
-  const direct = await streamsFor({ p2p: 0, maxStreams: 1 });
+  const direct = await streamsFor({ maxStreams: 1 });
   assert.equal(direct.length, 1);
   assert.ok(direct[0].url);
   assert.deepEqual(hits, { direct: 1, p2p: 0 });
 
-  const torrent = await streamsFor({ direct: 0, p2p: 1, maxStreamsPerProvider: 2 });
-  assert.equal(torrent.length, 2);
-  assert.ok(torrent.every((stream) => stream.infoHash));
-  assert.deepEqual(hits, { direct: 1, p2p: 1 });
+  const legacy = await streamsFor({ ...legacyPreferences, maxStreamsPerProvider: 2 });
+  assert.equal(legacy.length, 2);
+  assert.ok(legacy.every((stream) => stream.url?.endsWith('.mp4') && !Object.hasOwn(stream, 'infoHash') && !Object.hasOwn(stream, 'sources')));
+  assert.deepEqual(hits, { direct: 2, p2p: 0 });
 
-  const mixed = await streamsFor({ maxStreams: 4, maxStreamsPerProvider: 2 });
-  assert.equal(mixed.length, 4);
-  assert.equal(mixed.filter((stream) => stream.infoHash).length, 2);
-  assert.equal(mixed.filter((stream) => stream.url).length, 2);
-  assert.deepEqual(hits, { direct: 2, p2p: 2 });
+  // Retired preferences don't change the output or create a separate cache entry.
+  assert.deepEqual(await streamsFor({ maxStreamsPerProvider: 2 }), legacy);
+  assert.deepEqual(hits, { direct: 2, p2p: 0 });
+  assert.deepEqual(externalRequests, []);
 });

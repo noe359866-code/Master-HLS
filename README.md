@@ -1,6 +1,6 @@
 # Fanpelis — Addon de Stremio
 
-Addon de Stremio para películas, series y anime: **catálogos TMDB** con posters, **streams directos HLS (`.m3u8`) y MP4 (`.mp4`)** y fuentes **P2P solo en 1080p–4K** (español, preferencia REMUX). Configuración por usuario y diseño **Apple TV+ × Prime Video**, listo para desplegar en **Render.com**.
+Addon de Stremio para películas, series y anime: **catálogos TMDB** con posters, **streams directos HLS (`.m3u8`) y MP4 (`.mp4`)**. Configuración por usuario y diseño **Apple TV+ × Prime Video**, listo para desplegar en **Render.com**.
 
 ## Marca
 
@@ -42,10 +42,9 @@ Los extractores convierten embeds de terceros en URLs directas `.m3u8`/`.mp4`:
 
 - **Catálogos TMDB** (`resources: ["stream", "catalog", "meta"]` con `TMDB_API_KEY`): 27 catálogos con posters y fichas completas — plataformas (Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+, Crunchyroll), géneros (Acción, Drama), Estrenos, En cines, Tendencia, Populares y búsqueda, para películas y series. Las series incluyen lista de episodios (`videos`).
 - **Diseño Apple TV+ × Prime Video**: web con lienzo negro cinematográfico, superficies de vidrio esmerilado (glassmorphism), azul Prime `#00A8E1`, tipografía estilo SF, nav superior difuminada, filas horizontales de plataformas tipo canales y una fila de **posters reales de Estrenos** (solo aparece si tu catálogo TMDB devuelve datos; sin contenido de relleno).
-- **Configuración por usuario** (`/configure`): cada usuario elige catálogos, idioma, región, tipo de enlaces y límite de resultados, y obtiene su propia URL de instalación `/{config}/manifest.json`. Sin cuentas y sin datos guardados en el servidor.
-- **P2P solo 1080p–4K**: Torrentio por defecto (sin cuenta) + MediaFusion/Comet opcionales. Filtro duro por resolución (nada de 720p, CAM ni resolución desconocida), orden por calidad/seeders y dedupe por infoHash. Reproducción con el motor torrent de Stremio.
+- **Configuración por usuario** (`/configure`): cada usuario elige catálogos, idioma, región y límites de resultados, y obtiene su propia URL de instalación `/{config}/manifest.json`. Sin cuentas y sin datos guardados en el servidor.
 - **Etiquetas limpias y diseñadas**: los streams se muestran sin nombres de proveedores ni hosts. Nombre = punto de calidad + resolución + formato (`🔵 1080p · HLS`); detalle = idioma con bandera + tamaño + título (`🇲🇽 Latino · 💾 1.40 GB`).
-- **Directos solo HLS y MP4** (más P2P con infoHash): descarta páginas HTML/iframe sin resolver, enlaces de Mega, MKV, etc. Verifica que los playlists respondan con `#EXTM3U` (detectando la resolución máxima del master) y los MP4 con `200/206`, rechazando páginas HTML/paywalls disfrazados de vídeo.
+- **Directos solo HLS y MP4**: descarta páginas HTML/iframe sin resolver, enlaces de Mega, MKV, etc. Verifica que los playlists respondan con `#EXTM3U` (detectando la resolución máxima del master) y los MP4 con `200/206`, rechazando páginas HTML/paywalls disfrazados de vídeo.
 - **Sin proxy ni retransmisión**: entrega directamente las URLs finales `.m3u8` / `.mp4` a Stremio (con `behaviorHints.proxyHeaders` cuando algún servidor requiere `Referer`/`Origin`), evitando consumo de ancho de banda en Render. Muestra el **tamaño del vídeo** (`videoSize`) cuando el servidor lo informa.
 - **Cancelación real por presupuesto**: cada proveedor corre con su propio `AbortSignal`; si agota su tiempo, las peticiones en vuelo se cancelan (sin trabajo "zombie"). La búsqueda de metadatos y la verificación también tienen presupuesto propio.
 - **HTTP endurecido**: lecturas en streaming con límite de bytes y timeout desde la cola hasta el cuerpo. Las lecturas idénticas comparten petición solo dentro del mismo presupuesto. Hay límites de concurrencia global y por host, y reintentos con espera progresiva y `Retry-After` acotado.
@@ -113,27 +112,11 @@ Cada usuario configura su propio addon sin tocar el servidor: abre `https://tu-d
 - **TMDB API Key propia** (opcional si el servidor ya tiene una; viaja en tu URL, base64 sin cifrar).
 - **Idioma** de textos (es-MX por defecto) y **región** de plataformas (US por defecto).
 - **Tipos** (películas/series) y **catálogos exactos**: estrenos, en cines, tendencia, populares, acción, drama, una fila por plataforma (Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+, Crunchyroll) y búsqueda.
-- **Reproducción**: solo directos (HLS/MP4), solo P2P o ambos. No necesitas pegar ninguna URL de Torrentio.
-- **Resultados**: máximo total y por fuente, dentro de los límites `MAX_STREAMS` y `MAX_STREAMS_PER_PROVIDER` del servidor. P2P cuenta como una fuente.
-- **P2P avanzado**: resolución mínima (1080p+ o solo 4K), prioridad de idioma, perfil REMUX y filtro de audio en español. MediaFusion y Comet siguen siendo opcionales.
+- **Resultados**: máximo total y por fuente, dentro de los límites `MAX_STREAMS` y `MAX_STREAMS_PER_PROVIDER` del servidor.
 
 La página genera una URL personal `https://tu-dominio/{config}/manifest.json` que se instala en Stremio (Addons → pegar URL → Install). Nada se guarda en el servidor: toda la configuración vive en la URL. Reabrir `/{config}/configure` precarga tus elecciones para editarlas.
 
-## P2P (torrents) — solo 1080p a 4K
-
-Fuentes torrent reales reproducidas por el **motor P2P de Stremio** (sin debrid y sin proxy del addon):
-
-| Fuente | Cuenta | Notas |
-| --- | --- | --- |
-| **Torrentio** (por defecto) | No | 20+ indexers públicos (1337x, YTS, EZTV, TPB…); pre-filtro de calidades bajas y orden por calidad/size |
-| **MediaFusion** (opcional) | Config propia | Fuerte cobertura en español; activa el modo P2P en su `/configure` y pega tu manifest |
-| **Comet** (opcional) | Config propia | Jackett/Prowlarr/Zilean + CometNet; activa *direct torrent* en su `/configure` y pega tu manifest |
-
-**Configurado como tu Torrentio en español**: por defecto `language=spanish,latino` (prioridad latino + castellano), orden por calidad/tamaño y **preferencia REMUX > BluRay > WEB-DL** a igual resolución, luego seeders. Etiquetas con chips de release (`REMUX · DV · HDR10 · x265`). Opciones por usuario en `/configure`: idioma (latino/castellano/inglés/todos), perfil (**Preferir REMUX**, **Solo REMUX** o todos), **solo audio en español** (filtro duro). Todo esto sin pedir una URL personal de Torrentio. Los enlaces de instalación antiguos conservan sus preferencias, pero ya no usan la URL personal de Torrentio que se hubiera guardado en ellos.
-
-**Filtro duro aplicado siempre** (aunque la fuente etiquete mal): solo 1080p, 1440p y 4K con `infoHash` válido; fuera quedan 720p o menos, resolución desconocida, CAM/TS/screener y cualquier URL que no sea P2P (las configs con debrid no producen streams P2P). Dedupe por infoHash entre fuentes.
-
-> ⚠ **Aviso**: el P2P expone tu IP al swarm (como cualquier torrent). Usa VPN si tu legislación lo requiere y úsalo solo con contenido que tengas derecho a ver. La fluidez depende de los seeders: un 4K con pocos seeders puede tardar en arrancar (los servicios debrid existen para eso, pero este addon no los usa).
+Los enlaces de instalación anteriores siguen funcionando. Se conservan los límites y los catálogos configurados; las opciones antiguas de P2P se ignoran y solo se ofrecen enlaces directos HLS/MP4.
 
 ## Configuración (variables de entorno)
 
@@ -144,16 +127,6 @@ Fuentes torrent reales reproducidas por el **motor P2P de Stremio** (sin debrid 
 | `CATALOG_LANGUAGE` | `es-MX` | Idioma de títulos/sinopsis de los catálogos |
 | `CATALOG_REGION` | `US` | Región para las plataformas (watch-providers) |
 | `TMDB_API_BASE` | `https://api.themoviedb.org/3` | Base de la API TMDB (solo para proxy propio) |
-| `ENABLE_P2P` | `1` | Fuentes P2P (torrent) con filtro duro **1080p–4K** |
-| `P2P_MIN_QUALITY` | `1080` | Piso de calidad P2P: `1080` o `2160` (solo 4K). Nunca baja de 1080 |
-| `P2P_TORRENTIO` | `1` | Usa Torrentio (público, sin cuenta) como fuente P2P |
-| `P2P_LANGUAGE` | `es` | Prioridad de idioma en Torrentio: `es` (latino+castellano), `lat`, `cast`, `en`, `all` |
-| `P2P_PROFILE` | `prefer` | Perfil de release: `prefer` (REMUX/BluRay primero), `remux` (solo REMUX), `all` |
-| `P2P_SPANISH_ONLY` | `0` | Filtro duro: solo releases con audio en español (LAT/CAST/DUAL) |
-| `TORRENTIO_CONFIG_URL` | — | Sobrescritura opcional del administrador para Torrentio (no disponible en el configurador personal) |
-| `TORRENTIO_BASE_URL` | `https://torrentio.strem.fun` | Instancia de Torrentio |
-| `MEDIAFUSION_URL` | — | URL de tu manifest de MediaFusion (opcional, modo P2P activado allí) |
-| `COMET_URL` | — | URL de tu manifest de Comet (opcional, modo P2P activado allí) |
 | `UNLIMPLAY_API_KEY` | — | API key opcional de UnLimPlay v1 |
 | `VERIFY_STREAMS` | `1` | Verificar que cada URL responde antes de entregarla |
 | `VERIFY_TIMEOUT_MS` | `5500` | Timeout por URL durante la verificación |

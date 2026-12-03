@@ -19,7 +19,6 @@ import { resolveMovieMasterStreams } from './moviemaster.js';
 import { resolveMovienerdsStreams } from './movienerds.js';
 import { resolvePelis182Streams } from './pelis182.js';
 import { resolvePelisForteStreams } from './pelisforte.js';
-import { resolveP2PStreams } from './p2p.js';
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
 import { resolveLaMovieStreams } from './lamovie.js';
 import { resolveCineCalidadStreams } from './spanish-catalogs.js';
@@ -127,17 +126,6 @@ function languagePriority(rawLang) {
 
 function sortCandidates(list) {
   return [...list].sort((a, b) => {
-    // Between P2P releases: resolution, then source (REMUX > BluRay > WEB-DL),
-    // then swarm health — the user's quality profile wins over language order.
-    if (a.format === 'torrent' && b.format === 'torrent') {
-      const q = qualityScore(detectQuality('', b.quality)) - qualityScore(detectQuality('', a.quality));
-      if (q !== 0) return q;
-      const tier = (b.sourceTier || 0) - (a.sourceTier || 0);
-      if (tier !== 0) return tier;
-      const seed = (b.seeders || 0) - (a.seeders || 0);
-      if (seed !== 0) return seed;
-      return languagePriority(b.language) - languagePriority(a.language);
-    }
     const lp = languagePriority(b.language) - languagePriority(a.language);
     if (lp !== 0) return lp;
 
@@ -146,9 +134,6 @@ function sortCandidates(list) {
     if (qb !== qa) return qb - qa;
 
     if (a.format !== b.format) return a.format === 'hls' ? -1 : 1;
-    if (a.format === 'torrent' && b.format === 'torrent') {
-      return (b.seeders || 0) - (a.seeders || 0);
-    }
     return 0;
   });
 }
@@ -191,14 +176,11 @@ const PROVIDER_RESOLVERS = [
   ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
   ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
-  ['P2P', 'enableP2P', resolveP2PStreams],
 ];
 
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {
   const startedAt = Date.now();
-  const enabledProviders = PROVIDER_RESOLVERS.filter(
-    ([name, flag]) => config[flag] && (name === 'P2P' || config.enableDirectStreams !== false),
-  );
+  const enabledProviders = PROVIDER_RESOLVERS.filter(([, flag]) => config[flag]);
   const cacheKey = JSON.stringify({
     raw: target.rawId,
     type: target.type,
@@ -208,14 +190,6 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
     v: Boolean(config.verifyStreams),
     ms: config.maxStreams,
     msp: config.maxStreamsPerProvider,
-    p2pMin: config.p2pMinQuality || 1080,
-    p2pTrio: config.p2pTorrentio !== false,
-    p2pLang: config.p2pLanguage || 'es',
-    p2pProfile: config.p2pProfile || 'prefer',
-    p2pEs: Boolean(config.p2pSpanishOnly),
-    trioUrl: config.torrentioConfigUrl || '',
-    mf: config.mediafusionUrl || '',
-    comet: config.cometUrl || '',
   });
 
   let cached = !bypassCache ? streamCache.get(cacheKey) : undefined;
@@ -239,11 +213,6 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
     settled.forEach((res, idx) => {
       const providerName = tasks[idx].name;
       const validOnly = res.streams.filter((s) => {
-        // P2P candidates carry an infoHash instead of a URL (already gated to
-        // 1080p–4K by the provider); everything else must be direct HLS/MP4.
-        if (s?.format === 'torrent' && /^[a-f0-9]{40}$/i.test(String(s.infoHash || ''))) {
-          return true;
-        }
         const fmt = classifyMediaUrl(s?.url, s?.format);
         if (!fmt) return false;
         s.format = fmt;
@@ -264,9 +233,8 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
         elapsedMs: res.elapsedMs,
       });
       for (const s of validOnly) {
-        const dedupeKey = s.format === 'torrent' ? `ih:${s.infoHash}:${s.fileIdx ?? ''}` : s.url;
-        if (seenUrls.has(dedupeKey)) continue;
-        seenUrls.add(dedupeKey);
+        if (seenUrls.has(s.url)) continue;
+        seenUrls.add(s.url);
         rawCandidates.push(s);
       }
     });
@@ -309,7 +277,7 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
   }
 
   const titleLabel = formatTitleLabel(cached.meta);
-  const streams = cached.candidates.map((c) => toStremioStream(c, { titleLabel }));
+  const streams = cached.candidates.map((c) => toStremioStream(c, { titleLabel })).filter(Boolean);
 
   return {
     meta: cached.meta,

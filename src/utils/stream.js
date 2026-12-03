@@ -39,7 +39,7 @@ export function classifyMediaUrl(url, declaredType = '') {
   }
 
   // Explicitly reject non-stream extensions
-  if (/\.(?:html?|php|js|css|jpe?g|png|gif|webp|svg|vtt|srt|ass|zip|rar|mkv|avi|flv|wmv|ts|m4s)$/i.test(pathname)) {
+  if (/\.(?:html?|php|js|css|jpe?g|png|gif|webp|svg|vtt|srt|ass|zip|rar|torrent|mkv|avi|flv|wmv|ts|m4s)$/i.test(pathname)) {
     // Exception: streamtape get_video?id=...&stream=1 is MP4 even if no extension, and php endpoints are rejected unless explicitly streamtape
     if (!/streamtape\.[^/]+\/get_video/i.test(trimmed)) {
       return null;
@@ -178,13 +178,7 @@ function looksLikeHtml(snippet) {
  * Returns the candidate enriched with finalUrl / detectedHeight / videoSize.
  */
 export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypassCache = false } = {}) {
-  // Torrent candidates are played by Stremio's own engine: there is no URL to
-  // probe. Their validity is the infoHash itself (already hard-filtered 1080p+).
-  if (candidate?.format === 'torrent' && candidate.infoHash) {
-    return { ...candidate, verified: true };
-  }
-  if (!candidate || !candidate.url) return null;
-  const kind = candidate.format || classifyMediaUrl(candidate.url, candidate.declaredType);
+  const kind = classifyMediaUrl(candidate?.url, candidate?.format || candidate?.declaredType);
   if (!kind) return null;
 
   const cacheKey = verifyCacheKey(candidate);
@@ -307,45 +301,12 @@ export function qualityBadge(quality = '') {
 }
 
 export function toStremioStream(candidate, { titleLabel = '' } = {}) {
-  // P2P (torrent) candidates: infoHash + trackers, played by Stremio's engine.
-  // Same designed, provider-free labels as direct streams.
-  if (candidate.format === 'torrent' && candidate.infoHash) {
-    const quality = detectQuality('', candidate.quality);
-    const lang = normalizeLanguage(candidate.language);
-    const sizeLabel = formatBytes(candidate.videoSize);
-    const infoParts = [lang.label];
-    if (sizeLabel) infoParts.push(`💾 ${sizeLabel}`);
-    if (Number.isFinite(candidate.seeders) && candidate.seeders > 0) {
-      infoParts.push(`👤 ${candidate.seeders}`);
-    }
-    // Release chips (REMUX · DV · HDR10+ · x265…) so the source is obvious.
-    if (Array.isArray(candidate.releaseTags)) {
-      infoParts.push(...candidate.releaseTags.slice(0, 4));
-    }
-    const name = `${qualityBadge(quality)} ${quality} · P2P`;
-    const title = `${infoParts.join('  ·  ')}\n${candidate.releaseTitle || titleLabel || 'P2P'}`;
-    const streamObj = {
-      name,
-      title,
-      infoHash: candidate.infoHash,
-      sources: Array.isArray(candidate.sources) ? candidate.sources : [],
-      behaviorHints: {
-        bingeGroup: `fanpelis-p2p-${lang.code.toLowerCase()}-${quality.toLowerCase()}`,
-      },
-    };
-    if (Number.isInteger(candidate.fileIdx)) streamObj.fileIdx = candidate.fileIdx;
-    if (candidate.filename) streamObj.behaviorHints.filename = candidate.filename;
-    if (Number.isFinite(candidate.videoSize) && candidate.videoSize > 0) {
-      streamObj.behaviorHints.videoSize = candidate.videoSize;
-    }
-    return streamObj;
-  }
-
-  const format = candidate.format === 'mp4' ? 'mp4' : 'hls';
+  const targetUrl = candidate?.finalUrl || candidate?.url;
+  const format = classifyMediaUrl(targetUrl, candidate?.format || candidate?.declaredType);
+  if (!format) return null;
   const formatTag = format.toUpperCase();
   const quality = detectQuality(candidate.url, candidate.quality, candidate.detectedHeight);
   const lang = normalizeLanguage(candidate.language);
-  const targetUrl = candidate.finalUrl || candidate.url;
 
   const referer = candidate.headers?.Referer || candidate.headers?.referer || '';
   const origin = candidate.headers?.Origin || candidate.headers?.origin || '';

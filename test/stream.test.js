@@ -168,3 +168,16 @@ test('verifyCandidateStream times out on stalled playlists without poisoning the
   assert.equal(verified.detectedHeight, 1080);
   assert.equal(hits, 2);
 });
+
+test('torrent hashes, magnets and torrent files are neither verified nor exposed', async (t) => {
+  const outbound = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected network request'); });
+  for (const candidate of [
+    { format: 'torrent', infoHash: 'a'.repeat(40) },
+    { format: 'mp4', url: `magnet:?xt=urn:btih:${'a'.repeat(40)}` },
+    { format: 'mp4', url: 'https://fixture.test/movie.torrent' },
+  ]) {
+    assert.equal(await verifyCandidateStream(candidate), null);
+    assert.equal(toStremioStream(candidate), null);
+  }
+  assert.equal(outbound.mock.callCount(), 0);
+});

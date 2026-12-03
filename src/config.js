@@ -63,20 +63,6 @@ export function getBaseConfig(env = process.env) {
     enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, true),
     enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
     enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),
-    // P2P (torrent) sources, hard-gated to 1080p–4K in src/providers/p2p.js.
-    enableP2P: envBool(env.ENABLE_P2P, true),
-    p2pMinQuality: Math.max(1080, envInt(env.P2P_MIN_QUALITY, 1080, 1080)),
-    p2pTorrentio: envBool(env.P2P_TORRENTIO, true),
-    torrentioBaseUrl: normalizeOrigin(env.TORRENTIO_BASE_URL, 'https://torrentio.strem.fun'),
-    // Spanish priority by default (Torrentio language=spanish,latino) and
-    // REMUX/BluRay preference at equal resolution. 'es'|'lat'|'cast'|'en'|'all'.
-    p2pLanguage: ['es', 'lat', 'cast', 'en', 'all'].includes(env.P2P_LANGUAGE) ? env.P2P_LANGUAGE : 'es',
-    p2pProfile: ['all', 'prefer', 'remux'].includes(env.P2P_PROFILE) ? env.P2P_PROFILE : 'prefer',
-    p2pSpanishOnly: envBool(env.P2P_SPANISH_ONLY, false),
-    // Optional: the user's own already-configured Torrentio URL (used verbatim).
-    torrentioConfigUrl: String(env.TORRENTIO_CONFIG_URL || '').trim(),
-    mediafusionUrl: String(env.MEDIAFUSION_URL || '').trim(),
-    cometUrl: String(env.COMET_URL || '').trim(),
     flixlatamBaseUrl: normalizeOrigin(env.FLIXLATAM_BASE_URL, 'https://flixlatam.com'),
     unlimplayBaseUrl: normalizeOrigin(env.UNLIMPLAY_BASE_URL, 'https://unlimplay.com'),
     pelis182BaseUrl: normalizeOrigin(env.PELIS182_BASE_URL, 'https://pelis182.net'),

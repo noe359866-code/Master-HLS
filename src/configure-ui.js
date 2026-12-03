@@ -47,17 +47,8 @@ export const CONFIGURE_CSS = `
   .setup-heading { display: flex; gap: 13px; align-items: flex-start; margin-bottom: 20px; }
   .setup-index { display: inline-grid; place-items: center; flex: 0 0 37px; height: 37px; width: 37px; border: 1px solid #523539; background: #302127; color: var(--accent); border-radius: 9px; font: 700 .75rem ui-monospace, monospace; }
   .setup-icon { width: 19px; height: 19px; flex: 0 0 auto; }
-  .setup fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-  .setup legend, .setup label.field { color: #e8ddda; font-size: .83rem; font-weight: 650; padding: 0; margin: 0 0 9px; }
-  .mode-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
-  .mode-card { min-width: 0; position: relative; display: grid; align-content: start; gap: 5px; cursor: pointer; border: 1px solid #403639; border-radius: 11px; padding: 13px; background: #201d20; }
-  .mode-card:hover { border-color: #8a5d55; }
-  .mode-card:has(input:checked) { border-color: var(--accent); background: #3b2527; }
-  .mode-card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
-  .mode-card .setup-icon { color: var(--accent); margin-bottom: 5px; }
-  .mode-card input { position: absolute; right: 10px; top: 10px; accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
-  .mode-card strong { font-size: .91rem; line-height: 1.2; overflow-wrap: anywhere; }
-  .mode-card small { font-size: .75rem; color: #cfbcba; }
+  .setup label.field { color: #e8ddda; font-size: .83rem; font-weight: 650; padding: 0; margin: 0 0 9px; }
+
   .setup .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 12px; }
   .setup .checks { grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr)); gap: 8px; }
   .setup input:is([type=password], [type=url], [type=number]), .setup select { min-width: 0; border-color: #43383c; min-height: 42px; }
@@ -74,9 +65,7 @@ export const CONFIGURE_CSS = `
   .setup .limit-stepper input { width: 3.4em; min-height: 32px; padding: 0; border: 0; border-radius: 0; appearance: textfield; background: none; text-align: center; font-variant-numeric: tabular-nums; }
   .limit-stepper input::-webkit-inner-spin-button, .limit-stepper input::-webkit-outer-spin-button { appearance: none; margin: 0; }
   .setup-help { margin: 10px 0 0; color: var(--subtle); }
-  .setup .advanced { border-top: 1px solid var(--border); padding-top: 13px; margin-top: 16px; }
-  .setup .advanced summary { font-size: .86rem; color: var(--accent); }
-  .setup .advanced .checks { margin-block: 10px; }
+
   .setup .check { padding: 9px 10px; min-height: 40px; border: 1px solid #3c3337; background: #201d20; border-radius: 9px; font-size: .85rem; }
   .setup .check:has(input:checked) { border-color: #654746; }
   .setup .note { border-color: #d58371; color: #cbbab9; }
@@ -127,10 +116,6 @@ export const CONFIGURE_CSS = `
     .setup-path { gap: 4px 12px; margin-block: 13px; }
     .setup-hero { padding: 24px 21px; }
     .setup #metadatos .form-grid { grid-template-columns: 1fr; }
-    .mode-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-    .mode-card { padding: 9px 32px 9px 11px; grid-template-columns: auto 1fr; gap: 2px 9px; }
-    .mode-card input { top: 50%; transform: translateY(-50%); }
-    .mode-card .setup-icon { grid-row: span 2; align-self: center; margin: 0; }
   }
   @media (prefers-reduced-motion: reduce) {
     html:has(.setup) { scroll-behavior: auto; }
