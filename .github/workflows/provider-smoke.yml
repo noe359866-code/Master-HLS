@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/provider-smoke.yml'
       - 'scripts/smoke-providers.js'
+      - 'scripts/trace-frikiserie.js'
       - 'scripts/compare-lamovie.js'
       - 'scripts/trace-lamovie-browser.js'
       - 'scripts/trace-pelisjuanita.js'
@@ -59,5 +60,7 @@ jobs:
         run: |
           export CHROME_PATH="$(command -v google-chrome)"
           node scripts/trace-pelisjuanita.js
+      - name: Inspeccionar FrikiSeries
+        run: node scripts/trace-frikiserie.js
       - name: Consultar proveedores sin credenciales
         run: node scripts/smoke-providers.js
