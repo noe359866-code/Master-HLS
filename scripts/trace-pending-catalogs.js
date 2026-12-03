@@ -27,8 +27,34 @@ function inspect(html, pageUrl) {
   };
   const frameHosts = [...new Set($('iframe').map((_, el) => hostOf($(el).attr('data-src') || $(el).attr('src'))).get().filter(Boolean))];
   const playerAttrs = [...new Set($('button, iframe, li, a').toArray().flatMap((el) => Object.keys(el.attribs || {}).filter((key) => /^data-(?:embed|player|post|type|nume|url|src|server|id|link|idp|option)[a-z0-9-]*$/i.test(key))))];
+  const data = [];
+  $('[data-page], script[type="application/json"]').each((_, el) => {
+    const raw = $(el).attr('data-page') || $(el).text();
+    if (!raw || raw.length > 2_500_000) return;
+    let parsed;
+    try { parsed = JSON.parse(raw); } catch { return; }
+    function visit(value, path, depth) {
+      if (depth > 4 || data.length >= 20 || !value || typeof value !== 'object') return;
+      if (Array.isArray(value)) {
+        data.push(`${path}[]:${value.length}`);
+        visit(value[0], `${path}[]`, depth + 1);
+        return;
+      }
+      const keys = Object.keys(value).slice(0, 14).map(safe);
+      data.push(`${path || 'root'}:${keys.join(',')}`);
+      for (const [key, child] of Object.entries(value)) if (/^[a-zA-Z0-9_]{1,40}$/.test(key)) visit(child, path ? `${path}.${key}` : key, depth + 1);
+    }
+    visit(parsed, '', 0);
+  });
+  const label = [...matches.keys()].slice(0, 2).map((path) => {
+    const link = $('a[href]').filter((_, el) => {
+      const href = resolveUrl(pageUrl, $(el).attr('href'));
+      return href && new URL(href).pathname === path;
+    });
+    return link.map((_, el) => ($(el).find('img').first().attr('alt') || $(el).attr('title') || $(el).text()).replace(/[^\p{L}\p{N} ._-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 65)).get().filter(Boolean).slice(0, 3).join('/');
+  }).join(';');
   const paths = [...matches.keys()].slice(0, 6).map((path) => path.split('/').map((part) => part ? safe(part) : '').join('/'));
-  return { matches, shape: `enlaces=${$('a[href]').length}; fichas=${paths.join(',') || '-'}; tarjetas=${[...cardShapes].slice(0, 5).join(',') || '-'}; iframes=${$('iframe').length}; hosts=${frameHosts.slice(0, 5).join(',') || '-'}; atributos=${playerAttrs.slice(0, 10).join(',') || '-'}; video=${$('video,source').length}; options=${$('.dooplay_player_option, .player-option, #playeroptions').length}; scripts=${$('script[src]').length}` };
+  return { matches, shape: `enlaces=${$('a[href]').length}; fichas=${paths.join(',') || '-'}; tarjetas=${[...cardShapes].slice(0, 5).join(',') || '-'}; iframes=${$('iframe').length}; hosts=${frameHosts.slice(0, 5).join(',') || '-'}; atributos=${playerAttrs.slice(0, 10).join(',') || '-'}; video=${$('video,source').length}; options=${$('.dooplay_player_option, .player-option, #playeroptions').length}; scripts=${$('script[src]').length}; etiquetas=${label || '-'}; datos=${data.join(' | ') || '-'}` };
 }
 
 let cineDetail;
@@ -79,11 +105,22 @@ try {
     const page = await open(origin, 'CineCalidad Chromium');
     await visit(page, cineDetail);
     const option = page.locator('.dooplay_player_option[data-option], .player-option[data-option], #playeroptions [data-option]').filter({ visible: true }).first();
+    const optionValue = await option.count() ? await option.getAttribute('data-option') : null;
     if (await option.count()) {
       await option.click({ timeout: 4000 }).catch(() => {});
       await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
     }
     report(`CineCalidad Chromium después de seleccionar reproductor: ${inspect(await page.content(), page.url()).shape}`);
+    const iframe = await page.locator('iframe[src*="/zopass/"]').first().getAttribute('src', { timeout: 3000 }).catch(() => null);
+    if (iframe) {
+      const player = new URL(iframe, page.url());
+      const code = player.searchParams.get('zopass');
+      const sn = player.searchParams.get('sn');
+      const kind = (value) => /^\d+$/.test(value || '') ? 'numérico' : /^https?:/i.test(value || '') ? 'url' : /^[a-z0-9_+\/=-]+$/i.test(value || '') ? 'texto-token' : 'otro';
+      report(`CineCalidad reproductor: atributos=${kind(optionValue)}, código=${kind(code)}, servidor=${kind(sn)}; option-igual-código=${Boolean(optionValue && optionValue === code)}; option-igual-servidor=${Boolean(optionValue && optionValue === sn)}`);
+      const frame = page.frames().find((candidate) => candidate.url() === player.href);
+      if (frame) report(`CineCalidad HTML de iframe: ${inspect(await frame.content(), player.href).shape}`);
+    }
     for (const request of observed) report(request);
   }
   const origin = 'https://pelisjuanita.org';
@@ -92,6 +129,8 @@ try {
   const status = await visit(page, url);
   const content = await page.content();
   const info = inspect(content, page.url());
+  const bare = await fetchText(url, { timeoutMs: 7000, retries: 0 });
+  report(`PelisJuanita HTML inicial HTTP ${bare.status}: ${inspect(bare.text, bare.url || url).shape}`);
   const startup = ['__NEXT_DATA__', 'self.__next_f', '__NUXT__', 'id="root"', 'id="app"', 'data-page='].filter((marker) => content.includes(marker));
   report(`PelisJuanita Chromium búsqueda HTTP ${status}: ${info.shape}; inicio=${startup.join(',') || '-'}; texto=${(await page.locator('body').innerText()).trim().length}`);
   page.on('pageerror', (error) => report(`PelisJuanita Chromium error de frontend: ${error.name}`));
