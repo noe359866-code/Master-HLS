@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import test from 'node:test';
+import {
+  decodeCineHDVidPayload,
+  decodeDotBase64Link,
+  decodeJuicyCodes,
+  decryptAesCbc,
+  decryptBysePlayback,
+  decryptVoeF7Payload,
+  evaluateJsConcatSubstrings,
+  resolveEmbed69Html,
+  rot13,
+  solvePow,
+  unpackAllDeanEdwards,
+} from '../src/utils/crypto.js';
+
+test('unpackAllDeanEdwards decodes packed JS without eval', () => {
+  const packed = `eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+c.toString(a)+'\\\\b','g'),k[c]);return p}('0 1="2://3.4/5.6";',7,7,'var|file|https|cdn|example|master|m3u8'.split('|'),0,{}))`;
+  const unpacked = unpackAllDeanEdwards(packed);
+  assert.equal(unpacked.length, 1);
+  assert.match(unpacked[0], /https:\/\/cdn\.example\/master\.m3u8/);
+});
+
+test('decodeJuicyCodes extracts base64-encoded player config', () => {
+  const inner = `jwplayer("v").setup({sources:[{file:"https://spark.9bg.net/abc/video.m3u8"}]});`;
+  const b64 = Buffer.from(inner, 'utf8').toString('base64');
+  const html = `<script>JuicyCodes.Run("${b64}");</script>`;
+  const decoded = decodeJuicyCodes(html);
+  assert.equal(decoded.length, 1);
+  assert.equal(decoded[0], inner);
+});
+
+test('resolveEmbed69Html solves PoW + AES-CBC and dot-base64 links', () => {
+  const challenge = 'testchal';
+  const salt = 'testsalt';
+  const aesKey = solvePow(challenge, 2, salt);
+  assert.ok(aesKey instanceof Buffer);
+  assert.equal(aesKey.length, 32);
+
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv('aes-256-cbc', aesKey, iv);
+  const encrypted = Buffer.concat([
+    iv,
+    cipher.update('https://morencius.com/embed/abc123', 'utf8'),
+    cipher.final(),
+  ]).toString('base64');
+
+  const dotPayload = Buffer.from(JSON.stringify({ link: 'https://voe.sx/e/xyz987' }), 'utf8').toString('base64url');
+  const dotLink = `hdr.${dotPayload}.sig`;
+
+  const html = `
+    <script>
+      const POW_CHALLENGE = '${challenge}';
+      const POW_DIFFICULTY = 2;
+      const POW_SALT = '${salt}';
+      const dataLink = [
+        {
+          "video_language": "LAT",
+          "sortedEmbeds": [
+            { "servername": "vidhide", "link": "${encrypted}" },
+            { "servername": "voe", "link": "${dotLink}" },
+            { "servername": "download", "link": "https://mega.nz/file/ignored" }
+          ]
+        }
+      ];
+    </script>
+  `;
+
+  const servers = resolveEmbed69Html(html);
+  assert.equal(servers.length, 2);
+  assert.equal(servers[0].url, 'https://morencius.com/embed/abc123');
+  assert.equal(servers[0].host, 'vidhide');
+  assert.equal(servers[0].language, 'LAT');
+  assert.equal(servers[1].url, 'https://voe.sx/e/xyz987');
+  assert.equal(servers[1].host, 'voe');
+});
+
+test('decodeDotBase64Link handles malformed input gracefully', () => {
+  assert.equal(decodeDotBase64Link('not-three-parts'), null);
+  assert.equal(decryptAesCbc('invalid', Buffer.alloc(32)), null);
+});
+
+test('decryptVoeF7Payload decrypts obfuscated VOE JSON payload', () => {
+  const payloadObj = { source: 'https://cdn.voe.sx/hls/master.m3u8', direct_access_url: 'https://cdn.voe.sx/video.mp4' };
+  const b2 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64');
+  const reversed = b2.split('').reverse().join('');
+  let shifted = '';
+  for (let i = 0; i < reversed.length; i++) {
+    shifted += String.fromCharCode(reversed.charCodeAt(i) + 3);
+  }
+  const b1 = Buffer.from(shifted, 'utf8').toString('base64');
+  // Insert replacement token and apply rot13 (rot13 is its own inverse)
+  const withTok = `${b1.slice(0, 4)}@$${b1.slice(4)}`;
+  const encoded = withTok.replace(/[a-zA-Z]/g, (c) => {
+    const base = c <= 'Z' ? 65 : 97;
+    return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
+  });
+
+  const decoded = decryptVoeF7Payload(encoded);
+  assert.deepEqual(decoded, payloadObj);
+});
+
+test('decryptBysePlayback decrypts AES-256-GCM Filemoon/Byse playback JSON', () => {
+  const p1 = crypto.randomBytes(16);
+  const p2 = crypto.randomBytes(16);
+  const key = Buffer.concat([p1, p2]);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const plain = JSON.stringify({ sources: [{ url: 'https://cdn.byse.sx/hls/playlist.m3u8' }] });
+  const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final(), cipher.getAuthTag()]);
+
+  const url = decryptBysePlayback(
+    iv.toString('base64url'),
+    enc.toString('base64url'),
+    [p1.toString('base64url'), p2.toString('base64url')],
+  );
+  assert.equal(url, 'https://cdn.byse.sx/hls/playlist.m3u8');
+});
+
+test('evaluateJsConcatSubstrings resolves Streamtape botlink expressions', () => {
+  const expr = `'//streamtape.com/get_' + ('xxvideo?id=123'.substring(2))`;
+  assert.equal(evaluateJsConcatSubstrings(expr), '//streamtape.com/get_video?id=123');
+});
+
+test('decodeCineHDVidPayload decodes base64 + rot13 intermediary vid payload', () => {
+  const target = 'https://voe.sx/e/test12345';
+  const encoded = Buffer.from(rot13(target), 'utf8').toString('base64');
+  assert.equal(decodeCineHDVidPayload(encoded), target);
+  assert.equal(decodeCineHDVidPayload('not-valid-url'), null);
+});

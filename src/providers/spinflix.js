@@ -1,0 +1,291 @@
+import { extractStreamsFromEmbed } from '../extractors/hosts.js';
+import { buildApiHeaders, fetchJson } from '../utils/http.js';
+import { classifyMediaUrl } from '../utils/stream.js';
+
+const DEFAULT_API_URL = 'https://lamoviebot.tvymas.workers.dev';
+
+function normalizeText(value) {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tokenize(value) {
+  return normalizeText(value)
+    .split(' ')
+    .filter((w) => w.length >= 2);
+}
+
+function extractYear(item) {
+  const raw = String(item?.year || item?.release_date || item?.first_air_date || '');
+  const m = raw.match(/\b(19\d{2}|20\d{2})\b/);
+  return m ? Number(m[1]) : null;
+}
+
+export function candidateKind(item) {
+  const url = String(item?.url || '');
+  if (/\/pelicula\//i.test(url) || item?.type === 'movies') return 'pelicula';
+  if (/\/anime\//i.test(url) || item?.type === 'animes') return 'anime';
+  if (/\/serie\//i.test(url) || item?.type === 'tvshows') return 'serie';
+  return null;
+}
+
+export function slugOf(item) {
+  if (item?.slug) return String(item.slug);
+  const m = String(item?.url || '').match(/\/(?:pelicula|serie|anime)\/([^/?#]+)/i);
+  return m ? m[1] : null;
+}
+
+export function normalizeSpinFlixLang(rawLanguage) {
+  const norm = normalizeText(rawLanguage);
+  if (!norm) return 'Latino';
+  const hasSub = /\b(?:subtitul\w*|subs?|subbed|vose)\b/.test(norm);
+  const audioPart = norm
+    .replace(/\b(?:con\s+)?(?:subtitul\w*|subs?|subbed|vose)(?:\s+(?:en\s+)?(?:espanol|latino|castellano|latam|es|lat))?\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (/\b(?:latino|latam|lat)\b/.test(audioPart)) {
+    return /\b(?:dual|ingles|english|eng)\b/.test(audioPart) ? 'Dual Latino' : 'Latino';
+  }
+  if (/castellano|espanol de espana/.test(audioPart)) {
+    return 'Castellano';
+  }
+  if (hasSub) return 'Subtitulado';
+  if (/\bespanol\b|\bspanish\b/.test(audioPart)) return 'Latino';
+  return String(rawLanguage || 'Latino').trim();
+}
+
+function scoreTitleMatch(item, titles) {
+  const candidates = [item?.title, item?.original_title, item?.tmdb_title]
+    .filter(Boolean)
+    .map(normalizeText);
+  let best = 0;
+
+  for (const t of titles) {
+    const nt = normalizeText(t);
+    if (!nt) continue;
+    for (const c of candidates) {
+      if (!c) continue;
+      if (c === nt) best = Math.max(best, 100);
+      else if (c.includes(nt) || nt.includes(c)) best = Math.max(best, 60);
+      else {
+        const tWords = new Set(tokenize(nt));
+        const cWords = tokenize(c);
+        if (tWords.size && cWords.length) {
+          let overlap = 0;
+          for (const w of cWords) if (tWords.has(w)) overlap++;
+          const ratio = overlap / Math.max(tWords.size, cWords.length);
+          if (ratio >= 0.5) best = Math.max(best, Math.round(ratio * 65));
+        }
+      }
+    }
+  }
+  return best;
+}
+
+export function pickSpinFlixCandidates(items, media) {
+  const wantKinds = media.type === 'movie' ? ['pelicula'] : ['serie', 'anime'];
+  const titles = [media.title, media.originalTitle, ...(Array.isArray(media.titles) ? media.titles : [])].filter(Boolean);
+  const seen = new Set();
+  const scored = [];
+
+  for (const item of Array.isArray(items) ? items : []) {
+    const kind = candidateKind(item);
+    if (!kind || !wantKinds.includes(kind)) continue;
+    const slug = slugOf(item);
+    if (!slug || !/^[a-z0-9_-]+$/i.test(slug)) continue;
+    const key = `/${kind}/${slug}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const sameImdb = media.imdbId && item.imdb_id && String(item.imdb_id).toLowerCase() === String(media.imdbId).toLowerCase();
+    const sameTmdb = media.tmdbId && item.tmdb_id && String(item.tmdb_id) === String(media.tmdbId);
+    const titleScore = scoreTitleMatch(item, titles);
+    if (!sameImdb && !sameTmdb && titleScore < 40) continue;
+
+    let score = titleScore;
+    if (sameImdb) score += 200;
+    if (sameTmdb) score += 150;
+
+    const itemYear = extractYear(item);
+    if (media.year && itemYear) {
+      const diff = Math.abs(Number(media.year) - itemYear);
+      if (diff === 0) score += 30;
+      else if (diff >= 3) score -= 35;
+    }
+
+    scored.push({ key, kind, slug, score });
+  }
+
+  return scored.sort((a, b) => b.score - a.score).slice(0, 3);
+}
+
+function detailMatchesMedia(detail, kind, media) {
+  if (!detail || typeof detail !== 'object') return false;
+  const seenKind = candidateKind(detail);
+  if (seenKind && (kind === 'pelicula') !== (seenKind === 'pelicula')) return false;
+
+  if (media.imdbId && detail.imdb_id) {
+    return String(detail.imdb_id).toLowerCase() === String(media.imdbId).toLowerCase();
+  }
+  if (media.tmdbId && detail.tmdb_id) {
+    return String(detail.tmdb_id) === String(media.tmdbId);
+  }
+
+  const titles = [media.title, media.originalTitle, ...(Array.isArray(media.titles) ? media.titles : [])].filter(Boolean);
+  if (scoreTitleMatch(detail, titles) < 40) return false;
+
+  const itemYear = extractYear(detail);
+  if (media.year && itemYear && Math.abs(Number(media.year) - itemYear) >= 3) return false;
+  return true;
+}
+
+function selectHlsCandidates(streamData, fallbackStreamUrl) {
+  const blocked = new Set(
+    (Array.isArray(streamData?.videos?.hls_status) ? streamData.videos.hls_status : [])
+      .filter((e) => /bloquead|forbidden|error|expir|\b[45]\d{2}\b/i.test(e?.status || ''))
+      .map((e) => e.url),
+  );
+  const freshHls = (Array.isArray(streamData?.videos?.hls) ? streamData.videos.hls : [])
+    .filter((u) => classifyMediaUrl(u) && !blocked.has(u));
+  if (freshHls.length > 0) return [...new Set(freshHls)];
+
+  const qualities = Array.isArray(streamData?.qualities) ? streamData.qualities.map((q) => q?.url) : [];
+  const all = [fallbackStreamUrl, ...qualities].filter((u) => classifyMediaUrl(u));
+  return [...new Set(all)].sort((a, b) => Number(blocked.has(a)) - Number(blocked.has(b)));
+}
+
+export async function resolveSpinFlixStreams(media, config = {}) {
+  const apiUrl = String(config.spinflixApiUrl || DEFAULT_API_URL).replace(/\/+$/, '');
+  const timeoutMs = config.providerTimeoutMs || 15_000;
+  const headers = buildApiHeaders({ Referer: 'https://spinoff.link/' });
+
+  const queries = [];
+  for (const q of [media.title, media.originalTitle, ...(Array.isArray(media.titles) ? media.titles : [])]) {
+    const clean = String(q || '').replace(/\s+\((?:19|20)\d{2}\)\s*$/, '').replace(/[:\-–—]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (clean && !queries.includes(clean)) queries.push(clean);
+  }
+  if (!queries.length) return [];
+
+  let candidates = [];
+  for (const q of queries.slice(0, 2)) {
+    const res = await fetchJson(`${apiUrl}/search?q=${encodeURIComponent(q)}&page=1`, {
+      headers,
+      timeoutMs: Math.min(timeoutMs, 7000),
+      retries: 1,
+    });
+    if (!res.ok || !res.data) continue;
+    const items = Array.isArray(res.data?.results) ? res.data.results : res.data?.items;
+    candidates = pickSpinFlixCandidates(items, media);
+    if (candidates.length > 0) break;
+  }
+
+  if (!candidates.length) return [];
+
+  let targetDetail = null;
+  for (const cand of candidates) {
+    const detailRes = await fetchJson(`${apiUrl}${cand.key}`, {
+      headers,
+      timeoutMs: 7000,
+      retries: 1,
+    });
+    if (!detailRes.ok || !detailRes.data) continue;
+    if (!detailMatchesMedia(detailRes.data, cand.kind, media)) continue;
+
+    if (cand.kind === 'pelicula') {
+      targetDetail = detailRes.data;
+      break;
+    }
+
+    if (media.season >= 1 && media.episode >= 1) {
+      const epRes = await fetchJson(
+        `${apiUrl}/${cand.kind}/${cand.slug}/${media.season}/${media.episode}`,
+        { headers, timeoutMs: 7000, retries: 1 },
+      );
+      if (epRes.ok && epRes.data) {
+        targetDetail = epRes.data;
+        break;
+      }
+      if (
+        Number(media.season) === 1 &&
+        Number(media.episode) === 1 &&
+        Array.isArray(detailRes.data?.embeds?.video) &&
+        detailRes.data.embeds.video.length > 0
+      ) {
+        targetDetail = detailRes.data;
+        break;
+      }
+    }
+  }
+
+  const embeds = Array.isArray(targetDetail?.embeds?.video) ? targetDetail.embeds.video : [];
+  if (!embeds.length) return [];
+
+  const streams = [];
+  for (const emb of embeds.slice(0, 4)) {
+    const lang = normalizeSpinFlixLang(emb?.language);
+    const quality = String(emb?.quality || '').trim();
+    const link = typeof emb?.link === 'string' && /^https?:\/\//i.test(emb.link) ? emb.link.trim() : '';
+    const streamUrl = typeof emb?.stream_url === 'string' && classifyMediaUrl(emb.stream_url) ? emb.stream_url.trim() : '';
+
+    let resolvedHere = [];
+    if (link) {
+      const suRes = await fetchJson(`${apiUrl}/streamurl?url=${encodeURIComponent(link)}`, {
+        headers,
+        timeoutMs: 6000,
+        retries: 0,
+      });
+      const hlsList = selectHlsCandidates(suRes.ok ? suRes.data : null, streamUrl);
+      for (const u of hlsList.slice(0, 2)) {
+        const fmt = classifyMediaUrl(u);
+        if (fmt) {
+          resolvedHere.push({
+            url: u,
+            format: fmt,
+            provider: 'SpinFlix',
+            host: 'Vimeos',
+            language: lang,
+            quality,
+            headers: { Referer: 'https://vimeos.net/', Origin: 'https://vimeos.net' },
+          });
+        }
+      }
+
+      if (resolvedHere.length === 0) {
+        const extracted = await extractStreamsFromEmbed(link, {
+          referer: 'https://spinoff.link/',
+          language: lang,
+          timeoutMs: 7000,
+        });
+        resolvedHere = extracted.map((s) => ({
+          ...s,
+          provider: 'SpinFlix',
+          language: s.language || lang,
+          quality: s.quality || quality,
+        }));
+      }
+    } else if (streamUrl) {
+      const fmt = classifyMediaUrl(streamUrl);
+      if (fmt) {
+        resolvedHere.push({
+          url: streamUrl,
+          format: fmt,
+          provider: 'SpinFlix',
+          host: 'Vimeos',
+          language: lang,
+          quality,
+          headers: { Referer: 'https://vimeos.net/', Origin: 'https://vimeos.net' },
+        });
+      }
+    }
+
+    streams.push(...resolvedHere);
+  }
+
+  return streams;
+}

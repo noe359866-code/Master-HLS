@@ -1,0 +1,19 @@
+{
+  "name": "master-hls",
+  "version": "1.0.0",
+  "description": "Addon de Stremio (solo resolución de streams HLS y MP4) con FlixLatam, UnLimPlay y Pelis182, resolución por TMDB y proxy integrado para Render.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "express": "^4.21.2"
+  }
+}
