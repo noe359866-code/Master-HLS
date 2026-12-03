@@ -37,7 +37,7 @@ test('Vimeos extractor no longer throws and attaches subtitles (regression)', as
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end(`
       <script>
-        var hls = "https://cdn.vimeos.net/x/master.m3u8";
+        var player = { sources: ["https://cdn.vimeos.net/hls2/x/film_,n,h,.urlset/master.m3u8?t=fixture&v=1,2"] };
         jwplayer("v").setup({tracks:[{file:"https://cdn.vimeos.net/x/es.srt",label:"Español",kind:"captions"}]});
       </script>
     `);
@@ -52,7 +52,7 @@ test('Vimeos extractor no longer throws and attaches subtitles (regression)', as
   assert.equal(streams.length, 1);
   assert.equal(streams[0].host, 'Vimeos');
   assert.equal(streams[0].format, 'hls');
-  assert.equal(streams[0].url, 'https://cdn.vimeos.net/x/master.m3u8');
+  assert.equal(streams[0].url, 'https://cdn.vimeos.net/hls2/x/film_,n,h,.urlset/master.m3u8?t=fixture&v=1,2');
   assert.equal(streams[0].subtitles.length, 1);
   assert.equal(streams[0].subtitles[0].url, 'https://cdn.vimeos.net/x/es.srt');
 });

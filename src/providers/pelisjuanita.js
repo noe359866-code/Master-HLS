@@ -5,6 +5,7 @@ import { classifyMediaUrl, isBlacklistedUrl } from '../utils/stream.js';
 
 const PROVIDER = 'PelisJuanita';
 const API = '/api/rest/v1';
+const isNumber = (value, expected) => /^\d+$/.test(String(value ?? '')) && Number(value) === expected;
 
 function publicUrl(base, value) {
   if (typeof value !== 'string' || !value.trim()) return null;
@@ -73,7 +74,7 @@ export async function resolvePelisJuanitaStreams(media, config = {}, { observe }
 
   let target = item;
   if (media.type === 'series') {
-    const findEpisode = (rows) => rows.find((row) => Number(row?.season) === media.season && Number(row?.episode) === media.episode);
+    const findEpisode = (rows) => rows.find((row) => isNumber(row?.season, media.season) && isNumber(row?.episode, media.episode));
     target = findEpisode(Array.isArray(detail.data.episodes) ? detail.data.episodes : []);
     const url = publicUrl(watch, detail.data.episode_loader?.episodes_url);
     if (!target && url?.origin === base.origin && url.pathname === `${API}/episodes` &&
@@ -85,7 +86,7 @@ export async function resolvePelisJuanitaStreams(media, config = {}, { observe }
         const result = await get(url, watch);
         const data = result.ok ? result.data : null;
         const rows = Array.isArray(data?.episodes) && String(data.item_id) === String(item.catalog_item_id) &&
-          Number(data.season) === media.season ? data.episodes : [];
+          isNumber(data.season, media.season) ? data.episodes : [];
         target = findEpisode(rows);
         note('episode', url, result, { entries: rows.length, matched: Boolean(target) });
         if (!rows.length || !data?.pagination?.has_next) break;
