@@ -59,3 +59,46 @@ for (const sample of ['initial-d', 'patlabor', 'cool-mccool', 'sherlock-holmes']
 }
 console.log(`::notice::FrikiSeries tipos: ${[...typeCounts].map(([type, count]) => `${type}:${count}`).join(',')}`);
 for (const sample of summaries) console.log(`::notice::FrikiSeries filas ${sample}`);
+
+if (process.env.CHROME_PATH) {
+  const { createRequire } = await import('node:module');
+  const { join } = await import('node:path');
+  const { chromium } = createRequire(join(process.env.RUNNER_TEMP, 'lamovie-browser', 'package.json'))('playwright-core');
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
+  try {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    const pending = [];
+    const log = new Set();
+    await context.route('**/*', (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const type = request.resourceType();
+      if (log.size < 20 && ['fetch', 'xhr', 'document'].includes(type)) {
+        log.add(`${type} ${request.method()} ${url.host}${url.origin === origin ? safe(url.pathname) : ''}`);
+      }
+      return url.origin === origin && ['GET','HEAD'].includes(request.method()) && !['image','font','media'].includes(type) ? route.continue() : route.abort();
+    });
+    const tab = await context.newPage();
+    tab.on('response', (response) => {
+      const url = new URL(response.url());
+      if (url.origin !== origin || !['fetch','xhr'].includes(response.request().resourceType()) || pending.length > 6) return;
+      pending.push(response.json().then((data) => {
+        const sample = Array.isArray(data) ? data[0] : data;
+        const fields = Object.keys(sample || {}).slice(0, 26).map((key) => {
+          const value = sample[key];
+          return `${safe(key)}:${Array.isArray(value) ? `array(${value.length},${Object.keys(value[0] || {}).slice(0, 16).map(safe).join(',')})` : typeof value}`;
+        });
+        return `${safe(url.pathname)} HTTP ${response.status()} ${Array.isArray(data) ? `${data.length} registros` : 'objeto'} ${fields.join(';')}`;
+      }).catch(() => `${safe(url.pathname)} HTTP ${response.status()} no-json`));
+    });
+    await tab.goto(origin + '/lista-series/initial-d', { waitUntil: 'domcontentloaded', timeout: 11_000 }).catch(() => {});
+    await tab.getByText(/Ver capítulo 1/i).first().waitFor({ timeout: 7000 }).catch(() => {});
+    const first = tab.getByText(/Ver capítulo 1/i).first();
+    if (await first.isVisible()) await first.click({ timeout: 2000 }).catch(() => {});
+    await tab.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
+    console.log(`::notice::FrikiSeries Chromium red: ${[...log].join(' | ')}; inicios=${(await tab.locator('iframe').count())}`);
+    for (const message of await Promise.all(pending)) console.log(`::notice::FrikiSeries Chromium datos: ${message}`);
+  } finally {
+    await browser.close();
+  }
+}
