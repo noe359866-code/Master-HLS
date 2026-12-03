@@ -132,4 +132,4 @@ function catalogResolver(provider, baseKey, defaultBase) {
 
 export const resolveCineCalidadStreams = catalogResolver('CineCalidad', 'cinecalidadBaseUrl', 'https://www.cinecalidad.am');
 export const resolvePelisJuanitaStreams = catalogResolver('PelisJuanita', 'pelisjuanitaBaseUrl', 'https://pelisjuanita.org');
-export const resolveLaMovieStreams = catalogResolver('LaMovie', 'lamovieBaseUrl', 'https://lamovie.org');
+export const resolveLaMovieHtmlStreams = catalogResolver('LaMovie', 'lamovieBaseUrl', 'https://lamovie.org');

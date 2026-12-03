@@ -24,7 +24,8 @@ Addon de Stremio para películas, series y anime: **catálogos TMDB** con poster
 11. **DocumaniaTV** (`www.documaniatv.com`): búsqueda `search.php?keywords=` y reproductor propio vía AJAX (`ajax.php?p=video&do=getplayer&vid={id}`), con respaldo a la ficha `-video_{id}.html`. Documentales en castellano.
 12. **Movienerds** (`movienerds.site`): catálogo por TMDB ID con **audio original (inglés) + subtítulos**. Resuelve directo por ID: película `/watch/movie/{tmdb}` y serie `/watch/tv/{tmdb}?season={s}&episode={e}`; extrae el reproductor multi-servidor del HTML servido. Streams etiquetados como `SUB`.
 
-13. **CineCalidad** (`www.cinecalidad.am`), **PelisJuanita** (`pelisjuanita.org`) y **LaMovie** (`lamovie.org`): adaptadores de búsqueda HTML por título/año, navegación a episodios cuando se puede confirmar su numeración y extracción de HLS/MP4 de reproductores públicos. Validados con HTML local; las rutas y la disponibilidad de los dominios reales requieren una prueba en el despliegue.
+13. **CineCalidad** (`www.cinecalidad.am`) y **PelisJuanita** (`pelisjuanita.org`): adaptadores de búsqueda HTML por título/año y extracción de HLS/MP4 de reproductores públicos. Las rutas y la disponibilidad requieren comprobación en vivo.
+14. **LaMovie** (`lamovie.org`): el frontend carga su catálogo por JavaScript y consulta `/wp-api/v1` en su propio dominio. Usa el mismo cliente JSON que Cuevana3 con configuración independiente (`LAMOVIE_BASE_URL` y, opcionalmente, `LAMOVIE_API_URL`), con respaldo HTML si hace falta. No consulta el worker LaMovieBot de SpinFlix.
 
 > Los proveedores nuevos comparten `src/utils/embeds.js` (detección de iframes/hosts, filtrado de anuncios y descargas, puntuación de título y resolución de página). Los documentales se limitan a tipo `movie` y audio `CAST`.
 

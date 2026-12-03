@@ -4,7 +4,6 @@ import { buildApiHeaders, buildBrowserHeaders, fetchJson, readBodyCapped, resolv
 import { classifyMediaUrl, detectQuality, isBlacklistedUrl } from '../utils/stream.js';
 
 const DEFAULT_BASE_URL = 'https://cuevanas3.pro';
-const DEFAULT_API_URL = 'https://cuevanas3.pro/wp-api/v1';
 
 export function decodeHtmlEntities(value) {
   return String(value || '')
@@ -185,8 +184,20 @@ async function resolveJumpFrames(embedUrl, { referer = `${DEFAULT_BASE_URL}/`, t
 
 export async function resolveCuevana3Streams(media, config = {}) {
   const baseUrl = String(config.cuevana3BaseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
-  const apiUrl = String(config.cuevana3ApiUrl || `${baseUrl}/wp-api/v1` || DEFAULT_API_URL).replace(/\/+$/, '');
-  const timeoutMs = config.providerTimeoutMs || 15_000;
+  return resolveWpApiStreams(media, {
+    baseUrl,
+    apiUrl: config.cuevana3ApiUrl,
+    provider: 'Cuevana3',
+    timeoutMs: config.providerTimeoutMs,
+  });
+}
+
+// Public JSON protocol used by several separately hosted catalog frontends.
+export async function resolveWpApiStreams(media, { baseUrl, apiUrl: apiBase, provider, timeoutMs = 15_000, observe }) {
+  if (!media || !['movie', 'series'].includes(media.type)) return [];
+  if (media.type === 'series' && (!Number.isInteger(media.season) || media.season < 1 ||
+    !Number.isInteger(media.episode) || media.episode < 1)) return [];
+  const apiUrl = String(apiBase || `${baseUrl}/wp-api/v1`).replace(/\/+$/, '');
   const headers = buildApiHeaders({ Referer: `${baseUrl}/` });
 
   const rawTitles = [
@@ -196,7 +207,7 @@ export async function resolveCuevana3Streams(media, config = {}) {
   ]
     .filter(Boolean)
     .map((t) => String(t).replace(/\s+\((?:19|20)\d{2}\)\s*$/g, '').trim())
-    .filter(Boolean);
+    .filter((title) => title && !/^(?:tt\d+|tmdb\s*\d+)$/i.test(title));
 
   if (!rawTitles.length) return [];
 
@@ -210,55 +221,47 @@ export async function resolveCuevana3Streams(media, config = {}) {
     if (t && !queries.includes(t)) queries.push(t);
   }
 
+  const search = async (q, page) => {
+    const url = `${apiUrl}/search?${new URLSearchParams({ q, page: String(page), postType: 'any', postsPerPage: '18' })}`;
+    const response = await fetchJson(url, { headers, timeoutMs: Math.min(timeoutMs, 6000), retries: page === 1 ? 1 : 0 });
+    const posts = response.ok ? response.data?.data?.posts : null;
+    const post = pickCuevanaPost(posts, media);
+    observe?.({ stage: 'search', format: 'json', requestedUrl: url, response, matched: Boolean(post), entries: Array.isArray(posts) ? posts.length : null });
+    return post;
+  };
+
   let matchedPost = null;
-  for (const q of queries.slice(0, 4)) {
-    const res = await fetchJson(
-      `${apiUrl}/search?${new URLSearchParams({ q, page: '1', postType: 'any', postsPerPage: '18' })}`,
-      { headers, timeoutMs: Math.min(timeoutMs, 7000), retries: 1 },
-    );
-    const posts = res.ok ? res.data?.data?.posts : null;
-    matchedPost = pickCuevanaPost(posts, media);
+  for (const query of queries.slice(0, 4)) {
+    matchedPost = await search(query, 1);
     if (matchedPost) break;
   }
-
-  if (!matchedPost && queries[0]) {
-    const p2 = await fetchJson(
-      `${apiUrl}/search?${new URLSearchParams({ q: queries[0], page: '2', postType: 'any', postsPerPage: '18' })}`,
-      { headers, timeoutMs: 6000, retries: 0 },
-    );
-    matchedPost = pickCuevanaPost(p2.ok ? p2.data?.data?.posts : null, media);
-  }
+  if (!matchedPost) matchedPost = await search(queries[0], 2);
 
   if (!matchedPost) return [];
 
   let targetPost = matchedPost;
   if (media.type === 'series') {
-    if (!(media.season >= 1 && media.episode >= 1)) return [];
     let epPost = null;
     for (let page = 1; page <= 4 && !epPost; page++) {
-      const epRes = await fetchJson(
-        `${apiUrl}/single/episodes/list?${new URLSearchParams({
-          _id: String(matchedPost._id),
-          season: String(media.season),
-          page: String(page),
-          postsPerPage: '50',
-        })}`,
-        { headers, timeoutMs: 6500, retries: 1 },
-      );
-      const payload = epRes.ok ? epRes.data?.data : null;
+      const url = `${apiUrl}/single/episodes/list?${new URLSearchParams({
+        _id: String(matchedPost._id), season: String(media.season), page: String(page), postsPerPage: '50',
+      })}`;
+      const response = await fetchJson(url, { headers, timeoutMs: Math.min(timeoutMs, 6500), retries: 1 });
+      const payload = response.ok ? response.data?.data : null;
       const posts = Array.isArray(payload) ? payload : Array.isArray(payload?.posts) ? payload.posts : [];
       epPost = pickCuevanaEpisode(posts, media.season, media.episode);
+      observe?.({ stage: 'episode', format: 'json', requestedUrl: url, response, matched: Boolean(epPost), entries: posts.length });
       if (posts.length < 50) break;
     }
-    if (!epPost) return [];
+    if (!epPost) {
+      observe?.({ stage: 'episode-missing' });
+      return [];
+    }
     targetPost = epPost;
   }
 
-  const playerRes = await fetchJson(`${apiUrl}/player?postId=${encodeURIComponent(targetPost._id)}`, {
-    headers,
-    timeoutMs: 7000,
-    retries: 1,
-  });
+  const playerUrl = `${apiUrl}/player?postId=${encodeURIComponent(targetPost._id)}`;
+  const playerRes = await fetchJson(playerUrl, { headers, timeoutMs: Math.min(timeoutMs, 7000), retries: 1 });
 
   const rawEmbeds = Array.isArray(playerRes.ok ? playerRes.data?.data?.embeds : null)
     ? playerRes.data.data.embeds
@@ -276,6 +279,7 @@ export async function resolveCuevana3Streams(media, config = {}) {
     return true;
   });
 
+  observe?.({ stage: 'player', format: 'json', requestedUrl: playerUrl, response: playerRes, entries: rawEmbeds.length });
   if (!embeds.length) return [];
 
   const groups = await mapLimit(embeds.slice(0, 5), 3, async (emb) => {
@@ -293,7 +297,7 @@ export async function resolveCuevana3Streams(media, config = {}) {
       for (const s of extracted) {
         here.push({
           ...s,
-          provider: 'Cuevana3',
+          provider,
           language: s.language || lang,
           quality: s.quality || quality || '',
         });

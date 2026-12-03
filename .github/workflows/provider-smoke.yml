@@ -9,6 +9,8 @@ on:
       - 'scripts/compare-lamovie.js'
       - 'scripts/trace-lamovie-browser.js'
       - 'src/providers/spanish-catalogs.js'
+      - 'src/providers/cuevana3.js'
+      - 'src/providers/lamovie.js'
       - 'src/utils/embeds.js'
       - 'src/utils/http.js'
       - 'src/utils/stream.js'

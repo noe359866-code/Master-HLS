@@ -33,6 +33,14 @@ try {
     const count = await page.locator('a[href]').count();
     report(`LaMovie Chromium: entrada=${path === '/' ? 'portada' : 'búsqueda'} ruta=${finalPath}; enlaces=${count}`);
   }
+  const field = page.locator('input[type="search"], input[placeholder*="busca" i], input[name="search"]').filter({ visible: true }).first();
+  const hasSearch = await field.count();
+  report(`LaMovie Chromium: campo de búsqueda visible=${Boolean(hasSearch)}`);
+  if (hasSearch) {
+    await field.fill('Interstellar', { timeout: 3500 });
+    await field.press('Enter', { timeout: 3500 });
+    await page.waitForLoadState('networkidle', { timeout: 6500 }).catch(() => {});
+  }
   for (const req of observed) report(`LaMovie Chromium: ${req}`);
 } finally {
   await browser.close();

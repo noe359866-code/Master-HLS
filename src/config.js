@@ -94,6 +94,7 @@ export function getBaseConfig(env = process.env) {
     cinecalidadBaseUrl: normalizeOrigin(env.CINECALIDAD_BASE_URL, 'https://www.cinecalidad.am'),
     pelisjuanitaBaseUrl: normalizeOrigin(env.PELISJUANITA_BASE_URL, 'https://pelisjuanita.org'),
     lamovieBaseUrl: normalizeOrigin(env.LAMOVIE_BASE_URL, 'https://lamovie.org'),
+    lamovieApiUrl: normalizeOrigin(env.LAMOVIE_API_URL, ''),
   };
 }
 

@@ -4,8 +4,9 @@ import test from 'node:test';
 import { getBaseConfig } from '../src/config.js';
 import { resolveAllStreams } from '../src/providers/index.js';
 import {
-  resolveCineCalidadStreams, resolveLaMovieStreams, resolvePelisJuanitaStreams,
+  resolveCineCalidadStreams, resolvePelisJuanitaStreams,
 } from '../src/providers/spanish-catalogs.js';
+import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
 
 async function fixture(t, page) {
   const requests = [];
@@ -86,7 +87,7 @@ test('LaMovie is registered and ignores related titles when extracting its playe
   const result = await resolveAllStreams({ type: 'movie', rawId: 'tmdb:98201', tmdbId: '98201' }, config, { bypassCache: true });
   assert.equal(result.diagnostics.providers.LaMovie.found, 1);
   assert.equal(result.streams[0]?.url, 'https://media.fixture.test/lm/master.m3u8');
-  assert.deepEqual(requests, ['/', '/pelicula/horizonte/', '/player/lm']);
+  assert.deepEqual(requests, ['/wp-api/v1/search', '/wp-api/v1/search', '/', '/pelicula/horizonte/', '/player/lm']);
 });
 
 test('new sources can be disabled independently and require real search metadata', async (t) => {
@@ -98,4 +99,53 @@ test('new sources can be disabled independently and require real search metadata
   const fetchMock = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected request'); });
   assert.deepEqual(await resolveLaMovieStreams({ type: 'movie', title: 'TMDB 123' }, config), []);
   assert.equal(fetchMock.mock.callCount(), 0);
+});
+
+test('LaMovie uses its own JSON API for movies and the exact requested episode', async (t) => {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    const { pathname, searchParams } = new URL(req.url, 'http://fixture.test');
+    requests.push(pathname);
+    const json = (data) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
+    if (pathname === '/wp-api/v1/search') {
+      return json({ posts: searchParams.get('q') === 'Sample Movie'
+        ? [{ _id: 'movie', title: 'Sample Movie', type: 'movies' }]
+        : [{ _id: 'show', title: 'Sample Show', type: 'tvshows' }] });
+    }
+    if (pathname === '/wp-api/v1/single/episodes/list' && searchParams.get('_id') === 'show' && searchParams.get('season') === '2') {
+      return json({ posts: [
+        { _id: 'wrong', season_number: 2, episode_number: 10 },
+        { _id: 'exact', season_number: 2, episode_number: 1 },
+      ] });
+    }
+    if (pathname === '/wp-api/v1/player') {
+      if (searchParams.get('postId') === 'movie') {
+        return json({ embeds: [{ url: 'https://media.fixture.test/film.m3u8', language: 'Castellano' }] });
+      }
+      if (searchParams.get('postId') === 'exact') {
+        return json({ embeds: [
+          { url: 'https://media.fixture.test/ep10.mp4', episode: '10' },
+          { url: 'https://media.fixture.test/ep01.mp4', episode: '1', language: 'Latino' },
+        ] });
+      }
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const config = { lamovieBaseUrl: `http://127.0.0.1:${server.address().port}` };
+  const observations = [];
+  const observe = (entry) => observations.push([entry.stage, entry.format]);
+  const movie = await resolveLaMovieStreams({ type: 'movie', title: 'Sample Movie' }, config, { observe });
+  const episode = await resolveLaMovieStreams({ type: 'series', title: 'Sample Show', season: 2, episode: 1 }, config, { observe });
+  assert.deepEqual([...movie, ...episode].map(({ provider, url }) => ({ provider, url })), [
+    { provider: 'LaMovie', url: 'https://media.fixture.test/film.m3u8' },
+    { provider: 'LaMovie', url: 'https://media.fixture.test/ep01.mp4' },
+  ]);
+  assert.deepEqual(observations, [
+    ['search', 'json'], ['player', 'json'], ['search', 'json'], ['episode', 'json'], ['player', 'json'],
+  ]);
+  assert.deepEqual(requests, [
+    '/wp-api/v1/search', '/wp-api/v1/player', '/wp-api/v1/search', '/wp-api/v1/single/episodes/list', '/wp-api/v1/player',
+  ]);
 });

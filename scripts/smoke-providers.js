@@ -3,8 +3,9 @@ import { pathToFileURL } from 'node:url';
 import * as cheerio from 'cheerio';
 import { getBaseConfig } from '../src/config.js';
 import {
-  resolveCineCalidadStreams, resolveLaMovieStreams, resolvePelisJuanitaStreams,
+  resolveCineCalidadStreams, resolvePelisJuanitaStreams,
 } from '../src/providers/spanish-catalogs.js';
+import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
 
@@ -55,14 +56,24 @@ export function describePage(response, requestedUrl) {
   };
 }
 
+function describeApi(response, requestedUrl, entries) {
+  const info = { status: response.status || 0, host: new URL(requestedUrl).host };
+  if (!info.status) return { ...info, kind: transportError(response) };
+  if ([401, 403, 429].includes(info.status)) return { ...info, kind: 'acceso-restringido' };
+  if (info.status >= 400) return { ...info, kind: 'http-error' };
+  if (!response.ok) return { ...info, kind: 'json-invalido' };
+  return { ...info, kind: 'json', entries };
+}
+
 export async function probe(resolve, media, config) {
   const trace = [];
   const makeResult = (reason, found = 0, verified = 0) => ({ reason, found, verified, trace });
   try {
     const result = await withBudget(16_000, async () => {
       const candidates = await resolve(media, config, {
-        observe({ stage, response, requestedUrl, matched }) {
-          trace.push({ stage, matched, ...(response ? describePage(response, requestedUrl) : {}) });
+        observe({ stage, response, requestedUrl, matched, format, entries }) {
+          const observation = response && (format === 'json' ? describeApi(response, requestedUrl, entries) : describePage(response, requestedUrl));
+          trace.push({ stage, matched, ...observation });
         },
       });
       return { candidates, timedOut: getRequestContext().signal.aborted };
@@ -70,14 +81,14 @@ export async function probe(resolve, media, config) {
     const { candidates, timedOut } = result;
     if (!candidates.length) {
       const search = trace.filter((entry) => entry.stage === 'search');
-      const watch = trace.findLast(({ stage }) => stage === 'detail' || stage === 'episode');
+      const watch = trace.findLast(({ stage }) => stage === 'detail' || stage === 'episode' || stage === 'player');
       if (timedOut) return makeResult('timeout-resolver');
       if (trace.some(({ stage }) => stage === 'episode-missing')) return makeResult('episodio-no-identificado');
       if (trace.some(({ stage }) => stage === 'episode-mismatch')) return makeResult('episodio-incorrecto');
-      if (watch) return makeResult(watch.kind === 'html' ? 'reproductor-sin-streams' : `ficha-${watch.kind}`);
+      if (watch) return makeResult(['html', 'json'].includes(watch.kind) ? 'reproductor-sin-streams' : `ficha-${watch.kind}`);
       if (search.some(({ kind }) => kind === 'acceso-restringido')) return makeResult('acceso-restringido');
       if (search.some(({ kind }) => kind === 'dominio-aparcado')) return makeResult('dominio-aparcado');
-      if (search.some(({ kind }) => kind === 'html')) return makeResult('sin-coincidencia-en-busqueda');
+      if (search.some(({ kind }) => ['html', 'json'].includes(kind))) return makeResult('sin-coincidencia-en-busqueda');
       return makeResult('busqueda-sin-respuesta-util');
     }
     const verified = await withBudget(10_000, () => verifyCandidatesParallel(candidates.slice(0, 3), {
@@ -93,7 +104,7 @@ function compact(entry) {
   if (!entry.host) return entry.stage;
   const shape = entry.kind === 'html'
     ? ` internos=${entry.internal} fichas=${entry.detailLinks} player=${entry.players} formas=${entry.fields.join(',') || '-'} rutas=${entry.prefixes.join(',') || '-'} titulo=${entry.title || '-'}`
-    : '';
+    : entry.kind === 'json' ? ` entradas=${entry.entries ?? 'esquema-no-reconocido'}` : '';
   return `${entry.stage} ${entry.host} ${entry.status || '-'} ${entry.kind}${entry.redirected ? ' redirigido' : ''}${entry.matched ? ' coincide' : ''}${shape}`;
 }
 
