@@ -15,6 +15,7 @@ import { resolveCuevana3Streams } from './cuevana3.js';
 import { resolveDocumaniaTVStreams } from './documaniatv.js';
 import { resolveFanPelisStreams } from './fanpelis.js';
 import { resolveFlixLatamStreams } from './flixlatam.js';
+import { resolveFrikiSerieStreams } from './frikiserie.js';
 import { resolveMovieMasterStreams } from './moviemaster.js';
 import { resolveMovienerdsStreams } from './movienerds.js';
 import { resolvePelis182Streams } from './pelis182.js';
@@ -178,6 +179,7 @@ const PROVIDER_RESOLVERS = [
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
   ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
   ['VideoApp', 'enableVideoApp', resolveVideoAppStreams],
+  ['FrikiSeries', 'enableFrikiSerie', resolveFrikiSerieStreams],
 ];
 
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {

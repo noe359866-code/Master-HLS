@@ -60,6 +60,7 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
     enablePelisJuanita: false,
     enableLaMovie: false,
     enableVideoApp: false,
+    enableFrikiSerie: false,
     enablePelisForte: false,
     enableAreaDocumental: false,
     enableDocumaniaTV: false,
@@ -137,6 +138,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
     enablePelisJuanita: false,
     enableLaMovie: false,
     enableVideoApp: false,
+    enableFrikiSerie: false,
     enablePelisForte: false,
     enableAreaDocumental: false,
     enableDocumaniaTV: false,
@@ -177,9 +179,9 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig lists 16 direct sources and enables PelisJuanita by default', async (t) => {
+test('getBaseConfig lists 17 direct sources and enables PelisJuanita by default', async (t) => {
   const defaults = getBaseConfig({});
-  for (const flag of ['enableFanPelis', 'enablePelisForte', 'enableAreaDocumental', 'enableDocumaniaTV', 'enableMovienerds', 'enableCineCalidad', 'enableLaMovie', 'enableVideoApp']) {
+  for (const flag of ['enableFanPelis', 'enablePelisForte', 'enableAreaDocumental', 'enableDocumaniaTV', 'enableMovienerds', 'enableCineCalidad', 'enableLaMovie', 'enableVideoApp', 'enableFrikiSerie']) {
     assert.equal(defaults[flag], true, `${flag} should default to true`);
   }
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
@@ -199,11 +201,11 @@ test('getBaseConfig lists 16 direct sources and enables PelisJuanita by default'
 
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   // Provider names must NOT leak into the user-facing manifest description.
-  for (const name of ['FanPelis', 'PelisForte', 'AreaDocumental', 'DocumaniaTV', 'Movienerds', 'FlixLatam', 'Cuevana3', 'CineCalidad', 'PelisJuanita', 'LaMovie', 'VideoApp']) {
+  for (const name of ['FanPelis', 'PelisForte', 'AreaDocumental', 'DocumaniaTV', 'Movienerds', 'FlixLatam', 'Cuevana3', 'CineCalidad', 'PelisJuanita', 'LaMovie', 'VideoApp', 'FrikiSeries']) {
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(Object.keys(health.providers).length, 16);
+  assert.equal(Object.keys(health.providers).length, 17);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
   assert.equal(health.providers.cinecalidad, true);

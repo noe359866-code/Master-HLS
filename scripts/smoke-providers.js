@@ -5,6 +5,7 @@ import { getBaseConfig } from '../src/config.js';
 import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
 import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
+import { resolveFrikiSerieStreams } from '../src/providers/frikiserie.js';
 import { resolveVideoAppStreams } from '../src/providers/videoapp.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
@@ -13,6 +14,12 @@ const samples = [
   { type: 'movie', title: 'Interstellar', titles: ['Interestelar'], year: 2014, tmdbId: 157336 },
   { type: 'movie', title: 'Inception', titles: ['El origen'], year: 2010, tmdbId: 27205 },
   { type: 'series', title: 'Breaking Bad', year: 2008, tmdbId: 1396, season: 1, episode: 1 },
+];
+
+const frikiSamples = [
+  { type: 'series', title: 'Initial D', year: 1998, season: 1, episode: 2 },
+  { type: 'series', title: 'Initial D', year: 1998, season: 1, episode: 10 },
+  { type: 'series', title: 'Patlabor', year: 1989, season: 1, episode: 1 },
 ];
 
 function transportError(response) {
@@ -120,10 +127,11 @@ async function main() {
     ['PelisJuanita', resolvePelisJuanitaStreams],
     ['LaMovie', resolveLaMovieStreams],
     ['VideoApp', resolveVideoAppStreams],
+    ['FrikiSeries', resolveFrikiSerieStreams, frikiSamples],
   ];
-  const runs = await Promise.all(providers.map(async ([provider, resolver]) => {
+  const runs = await Promise.all(providers.map(async ([provider, resolver, titles = samples]) => {
     const results = [];
-    for (const media of samples) {
+    for (const media of titles) {
       results.push({ provider, media, ...(await probe(resolver, media, config)) });
     }
     return results;
@@ -135,10 +143,9 @@ async function main() {
     annotate(verified ? 'notice' : 'warning', `${provider} / ${label}: ${reason}, ${found} candidatos, ${verified} verificados. ${trace.map(compact).join(' ~ ')}`);
     summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} |`);
   }
-  // CineCalidad is verified for movies only. The other providers must verify a
-  // movie and the exact episode. Fixture-based CI runs independently.
+  // Require a media verification for each format supported by the provider.
   const failed = runs.filter((run) => {
-    const expectedTypes = run[0].provider === 'CineCalidad' ? ['movie'] : ['movie', 'series'];
+    const expectedTypes = ({ CineCalidad: ['movie'], FrikiSeries: ['series'] })[run[0].provider] || ['movie', 'series'];
     return !expectedTypes.every((type) => run.some((item) => item.media.type === type && item.verified > 0));
   });
   if (failed.length) {

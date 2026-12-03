@@ -31,6 +31,7 @@ function onlyUnLimPlay(base, extra = {}) {
     enablePelisJuanita: false,
     enableLaMovie: false,
     enableVideoApp: false,
+    enableFrikiSerie: false,
     enablePelisForte: false,
     enableAreaDocumental: false,
     enableDocumaniaTV: false,
