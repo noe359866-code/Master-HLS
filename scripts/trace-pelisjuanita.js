@@ -2,6 +2,8 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import * as cheerio from 'cheerio';
 import { fetchText } from '../src/utils/http.js';
+import { extractMediaUrlsFromText } from '../src/extractors/hosts.js';
+import { extractEmbedCandidates } from '../src/utils/embeds.js';
 
 const origin = 'https://pelisjuanita.org';
 const target = `${origin}/buscar?q=Interestelar`;
@@ -200,6 +202,23 @@ try {
       const paths = [...new Set(js.text.match(/\/api\/(?:[a-z0-9_-]+\/){0,3}[a-z0-9_-]+/gi) || [])];
       report(`PelisJuanita videoapp JS ${pathShape(asset)} HTTP ${js.status}; rutas=${paths.slice(0, 18).join(',') || '-'}; pistas=${[...new Set(js.text.match(hints) || [])].slice(0, 18).join(',')}`);
     }
+    const staticFrames = extractEmbedCandidates(result.text, samplePlayer.href, { scanSameOrigin: false });
+    const staticVimeos = staticFrames.find((link) => new URL(link).hostname === 'vimeos.net');
+    function frameShape(text, url) {
+      const $ = cheerio.load(text);
+      const script = $('script:not([src])').map((_, el) => $(el).html() || '').get().join('\n');
+      const refs = [...new Set(script.match(/\/api\/(?:[a-z0-9_-]+\/){0,3}[a-z0-9_-]+/gi) || [])];
+      const config = [...script.matchAll(/\batob\(|\bm3u8\b|\bJSON\.parse\(|\bfetch\(|\.loadSource\(|\.src\s*=/gi)].slice(0, 18).map((match) => {
+        const i = match.index;
+        return script.slice(Math.max(0, i - 50), i + 85).replace(literals, '<str>').replace(/[A-Za-z0-9_+/-]{35,}/g, '<omitido>').replace(/\s+/g, ' ').trim();
+      });
+      const attr = [...new Set($('video, video source, video track').toArray().flatMap((el) => Object.keys(el.attribs || {}).map(safe)))];
+      return `bytes=${text.length}; streams=${extractMediaUrlsFromText(text, url).length}; videoAttrs=${attr.join(',') || '-'}; rutas=${refs.slice(0, 9).join(',') || '-'}; JS=${config.join(' | ').slice(0, 2100) || '-'}`;
+    }
+    if (staticVimeos) {
+      const direct = await fetchText(staticVimeos, { headers: { Referer: samplePlayer.href }, timeoutMs: 7000, retries: 0 });
+      report(`PelisJuanita Vimeos desde Node HTTP ${direct.status}: ${frameShape(direct.text, staticVimeos)}`);
+    } else report(`PelisJuanita Vimeos desde Node: iframe filtrado; candidatos=${staticFrames.length}`);
     const playerContext = await browser.newContext({ serviceWorkers: 'block' });
     try {
       const embedded = await playerContext.newPage();
@@ -209,8 +228,7 @@ try {
         const frameUrl = new URL(response.url());
         if (frameUrl.origin !== 'https://vimeos.net' || response.request().resourceType() !== 'document' || playerFrames.length >= 2) return;
         playerFrames.push(response.text().then((text) => {
-          const $ = cheerio.load(text);
-          return `HTTP ${response.status()} bytes=${text.length}; hls=${/\.m3u8/i.test(text)}; mp4=${/\.mp4/i.test(text)}; iframe=${$('iframe').length}; video=${$('video').length}; scripts=${$('script').length}; markers=${[...new Set(text.match(hints) || [])].slice(0, 12).join(',') || '-'}`;
+          return `HTTP ${response.status()} igual-estático=${response.url() === staticVimeos}; ${frameShape(text, response.url())}`;
         }).catch(() => `HTTP ${response.status()}, sin cuerpo`));
       });
       await playerContext.route('**/*', (route) => {
