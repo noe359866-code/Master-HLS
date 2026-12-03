@@ -1,0 +1,762 @@
+import {
+  decodeBase64Payloads,
+  decodeJuicyCodes,
+  decryptBysePlayback,
+  evaluateJsConcatSubstrings,
+  extractVoeFromHtml,
+  solveAltchaChallenge,
+  unpackAllDeanEdwards,
+  unescapeSource,
+} from '../utils/crypto.js';
+import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, fetchWithTimeout, getOrigin, resolveUrl } from '../utils/http.js';
+import { classifyMediaUrl } from '../utils/stream.js';
+
+const SUBTITLE_SKIP_RE = /thumbnail\.vtt/i;
+
+function buildCorpuses(html) {
+  const raw = String(html || '');
+  const list = [raw, unescapeSource(raw)];
+  for (const jc of decodeJuicyCodes(raw)) {
+    list.push(jc, unescapeSource(jc));
+  }
+  for (const unpacked of unpackAllDeanEdwards(raw)) {
+    list.push(unpacked, unescapeSource(unpacked));
+  }
+  for (const b64 of decodeBase64Payloads(raw)) {
+    list.push(b64, unescapeSource(b64));
+  }
+  return list;
+}
+
+export function extractMediaUrlsFromText(text, baseUrl = '') {
+  const found = [];
+  const seen = new Set();
+
+  const pushUrl = (rawUrl, declaredType = '', label = '') => {
+    const resolved = baseUrl ? resolveUrl(baseUrl, rawUrl) : rawUrl;
+    if (!resolved) return;
+    const cleaned = resolved.replace(/\\/g, '').replace(/[),;]+$/, '');
+    const fmt = classifyMediaUrl(cleaned, declaredType);
+    if (!fmt) return;
+    if (seen.has(cleaned)) return;
+    seen.add(cleaned);
+    found.push({ url: cleaned, format: fmt, quality: label });
+  };
+
+  for (const corpus of buildCorpuses(text)) {
+    // 1. Keyed player properties: file: "...", src: "...", hls: "..."
+    const keyedRe =
+      /(?:file|src|source|url|hls(?:_?url)?|mp4|video(?:_?url)?|stream(?:_?url)?|playlist|manifest)\s*[:=]\s*["'`]((?:https?:)?\/\/[^"'`\s<>\\]+|\/[^"'`\s<>\\]+\.(?:m3u8|mp4)[^"'`\s<>\\]*)["'`]/gi;
+    let m;
+    while ((m = keyedRe.exec(corpus)) !== null) {
+      pushUrl(m[1]);
+    }
+
+    // 2. Typed sources: { file/src: "...", type: "application/x-mpegURL" | "video/mp4" }
+    const typedRe =
+      /(?:file|src|url)\s*[:=]\s*["'`]((?:https?:)?\/\/[^"'`\s<>\\]+|\/[^"'`\s<>\\]+)["'`][^{}]{0,200}?\btype\s*[:=]\s*["'`]([^"'`]+)["'`]/gi;
+    while ((m = typedRe.exec(corpus)) !== null) {
+      pushUrl(m[1], m[2]);
+    }
+
+    // 3. Direct .m3u8 or .mp4 URLs anywhere
+    const directRe = /(?:https?:)?\/\/[^\s"'`<>\\)\]},;]+?\.(?:m3u8|mp4)(?:\?[^\s"'`<>\\)\]},;]*)?/gi;
+    while ((m = directRe.exec(corpus)) !== null) {
+      pushUrl(m[0]);
+    }
+  }
+
+  // Prefer HLS master playlists first, then higher quality / longer URLs
+  return found.sort((a, b) => {
+    if (a.format !== b.format) return a.format === 'hls' ? -1 : 1;
+    const aMaster = /master|index|playlist|video\.m3u8/i.test(a.url) ? 1 : 0;
+    const bMaster = /master|index|playlist|video\.m3u8/i.test(b.url) ? 1 : 0;
+    if (aMaster !== bMaster) return bMaster - aMaster;
+    return b.url.length - a.url.length;
+  });
+}
+
+function makeResult({ url, format, host, language = '', quality = '', referer = '', origin = '', subtitles = [] }) {
+  const fmt = format || classifyMediaUrl(url);
+  if (!fmt) return null;
+  const headers = {};
+  if (referer) headers.Referer = referer;
+  if (origin) headers.Origin = origin;
+  return {
+    url,
+    format: fmt,
+    host,
+    language,
+    quality,
+    headers,
+    subtitles,
+  };
+}
+
+/**
+ * Paulinito extractor (used by Pelis182): supports plain JWPlayer & JuicyCodes.
+ */
+export async function extractPaulinito(embedUrl, { referer = 'https://pelis182.net/', language = 'LAT', timeoutMs = 10_000 } = {}) {
+  const cleanUrl = String(embedUrl || '').split('#')[0].trim();
+  const res = await fetchText(cleanUrl, {
+    headers: buildBrowserHeaders({ Referer: referer }),
+    timeoutMs,
+  });
+  if (!res.ok || !res.text) return [];
+
+  const playerOrigin = getOrigin(res.url || cleanUrl, 'https://paulinito.com');
+  const streamReferer = `${playerOrigin}/`;
+  const corpuses = buildCorpuses(res.text);
+
+  const subtitles = [];
+  const seenSubs = new Set();
+  for (const corpus of corpuses) {
+    const tracksMatch = corpus.match(/tracks\s*:\s*\[([\s\S]*?)\]/);
+    if (tracksMatch) {
+      const fileRe = /["']?file["']?\s*:\s*["'](https?:\/\/[^"']+)["']/g;
+      let fm;
+      while ((fm = fileRe.exec(tracksMatch[1])) !== null) {
+        const subUrl = fm[1].trim();
+        if (SUBTITLE_SKIP_RE.test(subUrl) || seenSubs.has(subUrl)) continue;
+        if (!/\.(?:srt|vtt)(?:\?|$)/i.test(subUrl)) continue;
+        seenSubs.add(subUrl);
+        subtitles.push({ url: subUrl, lang: 'spa' });
+      }
+    }
+  }
+
+  const out = [];
+  const seenUrls = new Set();
+
+  // Try structured JWPlayer sources:[...] first to preserve labels/types
+  for (const corpus of corpuses) {
+    const sourcesBlock = corpus.match(/sources\s*:\s*\[([\s\S]*?)\]/);
+    if (sourcesBlock) {
+      const objRe = /\{([^{}]+)\}/g;
+      let om;
+      while ((om = objRe.exec(sourcesBlock[1])) !== null) {
+        const inner = om[1];
+        const f = inner.match(/["']?file["']?\s*:\s*["'](https?:\/\/[^"']+)["']/i)?.[1];
+        if (!f || seenUrls.has(f)) continue;
+        const label = inner.match(/["']?label["']?\s*:\s*["']([^"']+)["']/i)?.[1] || '';
+        const type = inner.match(/["']?type["']?\s*:\s*["']([^"']+)["']/i)?.[1] || '';
+        const fmt = classifyMediaUrl(f, type);
+        if (!fmt) continue;
+        seenUrls.add(f);
+        out.push(
+          makeResult({
+            url: f,
+            format: fmt,
+            host: 'Paulinito',
+            language,
+            quality: label,
+            referer: streamReferer,
+            origin: playerOrigin,
+            subtitles,
+          }),
+        );
+      }
+    }
+  }
+
+  if (out.length === 0) {
+    for (const item of extractMediaUrlsFromText(res.text, res.url || cleanUrl)) {
+      if (seenUrls.has(item.url)) continue;
+      seenUrls.add(item.url);
+      out.push(
+        makeResult({
+          url: item.url,
+          format: item.format,
+          host: 'Paulinito',
+          language,
+          quality: item.quality,
+          referer: streamReferer,
+          origin: playerOrigin,
+          subtitles,
+        }),
+      );
+    }
+  }
+
+  return out.filter(Boolean);
+}
+
+export async function extractVidHide(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+  const res = await fetchText(embedUrl, {
+    headers: buildBrowserHeaders({ Referer: referer }),
+    timeoutMs,
+  });
+  if (!res.ok || !res.text) return [];
+
+  const origin = getOrigin(res.url || embedUrl);
+  const candidates = [];
+
+  for (const corpus of buildCorpuses(res.text)) {
+    const linksMatch = corpus.match(/links\s*=\s*\{([^}]+)\}/);
+    if (linksMatch) {
+      for (const key of ['hls4', 'hls3', 'hls2', 'hls']) {
+        const km = linksMatch[1].match(new RegExp(`"${key}"\\s*:\\s*"([^"]+)"`));
+        if (km) {
+          const u = resolveUrl(res.url || embedUrl, km[1]);
+          if (u && classifyMediaUrl(u)) {
+            candidates.push({ url: u, format: classifyMediaUrl(u), quality: '' });
+          }
+        }
+      }
+    }
+  }
+
+  for (const item of extractMediaUrlsFromText(res.text, res.url || embedUrl)) {
+    if (!candidates.some((c) => c.url === item.url)) candidates.push(item);
+  }
+
+  return candidates
+    .slice(0, 3)
+    .map((c) =>
+      makeResult({
+        url: c.url,
+        format: c.format,
+        host: 'VidHide',
+        language,
+        quality: c.quality,
+        referer: `${origin}/`,
+        origin,
+      }),
+    )
+    .filter(Boolean);
+}
+
+export async function extractStreamWish(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+  const res = await fetchText(embedUrl, {
+    headers: buildBrowserHeaders({ Referer: referer }),
+    timeoutMs,
+  });
+  if (!res.ok || !res.text) return [];
+
+  const origin = getOrigin(res.url || embedUrl);
+  return extractMediaUrlsFromText(res.text, res.url || embedUrl)
+    .slice(0, 3)
+    .map((c) =>
+      makeResult({
+        url: c.url,
+        format: c.format,
+        host: 'StreamWish',
+        language,
+        quality: c.quality,
+        referer: `${origin}/`,
+        origin,
+      }),
+    )
+    .filter(Boolean);
+}
+
+export async function extractVoe(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+  let currentUrl = embedUrl;
+  let html = '';
+
+  for (let hop = 0; hop < 3; hop++) {
+    const res = await fetchText(currentUrl, {
+      headers: buildBrowserHeaders({ Referer: hop === 0 ? referer : currentUrl }),
+      timeoutMs,
+    });
+    if (!res.ok || !res.text) return [];
+    html = res.text;
+    currentUrl = res.url || currentUrl;
+
+    const altchaMatch = html.match(/<altcha-widget[^>]+challengeurl=["']([^"']+)["']/i);
+    if (altchaMatch) {
+      const challengeUrl = resolveUrl(currentUrl, altchaMatch[1]);
+      if (challengeUrl) {
+        const chRes = await fetchJson(challengeUrl, {
+          headers: buildApiHeaders({ Referer: currentUrl }),
+          timeoutMs: Math.min(timeoutMs, 6000),
+          retries: 0,
+        });
+        const solved = chRes.ok && chRes.data ? solveAltchaChallenge(chRes.data) : null;
+        if (solved) {
+          try {
+            const postRes = await fetchWithTimeout(currentUrl, {
+              method: 'POST',
+              headers: buildBrowserHeaders({
+                Referer: currentUrl,
+                'Content-Type': 'application/x-www-form-urlencoded',
+              }),
+              body: new URLSearchParams({ altcha: solved }).toString(),
+              timeoutMs: Math.min(timeoutMs, 8000),
+              retries: 0,
+            });
+            if (postRes.ok) {
+              html = await postRes.text();
+            }
+          } catch {
+            // Keep existing html
+          }
+        }
+      }
+    }
+
+    const redirectMatch =
+      html.match(/window\.location\.href\s*=\s*['"]([^'"]+)['"]/i) ||
+      html.match(/window\.location\.replace\s*\(\s*['"]([^'"]+)['"]\s*\)/i) ||
+      html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=([^"';\s>]+)["']/i);
+
+    if (redirectMatch && /^https?:\/\//i.test(redirectMatch[1])) {
+      currentUrl = redirectMatch[1].trim();
+      continue;
+    }
+    break;
+  }
+
+  const origin = getOrigin(currentUrl);
+  const out = [];
+
+  // 1. Modern VOE F7 JSON payload
+  const f7 = extractVoeFromHtml(html);
+  if (f7) {
+    for (const candidateUrl of [f7.source, f7.hls, f7.direct_access_url, f7.mp4]) {
+      const fmt = classifyMediaUrl(candidateUrl);
+      if (fmt) {
+        out.push(
+          makeResult({
+            url: candidateUrl,
+            format: fmt,
+            host: 'VOE',
+            language,
+            referer: `${origin}/`,
+            origin,
+          }),
+        );
+      }
+    }
+  }
+
+  // 2. Classic VOE patterns / packed JS / base64
+  if (out.length === 0) {
+    const extraRe = [
+      /\['hls'\]\s*=\s*'([^']+)'/i,
+      /\['mp4'\]\s*=\s*'([^']+)'/i,
+      /"hls"\s*:\s*"([^"]+)"/i,
+      /"mp4"\s*:\s*"([^"]+)"/i,
+    ];
+    for (const rx of extraRe) {
+      const m = html.match(rx);
+      if (m) {
+        let u = m[1];
+        if (!/^https?:\/\//i.test(u)) {
+          try {
+            u = Buffer.from(u, 'base64').toString('utf8');
+          } catch {
+            u = '';
+          }
+        }
+        const fmt = classifyMediaUrl(u);
+        if (fmt) {
+          out.push(
+            makeResult({
+              url: u,
+              format: fmt,
+              host: 'VOE',
+              language,
+              referer: `${origin}/`,
+              origin,
+            }),
+          );
+        }
+      }
+    }
+  }
+
+  if (out.length === 0) {
+    for (const c of extractMediaUrlsFromText(html, currentUrl).slice(0, 2)) {
+      out.push(
+        makeResult({
+          url: c.url,
+          format: c.format,
+          host: 'VOE',
+          language,
+          quality: c.quality,
+          referer: `${origin}/`,
+          origin,
+        }),
+      );
+    }
+  }
+
+  return out.filter(Boolean);
+}
+
+export async function extractFilemoonByse(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+  const origin = getOrigin(embedUrl);
+  const codeMatch = String(embedUrl).match(/\/(?:e|d|embed|v)\/([A-Za-z0-9_-]+)/);
+  const code = codeMatch ? codeMatch[1] : null;
+
+  // 1. Try ByseSX API + AES-GCM playback decryption
+  if (code) {
+    const details = await fetchJson(`${origin}/api/videos/${code}/embed/details`, {
+      headers: buildApiHeaders({ Referer: embedUrl }),
+      timeoutMs: Math.min(timeoutMs, 7000),
+      retries: 0,
+    });
+    const frameUrl = details.ok ? details.data?.embed_frame_url : null;
+    if (frameUrl && /^https?:\/\//i.test(frameUrl)) {
+      const frameOrigin = getOrigin(frameUrl, origin);
+      const frameCode = frameUrl.match(/\/(?:e|d|embed|v)\/([A-Za-z0-9_-]+)/)?.[1] || code;
+      const playback = await fetchJson(`${frameOrigin}/api/videos/${frameCode}/embed/playback`, {
+        headers: buildApiHeaders({
+          Referer: frameUrl,
+          'x-embed-parent': embedUrl,
+        }),
+        timeoutMs: Math.min(timeoutMs, 7000),
+        retries: 0,
+      });
+      const pb = playback.ok ? playback.data?.playback : null;
+      if (pb?.iv && pb?.payload && Array.isArray(pb?.key_parts)) {
+        const streamUrl = decryptBysePlayback(pb.iv, pb.payload, pb.key_parts);
+        const fmt = classifyMediaUrl(streamUrl);
+        if (fmt) {
+          return [
+            makeResult({
+              url: streamUrl,
+              format: fmt,
+              host: 'Filemoon',
+              language,
+              referer: `${frameOrigin}/`,
+              origin: frameOrigin,
+            }),
+          ].filter(Boolean);
+        }
+      }
+    }
+  }
+
+  // 2. Fallback to HTML + Dean Edwards unpacker
+  const res = await fetchText(embedUrl, {
+    headers: buildBrowserHeaders({ Referer: referer }),
+    timeoutMs,
+  });
+  if (!res.ok || !res.text) return [];
+
+  return extractMediaUrlsFromText(res.text, res.url || embedUrl)
+    .slice(0, 2)
+    .map((c) =>
+      makeResult({
+        url: c.url,
+        format: c.format,
+        host: 'Filemoon',
+        language,
+        quality: c.quality,
+        referer: `${origin}/`,
+        origin,
+      }),
+    )
+    .filter(Boolean);
+}
+
+export async function extractMixDrop(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+  const res = await fetchText(embedUrl, {
+    headers: buildBrowserHeaders({ Referer: referer }),
+    timeoutMs,
+  });
+  if (!res.ok || !res.text) return [];
+
+  const origin = getOrigin(res.url || embedUrl);
+  for (const corpus of buildCorpuses(res.text)) {
+    const wurl = corpus.match(/(?:MDCore\.)?wurl\s*=\s*["']([^"']+)["']/);
+    if (wurl) {
+      const u = resolveUrl(res.url || embedUrl, wurl[1]);
+      const fmt = classifyMediaUrl(u, 'video/mp4');
+      if (fmt) {
+        return [
+          makeResult({
+            url: u,
+            format: fmt,
+            host: 'MixDrop',
+            language,
+            referer: `${origin}/`,
+            origin,
+          }),
+        ].filter(Boolean);
+      }
+    }
+  }
+
+  return extractMediaUrlsFromText(res.text, res.url || embedUrl)
+    .slice(0, 2)
+    .map((c) =>
+      makeResult({
+        url: c.url,
+        format: c.format,
+        host: 'MixDrop',
+        language,
+        quality: c.quality,
+        referer: `${origin}/`,
+        origin,
+      }),
+    )
+    .filter(Boolean);
+}
+
+export async function extractMp4Upload(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+  const res = await fetchText(embedUrl, {
+    headers: buildBrowserHeaders({ Referer: referer }),
+    timeoutMs,
+  });
+  if (!res.ok || !res.text) return [];
+
+  const origin = getOrigin(res.url || embedUrl);
+  const srcMatch = res.text.match(/player\.src\s*\(\s*["']([^"']+\.mp4[^"']*)["']/i);
+  if (srcMatch) {
+    const u = resolveUrl(res.url || embedUrl, srcMatch[1]);
+    if (classifyMediaUrl(u)) {
+      return [
+        makeResult({
+          url: u,
+          format: 'mp4',
+          host: 'MP4Upload',
+          language,
+          referer: `${origin}/`,
+          origin,
+        }),
+      ].filter(Boolean);
+    }
+  }
+
+  return extractMediaUrlsFromText(res.text, res.url || embedUrl)
+    .filter((c) => !/videojs|skins/i.test(c.url))
+    .slice(0, 2)
+    .map((c) =>
+      makeResult({
+        url: c.url,
+        format: c.format,
+        host: 'MP4Upload',
+        language,
+        quality: c.quality,
+        referer: `${origin}/`,
+        origin,
+      }),
+    )
+    .filter(Boolean);
+}
+
+export async function extractDoodstream(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+  const res = await fetchText(embedUrl, {
+    headers: buildBrowserHeaders({ Referer: referer }),
+    timeoutMs,
+  });
+  if (!res.ok || !res.text) return [];
+
+  const finalUrl = res.url || embedUrl;
+  const origin = getOrigin(finalUrl);
+  const passMatch = res.text.match(/['"](\/pass_md5\/[^'"]+)['"]/);
+  if (passMatch) {
+    const tokenRes = await fetchText(`${origin}${passMatch[1]}`, {
+      headers: buildBrowserHeaders({ Referer: finalUrl }),
+      timeoutMs,
+    });
+    if (tokenRes.ok && tokenRes.text && /^https?:\/\//i.test(tokenRes.text.trim())) {
+      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+      let rnd = '';
+      for (let i = 0; i < 10; i++) rnd += chars[Math.floor(Math.random() * chars.length)];
+      const tokenId = passMatch[1].split('/').pop() || '';
+      const mp4Url = `${tokenRes.text.trim()}${rnd}?token=${tokenId}&expiry=${Date.now()}`;
+      return [
+        makeResult({
+          url: mp4Url,
+          format: 'mp4',
+          host: 'Doodstream',
+          language,
+          referer: `${origin}/`,
+          origin,
+        }),
+      ].filter(Boolean);
+    }
+  }
+
+  return extractMediaUrlsFromText(res.text, finalUrl)
+    .slice(0, 2)
+    .map((c) =>
+      makeResult({
+        url: c.url,
+        format: c.format,
+        host: 'Doodstream',
+        language,
+        referer: `${origin}/`,
+        origin,
+      }),
+    )
+    .filter(Boolean);
+}
+
+export async function extractStreamtape(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+  const res = await fetchText(embedUrl, {
+    headers: buildBrowserHeaders({ Referer: referer }),
+    timeoutMs,
+  });
+  if (!res.ok || !res.text) return [];
+
+  const origin = getOrigin(res.url || embedUrl);
+  const assignRe = /getElementById\(\s*['"](?:ro)?(?:bot|video)link['"]\s*\)\.innerHTML\s*=\s*([^;\n]+)/gi;
+  let m;
+  while ((m = assignRe.exec(res.text)) !== null) {
+    const evaluated = evaluateJsConcatSubstrings(m[1]);
+    if (evaluated) {
+      const normalized = evaluated.startsWith('//')
+        ? `https:${evaluated}`
+        : evaluated.startsWith('/')
+          ? `${origin}${evaluated}`
+          : evaluated;
+      const mp4Url = normalized.includes('stream=1') ? normalized : `${normalized}&stream=1`;
+      if (/^https?:\/\//i.test(mp4Url)) {
+        return [
+          makeResult({
+            url: mp4Url,
+            format: 'mp4',
+            host: 'Streamtape',
+            language,
+            referer: `${origin}/`,
+            origin,
+          }),
+        ].filter(Boolean);
+      }
+    }
+  }
+
+  return extractMediaUrlsFromText(res.text, res.url || embedUrl)
+    .slice(0, 2)
+    .map((c) =>
+      makeResult({
+        url: c.url,
+        format: c.format,
+        host: 'Streamtape',
+        language,
+        referer: `${origin}/`,
+        origin,
+      }),
+    )
+    .filter(Boolean);
+}
+
+export async function extractVimeos(embedUrl, { referer = 'https://spinoff.link/', language = '', timeoutMs = 10_000 } = {}) {
+  const res = await fetchText(embedUrl, {
+    headers: buildBrowserHeaders({ Referer: referer }),
+    timeoutMs,
+  });
+  if (!res.ok || !res.text) return [];
+
+  const finalUrl = res.url || embedUrl;
+  const origin = getOrigin(finalUrl) || 'https://vimeos.net';
+  const unpacked = unpackAllDeanEdwards(res.text).join('\n') || res.text;
+  const subtitles = extractSubtitlesFromText(unpacked, finalUrl);
+
+  return extractMediaUrlsFromText(unpacked, finalUrl)
+    .slice(0, 3)
+    .map((c) =>
+      makeResult({
+        url: c.url,
+        format: c.format,
+        host: 'Vimeos',
+        language,
+        quality: c.quality,
+        referer: `${origin}/`,
+        origin,
+        subtitles,
+      }),
+    )
+    .filter(Boolean);
+}
+
+export async function extractGenericEmbed(embedUrl, { host = 'Embed', referer = '', language = '', timeoutMs = 10_000 } = {}) {
+  const res = await fetchText(embedUrl, {
+    headers: buildBrowserHeaders({ Referer: referer || `${getOrigin(embedUrl)}/` }),
+    timeoutMs,
+  });
+  if (!res.ok || !res.text) return [];
+
+  const finalUrl = res.url || embedUrl;
+  const origin = getOrigin(finalUrl);
+  return extractMediaUrlsFromText(res.text, finalUrl)
+    .slice(0, 3)
+    .map((c) =>
+      makeResult({
+        url: c.url,
+        format: c.format,
+        host,
+        language,
+        quality: c.quality,
+        referer: `${origin}/`,
+        origin,
+      }),
+    )
+    .filter(Boolean);
+}
+
+const HOST_RULES = [
+  { name: 'Paulinito', re: /paulinito/i, fn: extractPaulinito },
+  { name: 'Vimeos', re: /vimeos\.(?:net|com|zip|xyz|site|org)|lamovie\.link/i, fn: extractVimeos },
+  {
+    name: 'VidHide',
+    re: /vidhide|morencius\.com|thevidhub|vidonline\.site|vidtube\.com|ryderjet|dhtpre|peytonepre|movearnpre/i,
+    fn: extractVidHide,
+  },
+  {
+    name: 'StreamWish',
+    re: /streamwish|embedwish|hglink\.to|sfastwish|streamhg|wishfast|awish|swishsrv|earnvids|minochinos/i,
+    fn: extractStreamWish,
+  },
+  {
+    name: 'VOE',
+    re: /voe\.sx|voe-?unbl|v-o-e|katherineschoolphone|audaciousdefaulthouse|richardsignfish/i,
+    fn: extractVoe,
+  },
+  {
+    name: 'Filemoon',
+    re: /filemoo+n|byse\.sx|bysekoze|byseluba|moonplayer/i,
+    fn: extractFilemoonByse,
+  },
+  { name: 'MixDrop', re: /m(?:i)?xdrop|mdy48tn97/i, fn: extractMixDrop },
+  { name: 'MP4Upload', re: /mp4upload/i, fn: extractMp4Upload },
+  { name: 'Doodstream', re: /dood|vide0\.net|ds2play|d000d/i, fn: extractDoodstream },
+  { name: 'Streamtape', re: /streamtape|strtape/i, fn: extractStreamtape },
+];
+
+/**
+ * Dispatch an embed URL (or already-direct media URL) to the appropriate extractor.
+ * Always returns only verified-format HLS (.m3u8) or MP4 (.mp4) streams.
+ */
+export async function extractStreamsFromEmbed(
+  embedUrl,
+  { host = '', language = '', referer = '', timeoutMs = 10_000 } = {},
+) {
+  const url = String(embedUrl || '').trim();
+  if (!/^https?:\/\//i.test(url)) return [];
+
+  // Already a direct HLS/MP4 URL
+  const directFmt = classifyMediaUrl(url);
+  if (directFmt) {
+    const origin = referer ? getOrigin(referer) : getOrigin(url);
+    return [
+      makeResult({
+        url,
+        format: directFmt,
+        host: host || 'Direct',
+        language,
+        referer: referer || `${origin}/`,
+        origin,
+      }),
+    ].filter(Boolean);
+  }
+
+  // Never attempt Mega or known non-HTTP/unsupported hosts
+  if (/mega\.nz|mediafire\.com|1fichier|uptobox|drive\.google/i.test(url)) {
+    return [];
+  }
+
+  const targetMatch = `${host} ${url}`;
+  for (const rule of HOST_RULES) {
+    if (rule.re.test(targetMatch)) {
+      return rule.fn(url, { referer, language, timeoutMs });
+    }
+  }
+
+  return extractGenericEmbed(url, { host: host || 'Embed', referer, language, timeoutMs });
+}

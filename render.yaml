@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: master-hls-stremio
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: VERIFY_STREAMS
+        value: "1"
+      - key: TMDB_API_KEY
+        sync: false

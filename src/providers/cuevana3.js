@@ -1,0 +1,303 @@
+import { extractStreamsFromEmbed } from '../extractors/hosts.js';
+import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchWithTimeout, resolveUrl } from '../utils/http.js';
+import { classifyMediaUrl, detectQuality, isBlacklistedUrl } from '../utils/stream.js';
+
+const DEFAULT_BASE_URL = 'https://cuevanas3.pro';
+const DEFAULT_API_URL = 'https://cuevanas3.pro/wp-api/v1';
+
+export function decodeHtmlEntities(value) {
+  return String(value || '')
+    .replace(/&#(\d{1,5});/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&(?:amp|#0*38);/gi, '&')
+    .replace(/&quot;|&#0*34;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&nbsp;/gi, ' ');
+}
+
+function normalizeText(value) {
+  return decodeHtmlEntities(value)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s*\((?:19|20)\d{2}\)\s*$/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tokenize(value) {
+  return normalizeText(value)
+    .split(' ')
+    .filter((w) => w.length >= 2);
+}
+
+function extractYear(post) {
+  const raw = `${post?.release_date || ''} ${post?.year || ''} ${post?.title || ''}`;
+  const m = raw.match(/\b(19\d{2}|20\d{2})\b/);
+  return m ? Number(m[1]) : null;
+}
+
+export function normalizeCuevanaLanguage(embed) {
+  const text = String(embed?.languageLabel || embed?.language || embed?.lang || '').trim();
+  const plain = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (/castellano|\bespana\b|\besp\b/.test(plain)) return 'Castellano';
+  if (/latino|latam/.test(plain)) return 'Latino';
+  if (/subtitulad|\bsub\b/.test(plain) && !/audio|dual|doblado/.test(plain)) return 'Subtitulado';
+  return text || 'Latino';
+}
+
+export function pickCuevanaPost(posts, media) {
+  if (!Array.isArray(posts)) return null;
+  const allowedTypes = media.type === 'movie' ? ['movies'] : ['tvshows', 'animes'];
+  const wantedTitles = [
+    media.title,
+    media.originalTitle,
+    ...(Array.isArray(media.titles) ? media.titles : []),
+  ]
+    .filter(Boolean)
+    .map(normalizeText)
+    .filter(Boolean);
+
+  let best = null;
+  for (const post of posts) {
+    if (!post || !post._id || !allowedTypes.includes(post.type)) continue;
+    const candTitles = [post.title, post.name].filter(Boolean).map(normalizeText).filter(Boolean);
+    if (!candTitles.length) continue;
+
+    let titleScore = 0;
+    for (const wt of wantedTitles) {
+      for (const ct of candTitles) {
+        if (ct === wt) titleScore = Math.max(titleScore, 100);
+        else if (ct.includes(wt) || wt.includes(ct)) titleScore = Math.max(titleScore, 60);
+        else {
+          const wSet = new Set(tokenize(wt));
+          const cWords = tokenize(ct);
+          if (wSet.size && cWords.length) {
+            let overlap = 0;
+            for (const w of cWords) if (wSet.has(w)) overlap++;
+            const ratio = overlap / Math.max(wSet.size, cWords.length);
+            if (ratio >= 0.55) titleScore = Math.max(titleScore, Math.round(ratio * 65));
+          }
+        }
+      }
+    }
+    if (titleScore === 0) continue;
+
+    const postYear = extractYear(post);
+    if (media.year && postYear && Math.abs(Number(media.year) - postYear) >= 2) continue;
+
+    const rank =
+      titleScore * 10 +
+      (media.year && postYear === Number(media.year) ? 25 : 0) +
+      (post.type === allowedTypes[0] ? 5 : 0);
+
+    if (!best || rank > best.rank) {
+      best = { post, rank };
+    }
+  }
+
+  return best?.post || null;
+}
+
+export function pickCuevanaEpisode(posts, season, episode) {
+  if (!Array.isArray(posts)) return null;
+  for (const post of posts) {
+    if (!post || !post._id) continue;
+    if (Number(post.season_number) !== Number(season)) continue;
+    if (Number(post.episode_number) !== Number(episode)) continue;
+    return post;
+  }
+  return null;
+}
+
+export function extractFrameUrlsFromHtml(html, pageUrl) {
+  const out = [];
+  const push = (raw) => {
+    if (!raw) return;
+    const resolved = resolveUrl(pageUrl, String(raw).replace(/&amp;/g, '&').trim());
+    if (!resolved || !/^https?:\/\//i.test(resolved) || isBlacklistedUrl(resolved)) return;
+    if (!out.includes(resolved)) out.push(resolved);
+  };
+
+  for (const m of String(html || '').matchAll(/<iframe[^<>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) {
+    push(m[1]);
+  }
+  if (!out.length) {
+    for (const m of String(html || '').matchAll(/["'](https?:\\?\/\\?\/[^"'\\]+)["']/gi)) {
+      const raw = m[1].replace(/\\\//g, '/');
+      if (/\/e(mbed)?[-/]|player\.php|\/v\/|\.html$|\.m3u8(?:\?|$)|\.mp4(?:\?|$)/i.test(raw)) {
+        push(raw);
+      }
+    }
+  }
+  return out;
+}
+
+function isKnownDirectOrExtractorHost(url) {
+  if (classifyMediaUrl(url)) return true;
+  return /vimeos\.(?:net|com|zip|xyz|site|org)|lamovie\.link|voe\.sx|vidhide|morencius|streamwish|embedwish|hglink|streamhg|filemoon|byse|mixdrop|mp4upload|dood|streamtape|paulinito/i.test(
+    url,
+  );
+}
+
+async function resolveJumpFrames(embedUrl, { referer = `${DEFAULT_BASE_URL}/`, timeoutMs = 7000 } = {}) {
+  if (isKnownDirectOrExtractorHost(embedUrl)) return [embedUrl];
+
+  let current = embedUrl;
+  for (let hop = 0; hop < 3; hop++) {
+    let res;
+    try {
+      res = await fetchWithTimeout(current, {
+        headers: buildBrowserHeaders({ Referer: referer }),
+        redirect: 'manual',
+        timeoutMs,
+        retries: 0,
+      });
+    } catch {
+      return [];
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers?.get?.('location');
+      const next = resolveUrl(current, loc || '');
+      if (!next) return [];
+      if (isKnownDirectOrExtractorHost(next)) return [next];
+      current = next;
+      continue;
+    }
+
+    if (!res.ok) return [];
+    const html = await res.text();
+    const frames = extractFrameUrlsFromHtml(html, current);
+    if (frames.length > 0) return frames;
+    break;
+  }
+  return [];
+}
+
+export async function resolveCuevana3Streams(media, config = {}) {
+  const baseUrl = String(config.cuevana3BaseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const apiUrl = String(config.cuevana3ApiUrl || `${baseUrl}/wp-api/v1` || DEFAULT_API_URL).replace(/\/+$/, '');
+  const timeoutMs = config.providerTimeoutMs || 15_000;
+  const headers = buildApiHeaders({ Referer: `${baseUrl}/` });
+
+  const rawTitles = [
+    media.title,
+    media.originalTitle,
+    ...(Array.isArray(media.titles) ? media.titles : []),
+  ]
+    .filter(Boolean)
+    .map((t) => String(t).replace(/\s+\((?:19|20)\d{2}\)\s*$/g, '').trim())
+    .filter(Boolean);
+
+  if (!rawTitles.length) return [];
+
+  const firstWord = rawTitles[0].split(/[\s:&,/\-–—]+/).find((w) => w.length >= 3) || '';
+  const queries = [];
+  for (const t of [
+    ...rawTitles,
+    ...rawTitles.map((t) => t.replace(/&/g, ' ').replace(/\s+/g, ' ').trim()),
+    firstWord,
+  ]) {
+    if (t && !queries.includes(t)) queries.push(t);
+  }
+
+  let matchedPost = null;
+  for (const q of queries.slice(0, 4)) {
+    const res = await fetchJson(
+      `${apiUrl}/search?${new URLSearchParams({ q, page: '1', postType: 'any', postsPerPage: '18' })}`,
+      { headers, timeoutMs: Math.min(timeoutMs, 7000), retries: 1 },
+    );
+    const posts = res.ok ? res.data?.data?.posts : null;
+    matchedPost = pickCuevanaPost(posts, media);
+    if (matchedPost) break;
+  }
+
+  if (!matchedPost && queries[0]) {
+    const p2 = await fetchJson(
+      `${apiUrl}/search?${new URLSearchParams({ q: queries[0], page: '2', postType: 'any', postsPerPage: '18' })}`,
+      { headers, timeoutMs: 6000, retries: 0 },
+    );
+    matchedPost = pickCuevanaPost(p2.ok ? p2.data?.data?.posts : null, media);
+  }
+
+  if (!matchedPost) return [];
+
+  let targetPost = matchedPost;
+  if (media.type === 'series') {
+    if (!(media.season >= 1 && media.episode >= 1)) return [];
+    let epPost = null;
+    for (let page = 1; page <= 4 && !epPost; page++) {
+      const epRes = await fetchJson(
+        `${apiUrl}/single/episodes/list?${new URLSearchParams({
+          _id: String(matchedPost._id),
+          season: String(media.season),
+          page: String(page),
+          postsPerPage: '50',
+        })}`,
+        { headers, timeoutMs: 6500, retries: 1 },
+      );
+      const payload = epRes.ok ? epRes.data?.data : null;
+      const posts = Array.isArray(payload) ? payload : payload?.posts || [];
+      epPost = pickCuevanaEpisode(posts, media.season, media.episode);
+      if (posts.length < 50) break;
+    }
+    if (!epPost) return [];
+    targetPost = epPost;
+  }
+
+  const playerRes = await fetchJson(`${apiUrl}/player?postId=${encodeURIComponent(targetPost._id)}`, {
+    headers,
+    timeoutMs: 7000,
+    retries: 1,
+  });
+
+  const rawEmbeds = Array.isArray(playerRes.ok ? playerRes.data?.data?.embeds : null)
+    ? playerRes.data.data.embeds
+    : [];
+
+  const embeds = rawEmbeds.filter((e) => {
+    if (!e || typeof e.url !== 'string' || !/^https?:\/\//i.test(e.url)) return false;
+    if (isBlacklistedUrl(e.url)) return false;
+    if (media.type === 'series') {
+      const s = Number(e.season);
+      const ep = Number(e.episode);
+      if ((s || ep) && (s !== Number(media.season) || ep !== Number(media.episode))) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  if (!embeds.length) return [];
+
+  const streams = [];
+  for (const emb of embeds.slice(0, 5)) {
+    const lang = normalizeCuevanaLanguage(emb);
+    const quality = detectQuality(emb.url, emb.quality || '');
+    const frames = await resolveJumpFrames(emb.url, { referer: `${baseUrl}/`, timeoutMs: 7000 });
+
+    for (const frameUrl of frames.slice(0, 2)) {
+      const extracted = await extractStreamsFromEmbed(frameUrl, {
+        referer: `${baseUrl}/`,
+        language: lang,
+        timeoutMs: 8000,
+      });
+      for (const s of extracted) {
+        streams.push({
+          ...s,
+          provider: 'Cuevana3',
+          language: s.language || lang,
+          quality: s.quality || quality || '',
+        });
+      }
+    }
+  }
+
+  return streams;
+}
