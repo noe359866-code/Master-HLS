@@ -5,13 +5,14 @@ import { getBaseConfig } from '../src/config.js';
 import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
 import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
+import { resolveVideoAppStreams } from '../src/providers/videoapp.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
 
 const samples = [
-  { type: 'movie', title: 'Interstellar', titles: ['Interestelar'], year: 2014 },
-  { type: 'movie', title: 'Inception', titles: ['El origen'], year: 2010 },
-  { type: 'series', title: 'Breaking Bad', year: 2008, season: 1, episode: 1 },
+  { type: 'movie', title: 'Interstellar', titles: ['Interestelar'], year: 2014, tmdbId: 157336 },
+  { type: 'movie', title: 'Inception', titles: ['El origen'], year: 2010, tmdbId: 27205 },
+  { type: 'series', title: 'Breaking Bad', year: 2008, tmdbId: 1396, season: 1, episode: 1 },
 ];
 
 function transportError(response) {
@@ -118,6 +119,7 @@ async function main() {
     ['CineCalidad', resolveCineCalidadStreams],
     ['PelisJuanita', resolvePelisJuanitaStreams],
     ['LaMovie', resolveLaMovieStreams],
+    ['VideoApp', resolveVideoAppStreams],
   ];
   const runs = await Promise.all(providers.map(async ([provider, resolver]) => {
     const results = [];

@@ -14,6 +14,7 @@ on:
       - 'src/providers/pelisjuanita.js'
       - 'src/providers/cuevana3.js'
       - 'src/providers/lamovie.js'
+      - 'src/providers/videoapp.js'
       - 'src/extractors/hosts.js'
       - 'src/utils/embeds.js'
       - 'src/utils/http.js'
@@ -30,7 +31,7 @@ permissions:
 
 jobs:
   smoke:
-    name: CineCalidad, PelisJuanita y LaMovie
+    name: CineCalidad, PelisJuanita, LaMovie y VideoApp
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

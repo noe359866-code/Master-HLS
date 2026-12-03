@@ -59,6 +59,7 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
     enableCineCalidad: false,
     enablePelisJuanita: false,
     enableLaMovie: false,
+    enableVideoApp: false,
     enablePelisForte: false,
     enableAreaDocumental: false,
     enableDocumaniaTV: false,
@@ -135,6 +136,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
     enableCineCalidad: false,
     enablePelisJuanita: false,
     enableLaMovie: false,
+    enableVideoApp: false,
     enablePelisForte: false,
     enableAreaDocumental: false,
     enableDocumaniaTV: false,
@@ -175,9 +177,9 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig lists 15 direct sources and enables PelisJuanita by default', async (t) => {
+test('getBaseConfig lists 16 direct sources and enables PelisJuanita by default', async (t) => {
   const defaults = getBaseConfig({});
-  for (const flag of ['enableFanPelis', 'enablePelisForte', 'enableAreaDocumental', 'enableDocumaniaTV', 'enableMovienerds', 'enableCineCalidad', 'enableLaMovie']) {
+  for (const flag of ['enableFanPelis', 'enablePelisForte', 'enableAreaDocumental', 'enableDocumaniaTV', 'enableMovienerds', 'enableCineCalidad', 'enableLaMovie', 'enableVideoApp']) {
     assert.equal(defaults[flag], true, `${flag} should default to true`);
   }
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
@@ -197,15 +199,18 @@ test('getBaseConfig lists 15 direct sources and enables PelisJuanita by default'
 
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   // Provider names must NOT leak into the user-facing manifest description.
-  for (const name of ['FanPelis', 'PelisForte', 'AreaDocumental', 'DocumaniaTV', 'Movienerds', 'FlixLatam', 'Cuevana3', 'CineCalidad', 'PelisJuanita', 'LaMovie']) {
+  for (const name of ['FanPelis', 'PelisForte', 'AreaDocumental', 'DocumaniaTV', 'Movienerds', 'FlixLatam', 'Cuevana3', 'CineCalidad', 'PelisJuanita', 'LaMovie', 'VideoApp']) {
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(Object.keys(health.providers).length, 15);
+  assert.equal(Object.keys(health.providers).length, 16);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
   assert.equal(health.providers.cinecalidad, true);
   assert.equal(health.providers.lamovie, true);
+  assert.equal(health.providers.videoapp, true);
+  assert.equal(defaults.videoappBaseUrl, 'https://videoapp.zip');
+  assert.equal(getBaseConfig({ ENABLE_VIDEOAPP: '0' }).enableVideoApp, false);
   assert.equal(health.providers.pelisjuanita, true);
   assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '0' }).enablePelisJuanita, false);
 });

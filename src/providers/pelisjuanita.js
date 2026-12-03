@@ -1,7 +1,6 @@
-import { buildTitleQueries, resolvePageStreams, scoreTitle } from '../utils/embeds.js';
-import { extractStreamsFromEmbed } from '../extractors/hosts.js';
-import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, resolveUrl } from '../utils/http.js';
-import { classifyMediaUrl, isBlacklistedUrl } from '../utils/stream.js';
+import { buildTitleQueries, scoreTitle } from '../utils/embeds.js';
+import { buildApiHeaders, fetchJson, resolveUrl } from '../utils/http.js';
+import { resolveVideoAppPlayer } from './videoapp.js';
 
 const PROVIDER = 'PelisJuanita';
 const API = '/api/rest/v1';
@@ -99,16 +98,6 @@ export async function resolvePelisJuanitaStreams(media, config = {}, { observe }
   }
 
   const player = publicUrl(watch, target.player_url);
-  if (!player || isBlacklistedUrl(player.href)) return [];
-  const language = 'No identificado';
-  if (classifyMediaUrl(player.href)) {
-    return (await extractStreamsFromEmbed(player.href, { referer: watch.href, language, timeoutMs: timeout }))
-      .map((stream) => ({ ...stream, provider: PROVIDER }));
-  }
-  const response = await fetchText(player.href, { headers: buildBrowserHeaders({ Referer: watch.href }), timeoutMs: timeout, retries: 0 });
-  observe?.({ stage: 'player', requestedUrl: player.href, response });
-  if (!response.ok || !response.text) return [];
-  return resolvePageStreams(response.text, response.url || player.href, {
-    provider: PROVIDER, language, timeoutMs: timeout, maxEmbeds: 5, scanSameOrigin: false,
-  });
+  if (!player) return [];
+  return resolveVideoAppPlayer(player.href, { provider: PROVIDER, referer: watch.href, timeoutMs: timeout, observe });
 }

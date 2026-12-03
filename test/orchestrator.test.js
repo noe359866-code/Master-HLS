@@ -30,6 +30,7 @@ function onlyUnLimPlay(base, extra = {}) {
     enableCineCalidad: false,
     enablePelisJuanita: false,
     enableLaMovie: false,
+    enableVideoApp: false,
     enablePelisForte: false,
     enableAreaDocumental: false,
     enableDocumaniaTV: false,

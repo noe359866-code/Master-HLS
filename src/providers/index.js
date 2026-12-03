@@ -24,6 +24,7 @@ import { resolveLaMovieStreams } from './lamovie.js';
 import { resolveCineCalidadStreams } from './spanish-catalogs.js';
 import { resolveSpinFlixStreams } from './spinflix.js';
 import { resolveUnLimPlayStreams } from './unlimplay.js';
+import { resolveVideoAppStreams } from './videoapp.js';
 
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
 
@@ -176,6 +177,7 @@ const PROVIDER_RESOLVERS = [
   ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
   ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
+  ['VideoApp', 'enableVideoApp', resolveVideoAppStreams],
 ];
 
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {

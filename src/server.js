@@ -36,6 +36,7 @@ export function buildManifest(config, baseUrl = '') {
     config.enableCineCalidad ? 'CineCalidad' : null,
     config.enablePelisJuanita ? 'PelisJuanita' : null,
     config.enableLaMovie ? 'LaMovie' : null,
+    config.enableVideoApp ? 'VideoApp' : null,
   ].filter(Boolean);
 
   const catalogsEnabled = Boolean(config.enableCatalogs && config.tmdbApiKey);
@@ -326,6 +327,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         cinecalidad: baseConfig.enableCineCalidad,
         pelisjuanita: baseConfig.enablePelisJuanita,
         lamovie: baseConfig.enableLaMovie,
+        videoapp: baseConfig.enableVideoApp,
       },
       limits: {
         maxStreams: baseConfig.maxStreams,
