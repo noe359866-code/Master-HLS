@@ -16,7 +16,7 @@ function catalogLink(page, raw) {
   return url;
 }
 
-function pickDetail(html, pageUrl, media, detailPath) {
+function pickDetail(html, pageUrl, media, { detailPath, matchSlug }) {
   const page = new URL(pageUrl);
   const $ = cheerio.load(html);
   let best = null;
@@ -29,11 +29,15 @@ function pickDetail(html, pageUrl, media, detailPath) {
     if (type !== media.type) return;
 
     const card = anchor.closest('article, .item, .result-item, .search-result, li');
-    const rawTitle = anchor.find('h2, h3, h4, .title').first().text().trim()
+    const rawTitle = anchor.find('h1, h2, h3, h4, h5, h6, .title, .entry-title').first().text().trim()
       || anchor.attr('title')?.trim() || anchor.find('img[alt]').first().attr('alt')?.trim() || anchor.text().trim();
     const title = rawTitle
       .replace(/^ver\s+/i, '').replace(/\s+online$/i, '').replace(/\s+\(?(?:19|20)\d{2}\)?$/i, '').trim();
-    const similarity = scoreTitle(title, media);
+    // Some catalog links wrap the entire card, including the synopsis, so
+    // their anchor text is not a usable title. Restrict the slug fallback to
+    // providers with observed title-only permalinks.
+    const slugTitle = matchSlug ? path[2].replace(/-(?:19|20)\d{2}$/, '').replace(/-/g, ' ') : '';
+    const similarity = Math.max(scoreTitle(title, media), scoreTitle(slugTitle, media));
     if (similarity < 66) return;
     const year = (rawTitle.match(/\s+\(?((?:19|20)\d{2})\)?(?:\s+online)?$/i)
       || card.find('[itemprop="datePublished"], time, .year, .release').first().text().match(/\b((?:19|20)\d{2})\b/)
@@ -72,7 +76,7 @@ function pickEpisode(html, pageUrl, { season, episode }) {
   return best?.url || null;
 }
 
-function catalogResolver(provider, baseKey, defaultBase, { detailPath = DETAIL_PATH } = {}) {
+function catalogResolver(provider, baseKey, defaultBase, { detailPath = DETAIL_PATH, matchSlug = false } = {}) {
   return async (media, config = {}, { observe } = {}) => {
     if (!media || !['movie', 'series'].includes(media.type)) return [];
     if (media.type === 'series' && (!Number.isInteger(media.season) || media.season < 0 ||
@@ -93,7 +97,7 @@ function catalogResolver(provider, baseKey, defaultBase, { detailPath = DETAIL_P
       for (const query of queries) {
         const url = `${base}${path}${encodeURIComponent(query)}`;
         const result = await load(url, `${base}/`, 3500);
-        const detail = result.ok && result.text ? pickDetail(result.text, result.url || url, media, detailPath) : null;
+        const detail = result.ok && result.text ? pickDetail(result.text, result.url || url, media, { detailPath, matchSlug }) : null;
         observe?.({ stage: 'search', requestedUrl: url, response: result, matched: Boolean(detail) });
         if (detail && (!best || detail.score > best.score)) best = detail;
         if (best?.score >= (media.year ? 120 : 100)) break;
@@ -132,6 +136,7 @@ function catalogResolver(provider, baseKey, defaultBase, { detailPath = DETAIL_P
 
 export const resolveCineCalidadStreams = catalogResolver('CineCalidad', 'cinecalidadBaseUrl', 'https://www.cinecalidad.am', {
   detailPath: /^\/(ver-pelicula|peliculas?|movies?|series?)\/([^/]+)\/?$/i,
+  matchSlug: true,
 });
 export const resolvePelisJuanitaStreams = catalogResolver('PelisJuanita', 'pelisjuanitaBaseUrl', 'https://pelisjuanita.org');
 export const resolveLaMovieHtmlStreams = catalogResolver('LaMovie', 'lamovieBaseUrl', 'https://lamovie.org');

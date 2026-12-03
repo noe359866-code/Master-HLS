@@ -30,7 +30,7 @@ test('CineCalidad selects the right movie by year and resolves a lazy iframe', a
     if (url.pathname === '/' && url.searchParams.get('s') === 'La señal') return `
       <a href="/serie/la-senal/">La señal (2024)</a>
       <article><a href="/ver-pelicula/la-senal-2014/">La señal (2014)</a></article>
-      <article><a href="/ver-pelicula/la-senal-2024/"><h3>La señal</h3></a><span class="year">2024</span></article>`;
+      <article><a href="/ver-pelicula/la-senal-2024/"><div>La señal</div><div>Una sinopsis larga en el mismo enlace</div></a><span class="year">2024</span></article>`;
     if (url.pathname === '/ver-pelicula/la-senal-2024/') return '<iframe src="about:blank" data-src="/player/cc"></iframe>';
     if (url.pathname === '/player/cc') {
       referer = headers.referer;

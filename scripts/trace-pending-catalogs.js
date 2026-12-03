@@ -57,6 +57,9 @@ function inspect(html, pageUrl) {
   return { matches, shape: `enlaces=${$('a[href]').length}; fichas=${paths.join(',') || '-'}; tarjetas=${[...cardShapes].slice(0, 5).join(',') || '-'}; iframes=${$('iframe').length}; hosts=${frameHosts.slice(0, 5).join(',') || '-'}; atributos=${playerAttrs.slice(0, 10).join(',') || '-'}; video=${$('video,source').length}; options=${$('.dooplay_player_option, .player-option, #playeroptions').length}; scripts=${$('script[src]').length}; etiquetas=${label || '-'}; datos=${data.join(' | ') || '-'}` };
 }
 
+const juanitaSearch = 'https://pelisjuanita.org/buscar?q=Interestelar';
+const juanitaHtml = await fetchText(juanitaSearch, { timeoutMs: 7000, retries: 0 });
+report(`PelisJuanita HTML inicial HTTP ${juanitaHtml.status}: ${inspect(juanitaHtml.text, juanitaHtml.url || juanitaSearch).shape}`);
 let cineDetail;
 for (const query of ['Interstellar', 'Interestelar']) {
   const url = `https://www.cinecalidad.am/?s=${query}`;
@@ -118,8 +121,12 @@ try {
       const sn = player.searchParams.get('sn');
       const kind = (value) => /^\d+$/.test(value || '') ? 'numérico' : /^https?:/i.test(value || '') ? 'url' : /^[a-z0-9_+\/=-]+$/i.test(value || '') ? 'texto-token' : 'otro';
       report(`CineCalidad reproductor: atributos=${kind(optionValue)}, código=${kind(code)}, servidor=${kind(sn)}; option-igual-código=${Boolean(optionValue && optionValue === code)}; option-igual-servidor=${Boolean(optionValue && optionValue === sn)}`);
-      const frame = page.frames().find((candidate) => candidate.url() === player.href);
-      if (frame) report(`CineCalidad HTML de iframe: ${inspect(await frame.content(), player.href).shape}`);
+      if (player.origin === origin) {
+        const response = await fetchText(player.href, { headers: { Referer: cineDetail }, timeoutMs: 6000, retries: 0 });
+        const content = cheerio.load(response.text || '');
+        const flag = /captcha|challenge|checking your browser|acceso denegado|forbidden/i.test(content('title').text());
+        report(`CineCalidad HTML de iframe HTTP ${response.status}: ${inspect(response.text, response.url || player.href).shape}; desafío=${flag}`);
+      }
     }
     for (const request of observed) report(request);
   }
@@ -129,8 +136,6 @@ try {
   const status = await visit(page, url);
   const content = await page.content();
   const info = inspect(content, page.url());
-  const bare = await fetchText(url, { timeoutMs: 7000, retries: 0 });
-  report(`PelisJuanita HTML inicial HTTP ${bare.status}: ${inspect(bare.text, bare.url || url).shape}`);
   const startup = ['__NEXT_DATA__', 'self.__next_f', '__NUXT__', 'id="root"', 'id="app"', 'data-page='].filter((marker) => content.includes(marker));
   report(`PelisJuanita Chromium búsqueda HTTP ${status}: ${info.shape}; inicio=${startup.join(',') || '-'}; texto=${(await page.locator('body').innerText()).trim().length}`);
   page.on('pageerror', (error) => report(`PelisJuanita Chromium error de frontend: ${error.name}`));
