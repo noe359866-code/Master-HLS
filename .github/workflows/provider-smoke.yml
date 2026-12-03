@@ -7,6 +7,7 @@ on:
       - '.github/workflows/provider-smoke.yml'
       - 'scripts/smoke-providers.js'
       - 'scripts/compare-lamovie.js'
+      - 'scripts/trace-lamovie-browser.js'
       - 'src/providers/spanish-catalogs.js'
       - 'src/utils/embeds.js'
       - 'src/utils/http.js'
@@ -32,5 +33,11 @@ jobs:
       - run: npm ci
       - name: Comparar cliente público de LaMovie con LaMovieBot
         run: node scripts/compare-lamovie.js
+      - name: Observar peticiones públicas de LaMovie desde Chromium
+        continue-on-error: true
+        run: |
+          export CHROME_PATH="$(command -v google-chrome)"
+          npm install --prefix "$RUNNER_TEMP/lamovie-browser" --no-package-lock --no-save playwright-core@1.59.1
+          node scripts/trace-lamovie-browser.js
       - name: Consultar proveedores sin credenciales
         run: node scripts/smoke-providers.js
