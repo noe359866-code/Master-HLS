@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import test from 'node:test';
+import { Script } from 'node:vm';
 import { getBaseConfig } from '../src/config.js';
 import { createApp } from '../src/server.js';
 import { encodeUserConfig, mergeConfig, parseUserConfig } from '../src/userconfig.js';
@@ -12,6 +14,9 @@ test('user config round-trips through base64url and validates every field', () =
     types: ['movie'],
     cats: ['estrenos', 'accion', 'netflix'],
     p2p: 0,
+    direct: 1,
+    maxStreams: 8,
+    maxStreamsPerProvider: 3,
     p2pMin: 2160,
     trio: 0,
     p2pLang: 'lat',
@@ -28,12 +33,15 @@ test('user config round-trips through base64url and validates every field', () =
   assert.deepEqual(parsed.types, ['movie']);
   assert.deepEqual(parsed.cats, ['estrenos', 'accion', 'netflix']);
   assert.equal(parsed.p2p, 0);
+  assert.equal(parsed.direct, 1);
+  assert.equal(parsed.maxStreams, 8);
+  assert.equal(parsed.maxStreamsPerProvider, 3);
   assert.equal(parsed.p2pMin, 2160);
   assert.equal(parsed.trio, 0);
   assert.equal(parsed.p2pLang, 'lat');
   assert.equal(parsed.p2pProfile, 'remux');
   assert.equal(parsed.esOnly, 1);
-  assert.equal(parsed.trioUrl, 'https://torrentio.strem.fun/language=spanish,latino|sort=qualitysize');
+  assert.equal(parsed.trioUrl, undefined); // legacy user override is ignored
   assert.equal(parsed.mf, 'https://mediafusion.elfhosted.com/abc'); // manifest stripped
   assert.equal(parsed.comet, 'https://comet.elfhosted.com/xyz');
 });
@@ -51,6 +59,9 @@ test('parseUserConfig rejects garbage and strips unknown values', () => {
     types: ['movie', 'audio', 'movie'],
     cats: ['netflix', 'fake-catalog', 'netflix'],
     p2p: 7,
+    direct: '0',
+    maxStreams: 0,
+    maxStreamsPerProvider: 2.5,
     p2pMin: 720,
     p2pLang: 'klingon',
     p2pProfile: '4k-only',
@@ -65,6 +76,9 @@ test('parseUserConfig rejects garbage and strips unknown values', () => {
   assert.deepEqual(parsed.types, ['movie']);
   assert.deepEqual(parsed.cats, ['netflix']);
   assert.equal(parsed.p2p, undefined);
+  assert.equal(parsed.direct, undefined);
+  assert.equal(parsed.maxStreams, undefined);
+  assert.equal(parsed.maxStreamsPerProvider, undefined);
   assert.equal(parsed.p2pMin, undefined); // 720 is not a legal floor
   assert.equal(parsed.p2pLang, undefined);
   assert.equal(parsed.p2pProfile, undefined);
@@ -121,8 +135,21 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   assert.match(page, /p2pLang/);
   assert.match(page, /Solo REMUX/);
   assert.match(page, /esOnly/);
-  assert.match(page, /trioUrl/);
-  assert.match(page, /spanish,latino/);
+  assert.doesNotMatch(page, /trioUrl|torrentio\.strem\.fun\/configure/);
+  assert.match(page, /id="streamMode"/);
+  assert.match(page, /type="radio" name="streamMode" value="both"/);
+  assert.match(page, /type="radio" name="streamMode" value="direct"/);
+  assert.match(page, /type="radio" name="streamMode" value="p2p"/);
+  assert.match(page, /class="setup-panel setup-install"/);
+  assert.match(page, /id="urlBox"[^>]*readonly/);
+  assert.match(page, /id="summaryResults"/);
+  const heroAsset = await fetch(`${base}/assets/configure-cinema.webp`);
+  assert.equal(heroAsset.status, 200);
+  assert.equal(heroAsset.headers.get('content-type'), 'image/webp');
+  await heroAsset.arrayBuffer();
+  assert.match(page, /id="maxStreams" type="number" min="1" max="15"/);
+  assert.match(page, /id="maxStreamsPerProvider" type="number" min="1" max="5"/);
+  assert.doesNotThrow(() => new Script(page.match(/<script>([\s\S]+?)<\/script>/)[1]));
   assert.match(page, /themoviedb\.org/);
   assert.ok(!/demo/i.test(page));
   assert.match(page, /00a8e1/i);
@@ -130,7 +157,7 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   assert.match(page, /class="nav"/);
 
   // 2. Configured manifest: user key enables catalogs, filtered by types+cats.
-  const cfg = encodeUserConfig({ tmdb: 'user-key', lang: 'es-ES', region: 'MX', types: ['movie'], cats: ['estrenos', 'accion'], p2p: 0, p2pMin: 2160 });
+  const cfg = encodeUserConfig({ tmdb: 'user-key', lang: 'es-ES', region: 'MX', types: ['movie'], cats: ['estrenos', 'accion'], p2p: 0, p2pMin: 2160, maxStreams: 4, trioUrl: 'https://legacy.example/private' });
   const manifest = await (await fetch(`${base}/${cfg}/manifest.json`)).json();
   assert.equal(manifest.behaviorHints.configurable, true);
   assert.deepEqual(manifest.types, ['movie']);
@@ -153,6 +180,8 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   const prefill = await (await fetch(`${base}/${cfg}/configure`)).text();
   assert.match(prefill, /user-key/);
   assert.match(prefill, /es-ES/);
+  assert.match(prefill, /"maxStreams":4/);
+  assert.doesNotMatch(prefill, /legacy\.example/);
 
   // 6. Invalid config segments 404 instead of silently using defaults.
   const bad = await fetch(`${base}/bm90LWpzb24/manifest.json`);
@@ -162,4 +191,87 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   const landing = await (await fetch(`${base}/`)).text();
   assert.match(landing, /href="\/configure"/);
   assert.match(landing, /P2P 1080p–4K/);
+});
+
+test('per-user playback limits cannot exceed the server limits', () => {
+  const base = getBaseConfig({ MAX_STREAMS: '9', MAX_STREAMS_PER_PROVIDER: '3' });
+  const prefs = parseUserConfig(encodeUserConfig({ maxStreams: 100, maxStreamsPerProvider: 20, direct: 0, p2p: 1 }));
+  const merged = mergeConfig(base, prefs);
+  assert.equal(merged.maxStreams, 9);
+  assert.equal(merged.maxStreamsPerProvider, 3);
+  assert.equal(merged.enableDirectStreams, false);
+  assert.equal(merged.enableP2P, true);
+});
+
+test('configured stream endpoint enforces the selected modes and result limits', async (t) => {
+  const hits = { direct: 0, p2p: 0 };
+  let upstreamUrl;
+  const api = http.createServer((req, res) => {
+    const path = new URL(req.url, upstreamUrl).pathname;
+    res.setHeader('Content-Type', 'application/json');
+    if (path === '/api/v1/movie/921234') {
+      hits.direct++;
+      return res.end(JSON.stringify({ sources: Array.from({ length: 4 }, (_, i) => ({
+        lang: 'latino', type: 'mp4', url: `${upstreamUrl}/file/${i}/1080p.mp4`,
+      })) }));
+    }
+    if (path.endsWith('/stream/movie/tt9212345.json')) {
+      hits.p2p++;
+      return res.end(JSON.stringify({ streams: Array.from({ length: 4 }, (_, i) => ({
+        name: 'Torrentio 1080p', title: 'Fixture 1080p WEB-DL Latino', infoHash: String(i + 1).repeat(40),
+      })) }));
+    }
+    res.writeHead(404).end('{}');
+  });
+  await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => api.close());
+  upstreamUrl = `http://127.0.0.1:${api.address().port}`;
+
+  const fetchLocal = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (input, init) => {
+    const url = new URL(input);
+    if (url.hostname === 'api.themoviedb.org' && url.pathname === '/3/movie/921234') {
+      return Promise.resolve(Response.json({ title: 'Fixture', external_ids: { imdb_id: 'tt9212345' } }));
+    }
+    assert.equal(url.hostname, '127.0.0.1');
+    return fetchLocal(input, init);
+  });
+
+  const baseConfig = getBaseConfig({});
+  for (const key of Object.keys(baseConfig)) if (key.startsWith('enable')) baseConfig[key] = false;
+  Object.assign(baseConfig, {
+    enableUnLimPlay: true,
+    enableP2P: true,
+    tmdbApiKey: 'test-key',
+    unlimplayApiKey: 'test-key',
+    unlimplayBaseUrl: upstreamUrl,
+    torrentioBaseUrl: upstreamUrl,
+    verifyStreams: false,
+    logRequests: false,
+  });
+  const server = createApp({ baseConfig }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => server.close());
+  async function streamsFor(prefs) {
+    const config = encodeUserConfig(prefs);
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/${config}/stream/movie/tmdb:921234.json`);
+    assert.equal(res.status, 200);
+    return (await res.json()).streams;
+  }
+
+  const direct = await streamsFor({ p2p: 0, maxStreams: 1 });
+  assert.equal(direct.length, 1);
+  assert.ok(direct[0].url);
+  assert.deepEqual(hits, { direct: 1, p2p: 0 });
+
+  const torrent = await streamsFor({ direct: 0, p2p: 1, maxStreamsPerProvider: 2 });
+  assert.equal(torrent.length, 2);
+  assert.ok(torrent.every((stream) => stream.infoHash));
+  assert.deepEqual(hits, { direct: 1, p2p: 1 });
+
+  const mixed = await streamsFor({ maxStreams: 4, maxStreamsPerProvider: 2 });
+  assert.equal(mixed.length, 4);
+  assert.equal(mixed.filter((stream) => stream.infoHash).length, 2);
+  assert.equal(mixed.filter((stream) => stream.url).length, 2);
+  assert.deepEqual(hits, { direct: 2, p2p: 2 });
 });

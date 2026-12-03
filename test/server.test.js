@@ -56,6 +56,9 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
     enableSpinFlix: false,
     enableCuevana3: false,
     enableFanPelis: false,
+    enableCineCalidad: false,
+    enablePelisJuanita: false,
+    enableLaMovie: false,
     enablePelisForte: false,
     enableAreaDocumental: false,
     enableDocumaniaTV: false,
@@ -130,6 +133,9 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
     enableSpinFlix: false,
     enableCuevana3: false,
     enableFanPelis: false,
+    enableCineCalidad: false,
+    enablePelisJuanita: false,
+    enableLaMovie: false,
     enablePelisForte: false,
     enableAreaDocumental: false,
     enableDocumaniaTV: false,
@@ -171,9 +177,9 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig enables all 13 sources by default; manifest hides provider names', async (t) => {
+test('getBaseConfig enables all 16 sources by default; manifest hides provider names', async (t) => {
   const defaults = getBaseConfig({});
-  for (const flag of ['enableFanPelis', 'enablePelisForte', 'enableAreaDocumental', 'enableDocumaniaTV', 'enableMovienerds', 'enableP2P']) {
+  for (const flag of ['enableFanPelis', 'enablePelisForte', 'enableAreaDocumental', 'enableDocumaniaTV', 'enableMovienerds', 'enableCineCalidad', 'enablePelisJuanita', 'enableLaMovie', 'enableP2P']) {
     assert.equal(defaults[flag], true, `${flag} should default to true`);
   }
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
@@ -181,6 +187,9 @@ test('getBaseConfig enables all 13 sources by default; manifest hides provider n
   assert.equal(defaults.areadocumentalBaseUrl, 'https://www.area-documental.com');
   assert.equal(defaults.documaniatvBaseUrl, 'https://www.documaniatv.com');
   assert.equal(defaults.movienerdsBaseUrl, 'https://movienerds.site');
+  assert.equal(defaults.cinecalidadBaseUrl, 'https://www.cinecalidad.am');
+  assert.equal(defaults.pelisjuanitaBaseUrl, 'https://pelisjuanita.org');
+  assert.equal(defaults.lamovieBaseUrl, 'https://lamovie.org');
 
   const app = createApp({ baseConfig: { ...defaults, tmdbApiKey: '', logRequests: false } });
   const server = app.listen(0, '127.0.0.1');
@@ -190,9 +199,10 @@ test('getBaseConfig enables all 13 sources by default; manifest hides provider n
 
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   // Provider names must NOT leak into the user-facing manifest description.
-  for (const name of ['FanPelis', 'PelisForte', 'AreaDocumental', 'DocumaniaTV', 'Movienerds', 'FlixLatam', 'Cuevana3']) {
+  for (const name of ['FanPelis', 'PelisForte', 'AreaDocumental', 'DocumaniaTV', 'Movienerds', 'FlixLatam', 'Cuevana3', 'CineCalidad', 'PelisJuanita', 'LaMovie']) {
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(Object.keys(health.providers).length, 13);
+  assert.equal(Object.keys(health.providers).length, 16);
+  for (const name of ['cinecalidad', 'pelisjuanita', 'lamovie']) assert.equal(health.providers[name], true);
 });

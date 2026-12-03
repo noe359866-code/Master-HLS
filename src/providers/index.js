@@ -20,6 +20,7 @@ import { resolveMovienerdsStreams } from './movienerds.js';
 import { resolvePelis182Streams } from './pelis182.js';
 import { resolvePelisForteStreams } from './pelisforte.js';
 import { resolveP2PStreams } from './p2p.js';
+import { resolveCineCalidadStreams, resolveLaMovieStreams, resolvePelisJuanitaStreams } from './spanish-catalogs.js';
 import { resolveSpinFlixStreams } from './spinflix.js';
 import { resolveUnLimPlayStreams } from './unlimplay.js';
 
@@ -93,12 +94,18 @@ function runProvider(name, resolver, meta, config) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ ...result, elapsedMs: Date.now() - startedAt });
+      const elapsedMs = Date.now() - startedAt;
+      if (controller.signal.aborted || elapsedMs >= ms) {
+        controller.abort();
+        resolve({ ok: false, streams: [], error: `Timeout (${ms}ms) in ${name}`, timedOut: true, elapsedMs });
+      } else {
+        resolve({ ...result, elapsedMs });
+      }
     };
 
     timer = setTimeout(() => {
       controller.abort();
-      finish({ ok: false, streams: [], error: `Timeout (${ms}ms) in ${name}`, timedOut: true });
+      finish();
     }, ms);
 
     runWithRequestContext({ signal: controller.signal, deadlineAt }, () => resolver(meta, config))
@@ -179,15 +186,21 @@ const PROVIDER_RESOLVERS = [
   ['AreaDocumental', 'enableAreaDocumental', resolveAreaDocumentalStreams],
   ['DocumaniaTV', 'enableDocumaniaTV', resolveDocumaniaTVStreams],
   ['Movienerds', 'enableMovienerds', resolveMovienerdsStreams],
+  ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
+  ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
+  ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
   ['P2P', 'enableP2P', resolveP2PStreams],
 ];
 
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {
   const startedAt = Date.now();
+  const enabledProviders = PROVIDER_RESOLVERS.filter(
+    ([name, flag]) => config[flag] && (name === 'P2P' || config.enableDirectStreams !== false),
+  );
   const cacheKey = JSON.stringify({
     raw: target.rawId,
     type: target.type,
-    providers: PROVIDER_RESOLVERS.filter(([, flag]) => config[flag]).map(([name]) => name),
+    providers: enabledProviders.map(([name]) => name),
     uk: Boolean(config.unlimplayApiKey),
     tk: Boolean(config.tmdbApiKey),
     v: Boolean(config.verifyStreams),
@@ -211,7 +224,7 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
     // eat the whole request before the scrapers even start.
     const meta = await withBudget(8000, () => resolveMediaMetadata(target, config.tmdbApiKey));
 
-    const tasks = PROVIDER_RESOLVERS.filter(([, flag]) => config[flag]).map(([name, , resolver]) => ({
+    const tasks = enabledProviders.map(([name, , resolver]) => ({
       name,
       promise: runProvider(name, resolver, meta, config),
     }));

@@ -184,8 +184,8 @@ export async function resolveP2PStreams(media, config = {}) {
 
   const bases = [];
   if (config.p2pTorrentio !== false) {
-    // A user-pasted Torrentio config URL wins over the built-in options: it is
-    // used verbatim (their language/providers/sort), still hard-gated locally.
+    // An operator can override the built-in Torrentio configuration server-side.
+    // The 1080p–4K gate still applies to every result.
     const own = normalizeUpstreamBase(config.torrentioConfigUrl);
     bases.push(own || torrentioBase(config.torrentioBaseUrl, { language: config.p2pLanguage || 'es' }));
   }

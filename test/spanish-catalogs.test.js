@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import test from 'node:test';
+import { getBaseConfig } from '../src/config.js';
+import { resolveAllStreams } from '../src/providers/index.js';
+import {
+  resolveCineCalidadStreams, resolveLaMovieStreams, resolvePelisJuanitaStreams,
+} from '../src/providers/spanish-catalogs.js';
+
+async function fixture(t, page) {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, origin);
+    requests.push(url.pathname);
+    const html = page(url, req.headers);
+    if (html == null) return res.writeHead(404).end();
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+  });
+  let origin;
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  origin = `http://127.0.0.1:${server.address().port}`;
+  return { origin, requests };
+}
+
+test('CineCalidad selects the right movie by year and resolves a lazy iframe', async (t) => {
+  let referer;
+  const { origin, requests } = await fixture(t, (url, headers) => {
+    if (url.pathname === '/' && url.searchParams.get('s') === 'La señal') return `
+      <a href="/serie/la-senal/">La señal (2024)</a>
+      <article><a href="/pelicula/la-senal-2014/">La señal (2014)</a></article>
+      <article><a href="/pelicula/la-senal-2024/"><h3>La señal</h3></a><span class="year">2024</span></article>`;
+    if (url.pathname === '/pelicula/la-senal-2024/') return '<iframe src="about:blank" data-src="/player/cc"></iframe>';
+    if (url.pathname === '/player/cc') {
+      referer = headers.referer;
+      return '<video src="https://media.fixture.test/cc/master.m3u8"></video>';
+    }
+  });
+  const streams = await resolveCineCalidadStreams({ type: 'movie', title: 'La señal', year: 2024 }, { cinecalidadBaseUrl: origin });
+  assert.deepEqual(streams.map(({ provider, format, url }) => ({ provider, format, url })), [
+    { provider: 'CineCalidad', format: 'hls', url: 'https://media.fixture.test/cc/master.m3u8' },
+  ]);
+  assert.deepEqual(requests, ['/', '/pelicula/la-senal-2024/', '/player/cc']);
+  assert.equal(referer, `${origin}/pelicula/la-senal-2024/`);
+});
+
+test('PelisJuanita opens the exact episode with title-search fallback', async (t) => {
+  const { origin, requests } = await fixture(t, (url) => {
+    if (url.pathname === '/buscar' && url.searchParams.get('q') === 'Mar abierto') return '<a href="/series/mar-abierto/"><img alt="Mar abierto"></a>';
+    if (url.pathname === '/series/mar-abierto/') return `
+      <a href="/episodio/mar-abierto-2x10/">Otro episodio</a>
+      <a href="/episodio/mar-abierto-temporada-1-episodio-1/">Otra temporada</a>
+      <a href="/episodio/mar-abierto-temporada-2-episodio-1/">Episodio correcto</a>`;
+    if (url.pathname === '/episodio/mar-abierto-temporada-2-episodio-1/') return '<video><source src="https://media.fixture.test/pj/s02e01.mp4"></video>';
+  });
+  const config = { pelisjuanitaBaseUrl: origin };
+  const [stream] = await resolvePelisJuanitaStreams({ type: 'series', title: 'Mar abierto', season: 2, episode: 1 }, config);
+  assert.equal(stream?.provider, 'PelisJuanita');
+  assert.equal(stream?.url, 'https://media.fixture.test/pj/s02e01.mp4');
+  assert.deepEqual(requests, ['/', '/buscar', '/series/mar-abierto/', '/episodio/mar-abierto-temporada-2-episodio-1/']);
+  const missing = await resolvePelisJuanitaStreams({ type: 'series', title: 'Mar abierto', season: 2, episode: 3 }, config);
+  assert.deepEqual(missing, []);
+});
+
+test('LaMovie is registered and ignores related titles when extracting its player', async (t) => {
+  const { origin, requests } = await fixture(t, (url) => {
+    if (url.pathname === '/') return '<a href="/pelicula/horizonte/">Horizonte</a>';
+    if (url.pathname === '/pelicula/horizonte/') return `
+      <a href="${url.origin}/pelicula/lamovie-relacionada/">Otro título</a>
+      <button data-embed="/player/lm">Reproducir</button>`;
+    if (url.pathname === '/player/lm') return '<script>var player = { file: "https://media.fixture.test/lm/master.m3u8" };</script>';
+    if (url.pathname === '/pelicula/lamovie-relacionada/') return '<video src="https://media.fixture.test/lm/wrong.mp4"></video>';
+  });
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (input, options) => {
+    const url = new URL(input);
+    if (url.hostname === 'api.themoviedb.org' && url.pathname === '/3/movie/98201') {
+      return Promise.resolve(Response.json({ title: 'Horizonte' }));
+    }
+    assert.equal(url.origin, origin);
+    return realFetch(input, options);
+  });
+  const config = getBaseConfig({});
+  for (const key of Object.keys(config)) if (key.startsWith('enable')) config[key] = false;
+  Object.assign(config, { enableLaMovie: true, lamovieBaseUrl: origin, tmdbApiKey: 'local-fixture', verifyStreams: false });
+  const result = await resolveAllStreams({ type: 'movie', rawId: 'tmdb:98201', tmdbId: '98201' }, config, { bypassCache: true });
+  assert.equal(result.diagnostics.providers.LaMovie.found, 1);
+  assert.equal(result.streams[0]?.url, 'https://media.fixture.test/lm/master.m3u8');
+  assert.deepEqual(requests, ['/', '/pelicula/horizonte/', '/player/lm']);
+});
+
+test('new sources can be disabled independently and require real search metadata', async (t) => {
+  const config = getBaseConfig({ ENABLE_CINECALIDAD: '0', ENABLE_LAMOVIE: '0', PELISJUANITA_BASE_URL: 'https://fixture.test/' });
+  assert.equal(config.enableCineCalidad, false);
+  assert.equal(config.enableLaMovie, false);
+  assert.equal(config.enablePelisJuanita, true);
+  assert.equal(config.pelisjuanitaBaseUrl, 'https://fixture.test');
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected request'); });
+  assert.deepEqual(await resolveLaMovieStreams({ type: 'movie', title: 'TMDB 123' }, config), []);
+  assert.equal(fetchMock.mock.callCount(), 0);
+});

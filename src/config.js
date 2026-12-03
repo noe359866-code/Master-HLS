@@ -60,6 +60,9 @@ export function getBaseConfig(env = process.env) {
     enableAreaDocumental: envBool(env.ENABLE_AREADOCUMENTAL, true),
     enableDocumaniaTV: envBool(env.ENABLE_DOCUMANIATV, true),
     enableMovienerds: envBool(env.ENABLE_MOVIENERDS, true),
+    enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, true),
+    enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
+    enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),
     // P2P (torrent) sources, hard-gated to 1080p–4K in src/providers/p2p.js.
     enableP2P: envBool(env.ENABLE_P2P, true),
     p2pMinQuality: Math.max(1080, envInt(env.P2P_MIN_QUALITY, 1080, 1080)),
@@ -88,6 +91,9 @@ export function getBaseConfig(env = process.env) {
     areadocumentalBaseUrl: normalizeOrigin(env.AREADOCUMENTAL_BASE_URL, 'https://www.area-documental.com'),
     documaniatvBaseUrl: normalizeOrigin(env.DOCUMANIATV_BASE_URL, 'https://www.documaniatv.com'),
     movienerdsBaseUrl: normalizeOrigin(env.MOVIENERDS_BASE_URL, 'https://movienerds.site'),
+    cinecalidadBaseUrl: normalizeOrigin(env.CINECALIDAD_BASE_URL, 'https://www.cinecalidad.am'),
+    pelisjuanitaBaseUrl: normalizeOrigin(env.PELISJUANITA_BASE_URL, 'https://pelisjuanita.org'),
+    lamovieBaseUrl: normalizeOrigin(env.LAMOVIE_BASE_URL, 'https://lamovie.org'),
   };
 }
 

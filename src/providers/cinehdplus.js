@@ -2,7 +2,7 @@ import * as cheerio from 'cheerio';
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
 import { fulfilledValues, mapLimit } from '../utils/async.js';
 import { decodeCineHDVidPayload } from '../utils/crypto.js';
-import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, fetchWithTimeout, getOrigin, resolveUrl } from '../utils/http.js';
+import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, getOrigin, readBodyCapped, resolveUrl, withHttpResponse } from '../utils/http.js';
 import { detectQuality, isBlacklistedUrl, normalizeLanguage } from '../utils/stream.js';
 
 const BASE_URL = 'https://cinehdplus.org';
@@ -307,10 +307,27 @@ function formatCookieHeader(cookieMap) {
 
 export async function resolveCineHDIntermediary(
   rawUrl,
-  { referer = `${BASE_URL}/`, timeoutMs = 8000, fetchImpl = fetchWithTimeout } = {},
+  { referer = `${BASE_URL}/`, timeoutMs = 8000, fetchImpl } = {},
 ) {
   const initialUrl = String(rawUrl || '').trim();
   if (!initialUrl) return null;
+
+  const fetchPage = (url, options) => {
+    const readPage = async (res) => ({
+      status: res.status,
+      ok: res.ok,
+      headers: res.headers,
+      text: res.ok ? await readBodyCapped(res, 2_500_000) : '',
+    });
+    if (!fetchImpl) return withHttpResponse(url, options, readPage);
+    // Preserve the injectable fetch for custom/mock implementations.
+    return Promise.resolve(fetchImpl(url, options)).then(async (res) => ({
+      status: res.status,
+      ok: res.ok,
+      headers: res.headers,
+      text: res.ok ? await res.text() : '',
+    }));
+  };
   const extraHosts = [];
   try {
     extraHosts.push(new URL(initialUrl).hostname.toLowerCase());
@@ -333,7 +350,7 @@ export async function resolveCineHDIntermediary(
     for (let hop = 0; hop < 8; hop++) {
       let res;
       try {
-        res = await fetchImpl(currentUrl, {
+        res = await fetchPage(currentUrl, {
           method: 'GET',
           headers: buildBrowserHeaders({
             Referer: currentReferer,
@@ -361,7 +378,7 @@ export async function resolveCineHDIntermediary(
       }
 
       if (!res.ok) break;
-      const html = await res.text();
+      const html = res.text;
       if (!html) break;
 
       const $ = cheerio.load(html);
@@ -409,7 +426,7 @@ export async function resolveCineHDIntermediary(
         });
 
         try {
-          const postRes = await fetchImpl(actionUrl, {
+          const postRes = await fetchPage(actionUrl, {
             method: (form.attr('method') || 'POST').toUpperCase(),
             headers: buildBrowserHeaders({
               Referer: currentUrl,
@@ -436,7 +453,7 @@ export async function resolveCineHDIntermediary(
           }
 
           if (postRes.ok) {
-            const postHtml = await postRes.text();
+            const postHtml = postRes.text;
             const $post = cheerio.load(postHtml);
             const postVid = $post('input[name="vid"]').attr('value');
             if (postVid) {

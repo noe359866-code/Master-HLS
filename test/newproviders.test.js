@@ -300,3 +300,36 @@ test('documentary providers ignore series requests', async () => {
   assert.deepEqual(await resolveAreaDocumentalStreams({ type: 'series', titles: ['X'], season: 1, episode: 1 }, {}), []);
   assert.deepEqual(await resolveDocumaniaTVStreams({ type: 'series', titles: ['X'], season: 1, episode: 1 }, {}), []);
 });
+
+test('extractEmbedCandidates finds lazy frames and independent player attributes', () => {
+  const html = `
+    <iframe src="about:blank" data-lazy-src="../embed/ep3"></iframe>
+    <div data-src="https://site.example/thumb.jpg#gallery" data-embed="/player/stream"></div>
+    <iframe data-src="/player/stream"></iframe>`;
+  assert.deepEqual(extractEmbedCandidates(html, 'https://site.example/series/ep3'), [
+    'https://site.example/embed/ep3',
+    'https://site.example/player/stream',
+  ]);
+});
+
+test('FanPelis catalog skips episode links and keeps a title after an untitled duplicate', () => {
+  const cards = parseFanPelisCards(`
+    <a href="/series/batman"></a>
+    <a href="/episodio/batman-temporada-1-episodio-3">Batman</a>
+    <a href="/series/batman"><h3>Batman</h3></a>`);
+  assert.deepEqual(cards, [{ url: 'https://fanpelis.to/series/batman', title: 'Batman', year: null, type: 'series' }]);
+});
+
+test('FanPelis rejects ambiguous labels and never substitutes another season or episode', () => {
+  const base = 'https://fanpelis.to/series/batman';
+  const html = `
+    <a href="/episodio/batman-temporada-2-episodio-3">EP | 3</a>
+    <a href="/episodio/batman-temporada-1-episodio-30">Episodio 3</a>
+    <a href="/episodio/batman-extra">Episodio 3</a>`;
+  assert.equal(findFanPelisEpisode(html, base, 1, 3), null);
+  assert.equal(findFanPelisEpisode(html, base, 3, 3), null);
+  assert.equal(findFanPelisEpisode(`${html}<a href="../episodio/batman-episodio-03">T1 E03</a>`, base, 1, 3),
+    'https://fanpelis.to/episodio/batman-episodio-03');
+  assert.equal(findFanPelisEpisode('<a href="/episodio/batman-temporada-1-especial">EP | 03</a>', base, 1, 3),
+    'https://fanpelis.to/episodio/batman-temporada-1-especial');
+});

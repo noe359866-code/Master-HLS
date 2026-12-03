@@ -33,6 +33,9 @@ export function buildManifest(config, baseUrl = '') {
     config.enableAreaDocumental ? 'AreaDocumental' : null,
     config.enableDocumaniaTV ? 'DocumaniaTV' : null,
     config.enableMovienerds ? 'Movienerds' : null,
+    config.enableCineCalidad ? 'CineCalidad' : null,
+    config.enablePelisJuanita ? 'PelisJuanita' : null,
+    config.enableLaMovie ? 'LaMovie' : null,
     config.enableP2P ? 'P2P' : null,
   ].filter(Boolean);
 
@@ -140,7 +143,7 @@ function renderLandingPage(req, config) {
       <div class="card">
         <h2>P2P · solo 1080p a 4K</h2>
         <p>Torrentio en español (latino + castellano) con preferencia <strong>REMUX &gt; BluRay &gt; WEB-DL</strong>, más MediaFusion y Comet opcionales. Filtro duro: nada de 720p, CAM ni resolución desconocida.</p>
-        <p>Etiquetas con chips de release: <code>🟣 4K · P2P</code> · <code>REMUX · DV · HDR10</code>. ¿Ya tienes tu Torrentio configurado? Pega tu URL y se usa tal cual.</p>
+        <p>Etiquetas con chips de release: <code>🟣 4K · P2P</code> · <code>REMUX · DV · HDR10</code>. Torrentio viene integrado: en <a href="/configure">Configurar</a> puedes elegir enlaces directos, P2P o ambos y limitar los resultados.</p>
       </div>
       <div class="card">
         <h2>Streams directos, sin proxy</h2>
@@ -323,6 +326,9 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         areadocumental: baseConfig.enableAreaDocumental,
         documaniatv: baseConfig.enableDocumaniaTV,
         movienerds: baseConfig.enableMovienerds,
+        cinecalidad: baseConfig.enableCineCalidad,
+        pelisjuanita: baseConfig.enablePelisJuanita,
+        lamovie: baseConfig.enableLaMovie,
         p2p: baseConfig.enableP2P,
       },
       p2p: {
@@ -379,6 +385,16 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       renderConfigurePage({
         baseUrl: getPublicBaseUrl(req, baseConfig),
         initial: req.userConfig || null,
+        playbackDefaults: {
+          maxStreams: baseConfig.maxStreams ?? 15,
+          maxStreamsPerProvider: baseConfig.maxStreamsPerProvider ?? 5,
+          p2p: baseConfig.enableP2P ? 1 : 0,
+          p2pMin: baseConfig.p2pMinQuality === 2160 ? 2160 : 1080,
+          trio: baseConfig.p2pTorrentio === false ? 0 : 1,
+          p2pLang: baseConfig.p2pLanguage || 'es',
+          p2pProfile: baseConfig.p2pProfile || 'prefer',
+          esOnly: baseConfig.p2pSpanishOnly ? 1 : 0,
+        },
         hasServerTmdb: Boolean(baseConfig.tmdbApiKey),
         version: ADDON_VERSION,
       }),

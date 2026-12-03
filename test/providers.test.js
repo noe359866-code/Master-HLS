@@ -549,6 +549,10 @@ test('Cuevana3 resolves movies and series via wp-api/v1 + intermediary player', 
       return;
     }
     if (req.url === '/jump/player.php?h=999') {
+      res.writeHead(302, { Location: '/jump/frame-999' }).end('redirect');
+      return;
+    }
+    if (req.url === '/jump/frame-999') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`<iframe src="${baseUrl}/embed/host99"></iframe>`);
       return;
@@ -583,4 +587,107 @@ test('Cuevana3 resolves movies and series via wp-api/v1 + intermediary player', 
   assert.equal(streams[0].provider, 'Cuevana3');
   assert.equal(streams[0].format, 'hls');
   assert.equal(streams[0].url, 'https://cdn.cuevana.example/dpw/master.m3u8');
+});
+
+async function withFixture(t, handler) {
+  const server = http.createServer(handler);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+test('FlixLatam title fallback follows the link for the exact season and episode', async (t) => {
+  const requests = [];
+  let playerReferer;
+  const base = await withFixture(t, (req, res) => {
+    const { pathname } = new URL(req.url, 'http://fixture.test');
+    requests.push(pathname);
+    if (pathname === '/') {
+      return res.writeHead(302, { Location: '/buscar/' }).end();
+    }
+    if (pathname === '/buscar/') {
+      return res.end('<a href="../serie/serie-de-prueba/">\n<img alt="Serie de prueba">\n</a>');
+    }
+    if (pathname === '/serie/serie-de-prueba/temporada/2/capitulo/1') {
+      return res.end(`<a href="/vidurl/tt0199999-1x01/">Otra temporada</a>
+        <a href="/vidurl/tt0199999-2x10/">Otro episodio</a>
+        <a href="/vidurl/tt0199999/">Ficha</a>
+        <iframe src="/vidurl/tt0199999-2x01/"></iframe>`);
+    }
+    if (pathname === '/vidurl/tt0199999-2x01/') {
+      playerReferer = req.headers.referer;
+      return res.end('<video src="https://cdn.fixture.test/s02e01.mp4"></video>');
+    }
+    res.writeHead(404).end();
+  });
+  const streams = await resolveFlixLatamStreams(
+    { type: 'series', title: 'Serie de prueba', season: 2, episode: 1 },
+    { flixlatamBaseUrl: `${base}/`, providerTimeoutMs: 5000 },
+  );
+  assert.deepEqual(streams.map((stream) => stream.url), ['https://cdn.fixture.test/s02e01.mp4']);
+  assert.deepEqual(requests, ['/', '/buscar/', '/serie/serie-de-prueba/temporada/2/capitulo/1', '/vidurl/tt0199999-2x01/']);
+  assert.equal(playerReferer, `${base}/serie/serie-de-prueba/temporada/2/capitulo/1`);
+});
+
+test('Cuevana3 only rejects explicit conflicting episode hints on the episode player', async (t) => {
+  const base = await withFixture(t, (req, res) => {
+    const { pathname, searchParams } = new URL(req.url, 'http://fixture.test');
+    const json = (data) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
+    if (pathname === '/wp-api/v1/search') return json({ posts: [{ _id: 'show', type: 'tvshows', title: 'Serie local' }] });
+    if (pathname === '/wp-api/v1/single/episodes/list' && searchParams.get('season') === '2') {
+      return json({ posts: [
+        { _id: 'wrong', season_number: 2, episode_number: 10 },
+        { _id: 'exact', season_number: '2', episode_number: '1' },
+      ] });
+    }
+    if (pathname === '/wp-api/v1/player' && searchParams.get('postId') === 'exact') {
+      return json({ embeds: [
+        { url: 'https://cdn.fixture.test/season-only.m3u8', season: 2 },
+        { url: 'https://cdn.fixture.test/episode-only.m3u8', episode: '1' },
+        { url: 'https://cdn.fixture.test/wrong-season.m3u8', season: 1 },
+        { url: 'https://cdn.fixture.test/wrong-episode.m3u8', episode: 10 },
+      ] });
+    }
+    res.writeHead(404).end();
+  });
+  const streams = await resolveCuevana3Streams(
+    { type: 'series', title: 'Serie local', season: 2, episode: 1 },
+    { cuevana3BaseUrl: base },
+  );
+  assert.deepEqual(streams.map((stream) => stream.url), [
+    'https://cdn.fixture.test/season-only.m3u8',
+    'https://cdn.fixture.test/episode-only.m3u8',
+  ]);
+});
+
+test('SpinFlix does not return blocked URLs through either fallback', async (t) => {
+  const expired = 'https://cdn.fixture.test/expired.m3u8';
+  const good = 'https://cdn.fixture.test/good.mp4';
+  let fallbackHits = 0;
+  const base = await withFixture(t, (req, res) => {
+    const { pathname, searchParams } = new URL(req.url, 'http://fixture.test');
+    const json = (payload) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(payload));
+    if (pathname === '/search') return json({ results: [{ url: '/pelicula/prueba', title: 'Prueba', type: 'movies' }] });
+    if (pathname === '/pelicula/prueba') {
+      return json({ title: 'Prueba', type: 'movies', embeds: { video: [
+        { language: 'Latino', link: 'https://embed.fixture.test/player', stream_url: expired },
+        { language: 'Latino', link: `${base}/embed/local`, stream_url: expired },
+      ] } });
+    }
+    if (pathname === '/streamurl') {
+      const hasGood = searchParams.get('url') === 'https://embed.fixture.test/player';
+      return json({
+        videos: { hls: [expired], hls_status: [{ url: expired, status: '403 Forbidden' }] },
+        qualities: hasGood ? [{ url: good }, { url: expired }] : [{ url: expired }],
+      });
+    }
+    if (pathname === '/embed/local') {
+      fallbackHits++;
+      return res.end(`<script>var config = { file: "${expired}" };</script>`);
+    }
+    res.writeHead(404).end();
+  });
+  const streams = await resolveSpinFlixStreams({ type: 'movie', title: 'Prueba' }, { spinflixApiUrl: base });
+  assert.deepEqual(streams.map((stream) => stream.url), [good]);
+  assert.equal(fallbackHits, 1);
 });

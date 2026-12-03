@@ -19,14 +19,14 @@ const DOWNLOAD_HOST_RE =
 const KNOWN_EMBED_RE =
   /vimeos|lamovie|voe\.sx|voe-unbl|vidhide|morencius|thevidhub|streamwish|embedwish|hglink|streamhg|sfastwish|wishfast|awish|filemoon|byse|moonplayer|dood|vide0\.net|ds2play|d000d|streamtape|strtape|mp4upload|mixdrop|uqload|vidmoly|luluvdo|luluvid|lulustream|vidguard|listeamed|bembed|vgfplay|videoapp|paulinito|ok\.ru|okru|odnoklassniki|fembed|femax|streamsb|sbthe|vidcloud|upstream|doodstream/i;
 
-const ASSET_RE = /\.(?:css|js|png|jpe?g|webp|svg|ico|woff2?|gif|map)(?:\?|$)/i;
+const ASSET_RE = /\.(?:css|js|png|jpe?g|webp|svg|ico|woff2?|gif|map)(?:[?#]|$)/i;
 
 /**
  * Collect candidate player/embed URLs from a page: <iframe>, data-* server
  * attributes and any known third-party video host referenced in HTML/JS.
  * Ads, analytics and file-download hosts are filtered out.
  */
-export function extractEmbedCandidates(html, baseUrl) {
+export function extractEmbedCandidates(html, baseUrl, { scanSameOrigin = true } = {}) {
   const out = [];
   const seen = new Set();
   const text = String(html || '');
@@ -44,19 +44,20 @@ export function extractEmbedCandidates(html, baseUrl) {
   try {
     const $ = cheerio.load(text);
     $('iframe[src], iframe[data-src], iframe[data-lazy-src]').each((_, el) => {
-      push($(el).attr('src') || $(el).attr('data-src') || $(el).attr('data-lazy-src'));
+      const frame = $(el);
+      for (const attr of ['data-src', 'data-lazy-src', 'src']) push(frame.attr(attr));
     });
-    $('[data-src], [data-embed], [data-url], [data-iframe], [data-player], [data-link], [data-uvpi-src]').each((_, el) => {
-      const $el = $(el);
-      const val =
-        $el.attr('data-src') ||
-        $el.attr('data-embed') ||
-        $el.attr('data-url') ||
-        $el.attr('data-iframe') ||
-        $el.attr('data-player') ||
-        $el.attr('data-link') ||
-        $el.attr('data-uvpi-src');
-      if (val && /^(?:https?:)?\/\//i.test(val.trim())) push(val);
+    const playerAttrs = ['data-embed', 'data-iframe', 'data-player', 'data-uvpi-src'];
+    const genericAttrs = ['data-src', 'data-url', 'data-link'];
+    const allAttrs = [...playerAttrs, ...genericAttrs];
+    $(allAttrs.map((attr) => `[${attr}]`).join(', ')).each((_, el) => {
+      const node = $(el);
+      for (const attr of allAttrs) {
+        const value = node.attr(attr)?.trim();
+        if (/^(?:https?:)?\/\//i.test(value || '') || (playerAttrs.includes(attr) && /^(?:\.\.?\/|\/)/.test(value || ''))) {
+          push(value);
+        }
+      }
     });
   } catch {
     // Malformed HTML: fall back to the raw-text host scan below.
@@ -65,7 +66,11 @@ export function extractEmbedCandidates(html, baseUrl) {
   // Known embed hosts referenced anywhere (JS configs, JSON, escaped URLs).
   for (const m of text.matchAll(/https?:\/\/[^\s"'<>\\)\]}]+/gi)) {
     const u = m[0].replace(/\\+/g, '');
-    if (KNOWN_EMBED_RE.test(u)) push(u);
+    if (!KNOWN_EMBED_RE.test(u)) continue;
+    // Catalog and embed hosts can share a brand; don't fetch the site's own
+    // navigation as a player. Explicit iframes and player attributes still work.
+    if (!scanSameOrigin && getOrigin(u) === getOrigin(baseUrl)) continue;
+    push(u);
   }
 
   return out;
@@ -131,7 +136,7 @@ export function buildTitleQueries(meta, max = 3) {
 export async function resolvePageStreams(
   html,
   pageUrl,
-  { provider, language = 'LAT', referer = '', timeoutMs = 8000, maxEmbeds = 6 } = {},
+  { provider, language = 'LAT', referer = '', timeoutMs = 8000, maxEmbeds = 6, scanSameOrigin = true } = {},
 ) {
   const origin = getOrigin(pageUrl);
   const streamReferer = referer || pageUrl;
@@ -160,7 +165,7 @@ export async function resolvePageStreams(
   }
 
   // 2. Embedded third-party players (iframes / data attrs / known hosts).
-  const embeds = extractEmbedCandidates(html, pageUrl).slice(0, maxEmbeds);
+  const embeds = extractEmbedCandidates(html, pageUrl, { scanSameOrigin }).slice(0, maxEmbeds);
   if (embeds.length > 0) {
     const groups = await mapLimit(embeds, 4, (embedUrl) =>
       extractStreamsFromEmbed(embedUrl, {

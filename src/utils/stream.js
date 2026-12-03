@@ -1,5 +1,5 @@
 import { TtlCache } from './cache.js';
-import { DEFAULT_USER_AGENT, fetchWithTimeout } from './http.js';
+import { DEFAULT_USER_AGENT, fetchText, fetchWithTimeout, readBodyCapped, withHttpResponse } from './http.js';
 
 const BLACKLIST_PATTERNS = [
   /test-videos\.co\.uk/i,
@@ -208,34 +208,11 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
 
   try {
     if (kind === 'hls') {
-      const res = await fetchWithTimeout(candidate.url, {
-        method: 'GET',
-        headers,
-        timeoutMs,
-        retries: 0,
-      });
-      if (!res.ok) {
-        await res.body?.cancel?.().catch(() => {});
-        return markDead();
-      }
-      const reader = res.body?.getReader?.();
-      let snippet = '';
-      if (reader) {
-        const decoder = new TextDecoder();
-        while (snippet.length < 8192) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          snippet += decoder.decode(value, { stream: true });
-          if (snippet.includes('#EXTM3U') && snippet.length >= 1024) break;
-        }
-        await reader.cancel().catch(() => {});
-      } else {
-        snippet = (await res.text()).slice(0, 8192);
-      }
+      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 8192 });
+      if (!res.ok) return res.status === 0 ? null : markDead();
+      if (!/^#EXTM3U(?:\r?\n|$)/.test(res.text)) return markDead();
 
-      if (!snippet.includes('#EXTM3U')) return markDead();
-
-      const maxH = parseMaxHeightFromM3u8(snippet);
+      const maxH = parseMaxHeightFromM3u8(res.text);
       const facts = {
         finalUrl: res.url || candidate.url,
         detectedHeight: maxH || candidate.detectedHeight || 0,
@@ -252,16 +229,17 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
       retries: 0,
     });
 
-    let usedGet = false;
-    if (res.status === 403 || res.status === 405 || res.status === 501) {
-      await res.body?.cancel?.().catch(() => {});
-      usedGet = true;
-      res = await fetchWithTimeout(candidate.url, {
-        method: 'GET',
+    if ([403, 405, 501].includes(res.status)) {
+      const probe = await withHttpResponse(candidate.url, {
         headers: { ...headers, Range: 'bytes=0-1023' },
         timeoutMs,
         retries: 0,
-      });
+      }, async (response) => ({
+        response,
+        snippet: response.ok ? await readBodyCapped(response, 512) : '',
+      }));
+      if (looksLikeHtml(probe.snippet)) return markDead();
+      res = probe.response;
     }
 
     const okStatus = res.status === 200 || res.status === 206;
@@ -271,21 +249,6 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
     const rangeTotal = (res.headers.get('content-range') || '').match(/\/(\d+)\s*$/)?.[1];
     let videoSize = rangeTotal ? Number.parseInt(rangeTotal, 10) : null;
     if (!videoSize && res.status === 200 && contentLength > 0) videoSize = contentLength;
-
-    // Some hosts serve an HTML error/paywall page with a 200: inspect the body.
-    if (usedGet && okStatus) {
-      const reader = res.body?.getReader?.();
-      if (reader) {
-        const { value } = await reader.read().catch(() => ({ value: null }));
-        await reader.cancel().catch(() => {});
-        if (value) {
-          const snippet = new TextDecoder().decode(value.subarray(0, 512));
-          if (looksLikeHtml(snippet)) return markDead();
-        }
-      }
-    } else {
-      await res.body?.cancel?.().catch(() => {});
-    }
 
     if (!okStatus) return markDead();
     if (ct.includes('text/html') || ct.includes('application/json') || ct.includes('text/plain')) {
@@ -302,7 +265,8 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
     verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
     return { ...candidate, ...facts, format: 'mp4', verified: true };
   } catch {
-    return markDead();
+    // A failed or cancelled request is not proof that the URL is invalid.
+    return null;
   }
 }
 

@@ -111,3 +111,100 @@ test('fetchWithTimeout retries retryable statuses and succeeds', async (t) => {
   assert.equal(await res.text(), 'recovered');
   assert.equal(calls, 2);
 });
+
+test('fetchText times out when the server sends headers but stalls the body', { timeout: 4000 }, async (t) => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.write('<html>incomplete');
+  });
+  const port = await listen(server);
+  t.after(() => { server.close(); server.closeAllConnections(); });
+
+  const result = await fetchText(`http://127.0.0.1:${port}/stall`, { timeoutMs: 150, retries: 0 });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /HTTP timeout/);
+});
+
+test('incomplete bodies keep the host slot and queued requests respect their own timeout', { timeout: 4000 }, async (t) => {
+  let startBody;
+  const started = new Promise((resolve) => { startBody = resolve; });
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    hits.push(req.url);
+    if (req.url === '/held') {
+      res.write('first chunk');
+      startBody(res);
+    } else {
+      res.end('ok');
+    }
+  });
+  const port = await listen(server);
+  setHttpLimits({ perHost: 1 });
+  t.after(() => {
+    setHttpLimits({ perHost: 6 });
+    server.close();
+    server.closeAllConnections();
+  });
+
+  const base = `http://127.0.0.1:${port}`;
+  const first = fetchText(`${base}/held`, { timeoutMs: 2000, retries: 0 });
+  const response = await started;
+  const queued = await fetchText(`${base}/queued`, { timeoutMs: 120, retries: 0 });
+  assert.equal(queued.ok, false);
+  assert.match(queued.error, /timeout/i);
+  assert.deepEqual(hits, ['/held']);
+  response.end(' and last chunk');
+  assert.equal((await first).text, 'first chunk and last chunk');
+  assert.equal((await fetchText(`${base}/after`, { retries: 0 })).text, 'ok');
+  assert.deepEqual(hits, ['/held', '/after']);
+});
+
+test('fetchText keeps different authorization headers and byte caps separate', async (t) => {
+  let hits = 0;
+  const server = http.createServer((req, res) => {
+    hits++;
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end(`é😊/${req.headers.authorization}`);
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  const url = `http://127.0.0.1:${port}/session`;
+  const a = { Authorization: 'Bearer local-a' };
+  const [fullA, fullB, cappedA] = await Promise.all([
+    fetchText(url, { headers: a }),
+    fetchText(url, { headers: new Headers({ authorization: 'Bearer local-b' }) }),
+    fetchText(url, { headers: a, maxBytes: 5 }),
+  ]);
+  assert.equal(hits, 3);
+  assert.equal(fullA.text, 'é😊/Bearer local-a');
+  assert.equal(fullB.text, 'é😊/Bearer local-b');
+  assert.equal(cappedA.text, 'é');
+});
+
+test('identical reads in different budgets do not share a stalled response', { timeout: 4000 }, async (t) => {
+  let signalStarted;
+  const started = new Promise((resolve) => { signalStarted = resolve; });
+  let hits = 0;
+  const server = http.createServer((req, res) => {
+    if (++hits === 1) {
+      res.write('slow first request');
+      signalStarted();
+    } else {
+      res.end('independent response');
+    }
+  });
+  const port = await listen(server);
+  t.after(() => { server.close(); server.closeAllConnections(); });
+
+  const url = `http://127.0.0.1:${port}/page`;
+  const options = { retries: 0, timeoutMs: 1500 };
+  const slow = withBudget(500, () => fetchText(url, options));
+  await started;
+  const fast = await withBudget(300, () => fetchText(url, options));
+  assert.equal(fast.text, 'independent response');
+  const stalled = await slow;
+  assert.equal(stalled.ok, false);
+  assert.match(stalled.error, /abort/i);
+  assert.equal(hits, 2);
+});

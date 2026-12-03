@@ -1,6 +1,6 @@
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
 import { fulfilledValues, mapLimit } from '../utils/async.js';
-import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchWithTimeout, resolveUrl } from '../utils/http.js';
+import { buildApiHeaders, buildBrowserHeaders, fetchJson, readBodyCapped, resolveUrl, withHttpResponse } from '../utils/http.js';
 import { classifyMediaUrl, detectQuality, isBlacklistedUrl } from '../utils/stream.js';
 
 const DEFAULT_BASE_URL = 'https://cuevanas3.pro';
@@ -153,19 +153,22 @@ async function resolveJumpFrames(embedUrl, { referer = `${DEFAULT_BASE_URL}/`, t
   for (let hop = 0; hop < 3; hop++) {
     let res;
     try {
-      res = await fetchWithTimeout(current, {
+      res = await withHttpResponse(current, {
         headers: buildBrowserHeaders({ Referer: referer }),
         redirect: 'manual',
         timeoutMs,
         retries: 0,
-      });
+      }, async (response) => ({
+        ok: response.ok,
+        location: response.status >= 300 && response.status < 400 ? response.headers.get('location') : null,
+        text: response.ok ? await readBodyCapped(response, 2_500_000) : '',
+      }));
     } catch {
       return [];
     }
 
-    if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers?.get?.('location');
-      const next = resolveUrl(current, loc || '');
+    if (res.location) {
+      const next = resolveUrl(current, res.location);
       if (!next) return [];
       if (isKnownDirectOrExtractorHost(next)) return [next];
       current = next;
@@ -173,8 +176,7 @@ async function resolveJumpFrames(embedUrl, { referer = `${DEFAULT_BASE_URL}/`, t
     }
 
     if (!res.ok) return [];
-    const html = await res.text();
-    const frames = extractFrameUrlsFromHtml(html, current);
+    const frames = extractFrameUrlsFromHtml(res.text, current);
     if (frames.length > 0) return frames;
     break;
   }
@@ -244,7 +246,7 @@ export async function resolveCuevana3Streams(media, config = {}) {
         { headers, timeoutMs: 6500, retries: 1 },
       );
       const payload = epRes.ok ? epRes.data?.data : null;
-      const posts = Array.isArray(payload) ? payload : payload?.posts || [];
+      const posts = Array.isArray(payload) ? payload : Array.isArray(payload?.posts) ? payload.posts : [];
       epPost = pickCuevanaEpisode(posts, media.season, media.episode);
       if (posts.length < 50) break;
     }
@@ -266,11 +268,10 @@ export async function resolveCuevana3Streams(media, config = {}) {
     if (!e || typeof e.url !== 'string' || !/^https?:\/\//i.test(e.url)) return false;
     if (isBlacklistedUrl(e.url)) return false;
     if (media.type === 'series') {
-      const s = Number(e.season);
-      const ep = Number(e.episode);
-      if ((s || ep) && (s !== Number(media.season) || ep !== Number(media.episode))) {
-        return false;
-      }
+      // The player is already scoped to the exact episode; some entries only
+      // include one of these hints. Reject a conflict, not an absent hint.
+      if (e.season != null && e.season !== '' && Number(e.season) !== Number(media.season)) return false;
+      if (e.episode != null && e.episode !== '' && Number(e.episode) !== Number(media.episode)) return false;
     }
     return true;
   });
