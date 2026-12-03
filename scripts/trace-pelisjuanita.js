@@ -179,8 +179,22 @@ try {
       } catch { return '-'; }
     }).get();
     const attrs = [...new Set($('iframe,video,source').toArray().flatMap((el) => Object.keys(el.attribs || {}).map((key) => `${el.tagName}.${safe(key)}`)))];
+    const frameSrcs = $('iframe').map((_, el) => {
+      const src = $(el).attr('src');
+      if (!src) return 'vacío';
+      if (/^(?:about|data|blob):/i.test(src)) return src.split(':')[0];
+      try { return new URL(src, samplePlayer).host; } catch { return 'inválido'; }
+    }).get();
+    const inline = $('script:not([src])').map((_, el) => $(el).html() || '').get().join('\n');
+    const literals = /(["'`])(?:\\.|(?!\1)[^\\])*?\1/g;
+    const snippets = [...inline.matchAll(/\batob\(|\.src\s*=|\bJSON\.parse\(/g)].slice(0, 12).map((match) => {
+      const start = inline.lastIndexOf('\n', match.index) + 1;
+      const end = inline.indexOf('\n', match.index);
+      return inline.slice(start, end === -1 ? undefined : end).replace(literals, '<str>').replace(/[a-zA-Z0-9_+/-]{45,}/g, '<omitido>').trim().slice(0, 210);
+    });
+    console.log('Player code shape:', snippets);
     const routes = [...new Set(result.text.match(/\/api\/(?:[a-z0-9_-]+\/){0,3}[a-z0-9_-]+/gi) || [])];
-    report(`PelisJuanita videoapp HTTP ${result.status} bytes=${result.text.length}; scripts=${shapes.slice(0, 15).join(' | ')}; attrs=${attrs.join(',')}; rutas=${routes.slice(0, 15).join(',') || '-'}`);
+    report(`PelisJuanita videoapp HTTP ${result.status} bytes=${result.text.length}; scripts=${shapes.slice(0, 15).join(' | ')}; iframes=${frameSrcs.join(',') || '-'}; attrs=${attrs.join(',')}; rutas=${routes.slice(0, 15).join(',') || '-'}`);
     for (const asset of [...new Map(assets.map((entry) => [entry.href, entry])).values()].slice(0, 3)) {
       const js = await fetchText(asset.href, { headers: { Referer: samplePlayer.href }, timeoutMs: 5000, retries: 0, maxBytes: 1_500_000 });
       const paths = [...new Set(js.text.match(/\/api\/(?:[a-z0-9_-]+\/){0,3}[a-z0-9_-]+/gi) || [])];
@@ -190,6 +204,15 @@ try {
     try {
       const embedded = await playerContext.newPage();
       const log = new Set();
+      const playerFrames = [];
+      embedded.on('response', (response) => {
+        const frameUrl = new URL(response.url());
+        if (frameUrl.origin !== 'https://vimeos.net' || response.request().resourceType() !== 'document' || playerFrames.length >= 2) return;
+        playerFrames.push(response.text().then((text) => {
+          const $ = cheerio.load(text);
+          return `HTTP ${response.status()} bytes=${text.length}; hls=${/\.m3u8/i.test(text)}; mp4=${/\.mp4/i.test(text)}; iframe=${$('iframe').length}; video=${$('video').length}; scripts=${$('script').length}; markers=${[...new Set(text.match(hints) || [])].slice(0, 12).join(',') || '-'}`;
+        }).catch(() => `HTTP ${response.status()}, sin cuerpo`));
+      });
       await playerContext.route('**/*', (route) => {
         const request = route.request();
         const url = new URL(request.url());
@@ -198,11 +221,15 @@ try {
           const path = type !== 'document' && url.origin === samplePlayer.origin ? pathShape(url) : '';
           log.add(`${type} ${request.method()} ${url.host}${path} [${[...url.searchParams.keys()].map(safe).join(',') || '-'}]`);
         }
-        return url.origin === samplePlayer.origin && ['GET', 'HEAD'].includes(request.method()) && !['image','media','font'].includes(type) ? route.continue() : route.abort();
+        const allowed = (url.origin === samplePlayer.origin && !['image', 'media', 'font'].includes(type)) || (url.origin === 'https://vimeos.net' && type === 'document');
+        return allowed && ['GET', 'HEAD'].includes(request.method()) ? route.continue() : route.abort();
       });
       await embedded.goto(samplePlayer.href, { referer: `${origin}/`, waitUntil: 'domcontentloaded', timeout: 9000 }).catch(() => {});
       await embedded.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-      report(`PelisJuanita videoapp navegador: ${[...log].join(' | ') || '-'}`);
+      const liveFrame = await embedded.locator('iframe').first().getAttribute('src', { timeout: 1500 }).catch(() => null);
+      const liveHost = liveFrame ? new URL(liveFrame, samplePlayer).host : '-';
+      report(`PelisJuanita videoapp navegador: iframe=${liveHost}; ${[...log].join(' | ') || '-'}`);
+      report(`PelisJuanita videoapp Vimeos: ${(await Promise.all(playerFrames)).join(' | ') || '-'}; código=${snippets.join(' | ').slice(0, 740) || '-'}`);
     } finally {
       await playerContext.close();
     }
