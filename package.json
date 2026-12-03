@@ -5,7 +5,7 @@
   "description": "Stream-only Stremio addon for authorized direct HLS and MP4 resolution.",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "start": "node server.js",

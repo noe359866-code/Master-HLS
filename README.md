@@ -6,7 +6,7 @@ No hay extractores implementados para Flixlatam, Unlimplay o Pelis182. Para inte
 
 ## Ejecutar localmente
 
-Requiere Node.js 20 o superior; no hay dependencias externas.
+Requiere Node.js 22 o superior; no hay dependencias externas.
 
 ```bash
 npm ci
