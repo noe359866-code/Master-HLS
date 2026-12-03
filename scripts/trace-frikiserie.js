@@ -41,3 +41,21 @@ for (const path of paths) {
   const forms = $('input[name]').map((_, el) => safe($(el).attr('name'))).get();
   console.log(`::notice::FrikiSeries ${path} HTTP ${result.status}; cards=${cards.length}; iframes=${frames.join(',') || '-'}; forms=${forms.join(',') || '-'}; attrs=${attrs.map(safe).join(',') || '-'}; clicks=${shape.join(',') || '-'}; scripts=${[...new Set(scripts)].slice(0, 20).join(' | ').slice(0, 1850)}`);
 }
+
+const page = await fetchText(origin + '/series', { timeoutMs: 8000, retries: 0 });
+const $ = cheerio.load(page.text);
+const state = JSON.parse($('#ng-state').text() || '{}');
+const rows = Array.isArray(state['data-info']) ? state['data-info'] : [];
+const typeCounts = new Map();
+for (const row of rows) typeCounts.set(safe(row.tipo), (typeCounts.get(safe(row.tipo)) || 0) + 1);
+const summaries = [];
+for (const sample of ['initial-d', 'patlabor', 'cool-mccool', 'sherlock-holmes']) {
+  const related = rows.filter((row) => String(row.slug || '').toLowerCase().includes(sample) || String(row.irAListaVideo || '').toLowerCase().includes(sample));
+  const body = related.slice(0, 5).map((r) => {
+    const shape = (v) => Array.isArray(v) ? `array(${v.length},${Object.keys(v[0] || {}).map(safe).join(',')})` : v && typeof v === 'object' ? `obj(${Object.keys(v).map(safe).join(',')})` : `${typeof v}(${typeof v === 'string' && /^https?:\/\//.test(v) ? host(v) : String(v ?? '').length})`;
+    return `slug=${safe(r.slug)},tipo=${safe(r.tipo)},fecha=${safe(r.fecha)},total=${safe(r.totalCapitulos)},lista=${typeof r.irAListaVideo === 'boolean' ? r.irAListaVideo : safe(r.irAListaVideo)},video=${shape(r.video)},extras=${Object.keys(r).map(safe).join(',')}`;
+  });
+  summaries.push(`${sample} total=${related.length}: ${body.join(' | ') || '-'}`);
+}
+console.log(`::notice::FrikiSeries tipos: ${[...typeCounts].map(([type, count]) => `${type}:${count}`).join(',')}`);
+for (const sample of summaries) console.log(`::notice::FrikiSeries filas ${sample}`);
