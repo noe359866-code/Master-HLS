@@ -333,10 +333,11 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
     streamObj.behaviorHints.videoSize = candidate.videoSize;
   }
 
-  if (referer || origin) {
+  const userAgent = candidate.headers?.['User-Agent'] || candidate.headers?.['user-agent'] || DEFAULT_USER_AGENT;
+  if (referer || origin || candidate.headers?.['User-Agent'] || candidate.headers?.['user-agent']) {
     streamObj.behaviorHints.proxyHeaders = {
       request: {
-        'User-Agent': DEFAULT_USER_AGENT,
+        'User-Agent': userAgent,
         ...(referer ? { Referer: referer } : {}),
         ...(origin ? { Origin: origin } : {}),
       },

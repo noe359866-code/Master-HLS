@@ -23,7 +23,6 @@ function getPublicBaseUrl(req, config) {
 export function buildManifest(config, baseUrl = '') {
   const activeProviders = [
     config.enableFlixLatam ? 'FlixLatam' : null,
-    config.enableUnLimPlay ? 'UnLimPlay' : null,
     config.enablePelis182 ? 'Pelis182' : null,
     config.enableCineHDPlus ? 'CineHDPlus' : null,
     config.enableMovieMaster ? 'MovieMaster' : null,
@@ -39,6 +38,12 @@ export function buildManifest(config, baseUrl = '') {
     config.enableLaMovie ? 'LaMovie' : null,
     config.enableVideoApp ? 'VideoApp' : null,
     config.enableFrikiSerie ? 'FrikiSeries' : null,
+    config.enableAnimeFLV ? 'AnimeFLV' : null,
+    config.enableAnimeAV1 ? 'AnimeAV1' : null,
+    config.enableHenaojara ? 'Henaojara' : null,
+    config.enableTioAnime ? 'TioAnime' : null,
+    config.enableLatanime ? 'Latanime' : null,
+    config.enablePorygonSubs ? 'PorygonSubs' : null,
   ].filter(Boolean);
 
   const catalogsEnabled = Boolean(config.enableCatalogs && config.tmdbApiKey);
@@ -318,7 +323,6 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       directStreamsOnly: true,
       providers: {
         flixlatam: baseConfig.enableFlixLatam,
-        unlimplay: baseConfig.enableUnLimPlay,
         pelis182: baseConfig.enablePelis182,
         cinehdplus: baseConfig.enableCineHDPlus,
         moviemaster: baseConfig.enableMovieMaster,
@@ -334,6 +338,12 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         lamovie: baseConfig.enableLaMovie,
         videoapp: baseConfig.enableVideoApp,
         frikiserie: baseConfig.enableFrikiSerie,
+        animeflv: baseConfig.enableAnimeFLV,
+        animeav1: baseConfig.enableAnimeAV1,
+        henaojara: baseConfig.enableHenaojara,
+        tioanime: baseConfig.enableTioAnime,
+        latanime: baseConfig.enableLatanime,
+        porygonsubs: baseConfig.enablePorygonSubs,
       },
       limits: {
         maxStreams: baseConfig.maxStreams,

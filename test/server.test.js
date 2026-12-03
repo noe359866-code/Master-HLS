@@ -9,17 +9,15 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   const mp4Bytes = Buffer.alloc(16_384, 0x41);
 
   const upstream = http.createServer((req, res) => {
-    if (req.url === '/api/v1/movie/550') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          sources: [
-            { server: 'CleanHLS', lang: 'latino', type: 'hls', url: `${upstreamBase}/cdn/master.m3u8` },
-            { server: 'CleanMP4', lang: 'latino', type: 'mp4', url: `${upstreamBase}/cdn/movie.mp4` },
-            { server: 'DeadHLS', lang: 'latino', type: 'hls', url: `${upstreamBase}/cdn/dead.m3u8` },
-          ],
-        }),
-      );
+    if (req.url === '/e/movie/550') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<script>
+        const sources = [
+          {"server":"CleanHLS","lang":"latino","type":"hls","url":"${upstreamBase}/cdn/master.m3u8"},
+          {"server":"CleanMP4","lang":"latino","type":"mp4","url":"${upstreamBase}/cdn/movie.mp4"},
+          {"server":"DeadHLS","lang":"latino","type":"hls","url":"${upstreamBase}/cdn/dead.m3u8"}
+        ];
+      </script>`);
       return;
     }
     if (req.url === '/cdn/master.m3u8') {
@@ -47,27 +45,15 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   const baseConfig = {
     ...getBaseConfig({}),
     tmdbApiKey: '',
-    unlimplayApiKey: 'ulp_test',
-    unlimplayBaseUrl: upstreamBase,
-    enableFlixLatam: false,
-    enablePelis182: false,
-    enableCineHDPlus: false,
-    enableMovieMaster: false,
-    enableSpinFlix: false,
-    enableCuevana3: false,
-    enableFanPelis: false,
-    enableCineCalidad: false,
-    enablePelisJuanita: false,
-    enableLaMovie: false,
-    enableVideoApp: false,
-    enableFrikiSerie: false,
-    enablePelisForte: false,
-    enableAreaDocumental: false,
-    enableDocumaniaTV: false,
-    enableMovienerds: false,
-    enableUnLimPlay: true,
+    moviemasterBaseUrl: upstreamBase,
+    moviemasterApiUrl: upstreamBase,
+    enableMovieMaster: true,
     verifyStreams: true,
   };
+  // Only the fixture-backed provider may run: no other source touches the network.
+  for (const key of Object.keys(baseConfig)) {
+    if (key.startsWith('enable') && key !== 'enableMovieMaster') baseConfig[key] = false;
+  }
 
   const app = createApp({ baseConfig });
   const addonServer = app.listen(0, '127.0.0.1');
@@ -127,7 +113,6 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
     ...getBaseConfig({}),
     tmdbApiKey: '',
     enableFlixLatam: false,
-    enableUnLimPlay: false,
     enablePelis182: false,
     enableCineHDPlus: false,
     enableMovieMaster: false,
@@ -181,11 +166,30 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig lists 17 direct sources and enables PelisJuanita by default', async (t) => {
+test('getBaseConfig lists 22 direct sources and disables dead/download-only defaults cleanly', async (t) => {
   const defaults = getBaseConfig({});
-  for (const flag of ['enableFanPelis', 'enablePelisForte', 'enableAreaDocumental', 'enableDocumaniaTV', 'enableMovienerds', 'enableCineCalidad', 'enableLaMovie', 'enableVideoApp', 'enableFrikiSerie']) {
+  for (const flag of [
+    'enableFanPelis',
+    'enableAreaDocumental',
+    'enableDocumaniaTV',
+    'enableMovienerds',
+    'enableCineCalidad',
+    'enableLaMovie',
+    'enableVideoApp',
+    'enableFrikiSerie',
+    'enableAnimeAV1',
+    'enableHenaojara',
+    'enableTioAnime',
+    'enableLatanime',
+    'enablePorygonSubs',
+  ]) {
     assert.equal(defaults[flag], true, `${flag} should default to true`);
   }
+  assert.equal(defaults.enableAnimeFLV, false);
+  assert.equal(defaults.enablePelisForte, false);
+  assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '1' }).enableAnimeFLV, true);
+  assert.equal(getBaseConfig({ ANIMEFLV_BASE_URL: 'https://mirror.example' }).enableAnimeFLV, true);
+  assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '1' }).enablePelisForte, true);
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
   assert.equal(defaults.pelisforteBaseUrl, 'https://www2.pelisforte.se');
   assert.equal(defaults.areadocumentalBaseUrl, 'https://www.area-documental.com');
@@ -203,11 +207,37 @@ test('getBaseConfig lists 17 direct sources and enables PelisJuanita by default'
 
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   // Provider names must NOT leak into the user-facing manifest description.
-  for (const name of ['FanPelis', 'PelisForte', 'AreaDocumental', 'DocumaniaTV', 'Movienerds', 'FlixLatam', 'Cuevana3', 'CineCalidad', 'PelisJuanita', 'LaMovie', 'VideoApp', 'FrikiSeries']) {
+  for (const name of [
+    'FanPelis',
+    'PelisForte',
+    'AreaDocumental',
+    'DocumaniaTV',
+    'Movienerds',
+    'FlixLatam',
+    'Cuevana3',
+    'CineCalidad',
+    'PelisJuanita',
+    'LaMovie',
+    'VideoApp',
+    'FrikiSeries',
+    'AnimeFLV',
+    'AnimeAV1',
+    'Henaojara',
+    'TioAnime',
+    'Latanime',
+    'PorygonSubs',
+  ]) {
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(Object.keys(health.providers).length, 17);
+  assert.equal(Object.keys(health.providers).length, 22);
+  assert.equal(health.providers.animeflv, false);
+  assert.equal(health.providers.pelisforte, false);
+  assert.equal(health.providers.animeav1, true);
+  assert.equal(health.providers.henaojara, true);
+  assert.equal(health.providers.tioanime, true);
+  assert.equal(health.providers.latanime, true);
+  assert.equal(health.providers.porygonsubs, true);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
   assert.equal(health.providers.cinecalidad, true);
@@ -215,8 +245,10 @@ test('getBaseConfig lists 17 direct sources and enables PelisJuanita by default'
   assert.equal(health.providers.videoapp, true);
   assert.equal(health.providers.frikiserie, true);
   assert.equal(defaults.frikiserieBaseUrl, 'https://www.frikiserie.com');
+  assert.equal(defaults.animeflvBaseUrl, 'https://www4.animeflv.net');
+  assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
   assert.equal(getBaseConfig({ ENABLE_FRIKISERIE: '0' }).enableFrikiSerie, false);
-  assert.equal(defaults.videoappBaseUrl, 'https://videoapp.zip');
+  assert.equal(defaults.videoappBaseUrl, 'https://videoapp.mov');
   assert.equal(getBaseConfig({ ENABLE_VIDEOAPP: '0' }).enableVideoApp, false);
   assert.equal(health.providers.pelisjuanita, true);
   assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '0' }).enablePelisJuanita, false);

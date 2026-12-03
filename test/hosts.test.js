@@ -127,3 +127,22 @@ test('Okru extractor parses data-options metadata into direct MP4 qualities', as
   assert.match(streams[0].url, /id=2/);
   assert.equal(streams[1].quality, '480p');
 });
+
+test('Okru extractor falls back to hlsManifestUrl when videos array is empty', async (t) => {
+  const metadata = JSON.stringify({
+    videos: [],
+    hlsManifestUrl: 'https://vd2.mycdn.me/hls/stream.m3u8?sig=abc',
+  });
+  const options = JSON.stringify({ flashvars: { metadata } }).replace(/"/g, '&quot;');
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(`<div data-module="OKVideo" data-options="${options}"></div>`);
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  const streams = await extractStreamsFromEmbed(`http://127.0.0.1:${port}/videoembed/456`, { host: 'Okru' });
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].format, 'hls');
+  assert.equal(streams[0].url, 'https://vd2.mycdn.me/hls/stream.m3u8?sig=abc');
+});

@@ -130,3 +130,54 @@ test('LaMovie uses its own JSON API for movies and the exact requested episode',
     '/wp-api/v1/search', '/wp-api/v1/player', '/wp-api/v1/search', '/wp-api/v1/single/episodes/list', '/wp-api/v1/player',
   ]);
 });
+
+test('CineCalidad resolves via wp-api/v1 when configured and falls back to /ver-serie/ HTML', async (t) => {
+  const { origin, requests } = await fixture(t, (url) => {
+    if (url.pathname === '/wp-api/v1/search') {
+      return JSON.stringify({
+        data: {
+          posts: [
+            {
+              _id: '77',
+              title: 'Interestelar (2014)',
+              original_title: 'Interstellar',
+              type: 'movies',
+              release_date: '2014-11-05',
+            },
+          ],
+        },
+      });
+    }
+    if (url.pathname === '/wp-api/v1/player' && url.searchParams.get('postId') === '77') {
+      return JSON.stringify({
+        data: { embeds: [{ url: 'https://media.fixture.test/cc-api.m3u8', language: 'Latino' }] },
+      });
+    }
+    if (url.pathname === '/' && url.searchParams.get('s') === 'Serie CC') {
+      return '<article><a href="/ver-serie/serie-cc/"><div>Serie CC</div><div>Sinopsis</div></a><span class="year">2024</span></article>';
+    }
+    if (url.pathname === '/ver-serie/serie-cc/') {
+      return '<a href="/episodios/serie-cc-1x2/">1x2</a>';
+    }
+    if (url.pathname === '/episodios/serie-cc-1x2/') {
+      return '<video src="https://media.fixture.test/cc-s1e2.mp4"></video>';
+    }
+    return null;
+  });
+
+  const apiMovie = await resolveCineCalidadStreams(
+    { type: 'movie', title: 'Interstellar', year: 2014 },
+    { cinecalidadBaseUrl: origin, cinecalidadApiUrl: `${origin}/wp-api/v1` },
+  );
+  assert.equal(apiMovie.length, 1);
+  assert.equal(apiMovie[0].url, 'https://media.fixture.test/cc-api.m3u8');
+
+  requests.length = 0;
+  const htmlSeries = await resolveCineCalidadStreams(
+    { type: 'series', title: 'Serie CC', year: 2024, season: 1, episode: 2 },
+    { cinecalidadBaseUrl: origin },
+  );
+  assert.equal(htmlSeries.length, 1);
+  assert.equal(htmlSeries[0].url, 'https://media.fixture.test/cc-s1e2.mp4');
+  assert.deepEqual(requests, ['/', '/ver-serie/serie-cc/', '/episodios/serie-cc-1x2/']);
+});

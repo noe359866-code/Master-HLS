@@ -738,8 +738,13 @@ export async function extractGenericEmbed(
   embedUrl,
   { host = 'Embed', referer = '', language = '', timeoutMs = 10_000, depth = 0 } = {},
 ) {
+  const reqReferer = referer || `${getOrigin(embedUrl)}/`;
+  const reqOrigin = getOrigin(reqReferer);
   const res = await fetchText(embedUrl, {
-    headers: buildBrowserHeaders({ Referer: referer || `${getOrigin(embedUrl)}/` }),
+    headers: buildBrowserHeaders({
+      Referer: reqReferer,
+      ...(reqOrigin ? { Origin: reqOrigin } : {}),
+    }),
     timeoutMs,
   });
   if (!res.ok || !res.text) return [];
@@ -819,25 +824,36 @@ const OKRU_QUALITY = {
  * whose flashvars.metadata holds direct MP4 URLs (no .mp4 extension).
  */
 export async function extractOkru(embedUrl, { referer = '', language = '', timeoutMs = 10_000 } = {}) {
-  const res = await fetchText(embedUrl, {
+  let normalizedUrl = embedUrl;
+  try {
+    const parsed = new URL(embedUrl);
+    if (/(?:^|\.)(?:ok\.ru|odnoklassniki\.ru)$/i.test(parsed.hostname)) {
+      parsed.pathname = parsed.pathname.replace(/^\/video\/(\d+)\/?$/i, '/videoembed/$1');
+      normalizedUrl = parsed.href;
+    }
+  } catch {
+    // Keep original URL
+  }
+
+  const res = await fetchText(normalizedUrl, {
     headers: buildBrowserHeaders({ Referer: referer || 'https://ok.ru/' }),
     timeoutMs,
   });
   if (!res.ok || !res.text) return [];
 
-  const finalUrl = res.url || embedUrl;
+  const finalUrl = res.url || normalizedUrl;
   const origin = getOrigin(finalUrl, 'https://ok.ru');
   const out = [];
   const seen = new Set();
 
-  const addVideo = (rawUrl, name) => {
+  const addVideo = (rawUrl, name, fmt = 'mp4') => {
     const url = String(rawUrl || '').replace(/\\u0026/gi, '&').replace(/\\\//g, '/').trim();
     if (!/^https?:\/\//i.test(url) || seen.has(url)) return;
     seen.add(url);
     out.push(
       makeResult({
         url,
-        format: 'mp4',
+        format: fmt,
         host: 'Okru',
         language,
         quality: OKRU_QUALITY[String(name || '').toLowerCase()] || '',
@@ -868,7 +884,13 @@ export async function extractOkru(embedUrl, { referer = '', language = '', timeo
       const sorted = [...videos].sort(
         (a, b) => order.indexOf(String(a?.name).toLowerCase()) - order.indexOf(String(b?.name).toLowerCase()),
       );
-      for (const v of sorted) addVideo(v?.url, v?.name);
+      for (const v of sorted) addVideo(v?.url, v?.name, 'mp4');
+
+      if (out.length === 0) {
+        for (const hlsField of [metadata?.hlsManifestUrl, metadata?.ondemandHls, metadata?.hlsMasterPlaylistUrl]) {
+          if (hlsField) addVideo(hlsField, '', 'hls');
+        }
+      }
     }
   } catch {
     // Fall through to text scan below.
@@ -883,38 +905,69 @@ export async function extractOkru(embedUrl, { referer = '', language = '', timeo
   return out.filter(Boolean).slice(0, 3);
 }
 
+export async function extractYourUpload(embedUrl, { referer = '', language = '', timeoutMs = 10_000 } = {}) {
+  const res = await fetchText(embedUrl, {
+    headers: buildBrowserHeaders({ Referer: referer || 'https://www.yourupload.com/' }),
+    timeoutMs,
+    retries: 0,
+  });
+  if (!res.ok || !res.text) return [];
+
+  const $ = cheerio.load(res.text);
+  const raw = String($('meta[property="og:video"]').attr('content') || '').trim();
+  if (!raw || /novideo\.mp4/i.test(raw)) return [];
+  const url = resolveUrl(res.url || embedUrl, raw);
+  const fmt = url ? classifyMediaUrl(url) : null;
+  if (!fmt) return [];
+
+  const rawUrl = res.url || embedUrl;
+  const origin = /yourupload\.com/i.test(rawUrl)
+    ? getOrigin(rawUrl, 'https://yourupload.com').replace(/^https?:\/\/www\./i, 'https://')
+    : 'https://yourupload.com';
+  return [
+    makeResult({
+      url,
+      format: fmt,
+      host: 'YourUpload',
+      language,
+      referer: `${origin}/`,
+    }),
+  ].filter(Boolean);
+}
+
 const HOST_RULES = [
+  { name: 'YourUpload', re: /yourupload/i, fn: extractYourUpload },
   { name: 'Paulinito', re: /paulinito/i, fn: extractPaulinito },
   { name: 'Vimeos', re: /vimeos\.(?:net|com|zip|xyz|site|org)|lamovie\.link/i, fn: extractVimeos },
   {
     name: 'VidHide',
-    re: /vidhide|morencius\.com|thevidhub|vidonline\.site|vidtube\.com|ryderjet|dhtpre|peytonepre|movearnpre/i,
+    re: /vidhide|morencius\.com|mivalyo|dinisglows|thevidhub|vidonline\.site|vidtube\.com|ryderjet|dhtpre|peytonepre|movearnpre/i,
     fn: extractVidHide,
   },
   {
     name: 'StreamWish',
-    re: /streamwish|embedwish|hglink\.to|sfastwish|streamhg|wishfast|awish|swishsrv|earnvids|minochinos/i,
+    re: /streamwish|embedwish|hglink\.to|swdyu|cybervynx|dumbalag|sfastwish|streamhg|wishfast|awish|swishsrv|earnvids|minochinos|dhcplay/i,
     fn: extractStreamWish,
   },
   {
     name: 'VOE',
-    re: /voe\.sx|voe-?unbl|v-o-e|katherineschoolphone|audaciousdefaulthouse|richardsignfish/i,
+    re: /voe\.(?:sx|to|la|cx)|voe-?unbl|v-o-e|katherineschoolphone|audaciousdefaulthouse|richardsignfish|susanexpectcare|jilliandescribecompany|christopheruntilpoint|walterprettytheir|dianaavoidthey|lancewhosedifficult/i,
     fn: extractVoe,
   },
   {
     name: 'Filemoon',
-    re: /filemoo+n|byse\.sx|bysekoze|byseluba|moonplayer/i,
+    re: /filemoo+n|byse\.sx|bysekoze|byseluba|bysesukior|moonplayer/i,
     fn: extractFilemoonByse,
   },
   { name: 'MixDrop', re: /m(?:i)?xdrop|mdy48tn97/i, fn: extractMixDrop },
   { name: 'MP4Upload', re: /mp4upload/i, fn: extractMp4Upload },
-  { name: 'Doodstream', re: /dood|vide0\.net|ds2play|d000d/i, fn: extractDoodstream },
+  { name: 'Doodstream', re: /dood|do7go|vide0\.net|ds2play|d000d/i, fn: extractDoodstream },
   { name: 'Streamtape', re: /streamtape|strtape|strp2p|stape/i, fn: extractStreamtape },
   { name: 'Uqload', re: /uqload|uqloads/i, fn: (url, opts) => extractGenericEmbed(url, { ...opts, host: 'Uqload' }) },
   { name: 'Vidmoly', re: /vidmoly/i, fn: (url, opts) => extractGenericEmbed(url, { ...opts, host: 'Vidmoly' }) },
   {
     name: 'LuluStream',
-    re: /luluvdo|luluvid|lulustream|1am\.sv/i,
+    re: /luluvdo|luluvid|lulustream|lulu\.st|1am\.sv/i,
     fn: (url, opts) => extractGenericEmbed(url, { ...opts, host: 'LuluStream' }),
   },
   {

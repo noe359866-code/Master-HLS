@@ -53,7 +53,7 @@ export function normalizeCuevanaLanguage(embed) {
 
 export function pickCuevanaPost(posts, media) {
   if (!Array.isArray(posts)) return null;
-  const allowedTypes = media.type === 'movie' ? ['movies'] : ['tvshows', 'animes'];
+  const allowedTypes = media.type === 'movie' ? ['movies'] : ['tvshows', 'animes', 'novelas'];
   const wantedTitles = [
     media.title,
     media.originalTitle,
@@ -66,7 +66,10 @@ export function pickCuevanaPost(posts, media) {
   let best = null;
   for (const post of posts) {
     if (!post || !post._id || !allowedTypes.includes(post.type)) continue;
-    const candTitles = [post.title, post.name].filter(Boolean).map(normalizeText).filter(Boolean);
+    const candTitles = [post.title, post.original_title, post.name]
+      .filter(Boolean)
+      .map(normalizeText)
+      .filter(Boolean);
     if (!candTitles.length) continue;
 
     let titleScore = 0;
@@ -140,7 +143,7 @@ export function extractFrameUrlsFromHtml(html, pageUrl) {
 
 function isKnownDirectOrExtractorHost(url) {
   if (classifyMediaUrl(url)) return true;
-  return /vimeos\.(?:net|com|zip|xyz|site|org)|lamovie\.link|voe\.sx|vidhide|morencius|streamwish|embedwish|hglink|streamhg|filemoon|byse|mixdrop|mp4upload|dood|streamtape|paulinito/i.test(
+  return /vimeos\.(?:net|com|zip|xyz|site|org)|lamovie\.link|videoapp\.(?:mov|zip|lat|org|site)|videoapi\.la|voe\.(?:sx|to|la|cx)|vidhide|morencius|mivalyo|dinisglows|streamwish|embedwish|hglink|streamhg|filemoon|byse|mixdrop|mp4upload|dood|streamtape|uqload|luluvdo|lulustream|lulu\.st|vidmoly|vidguard|listeamed|bembed|yourupload|ok\.ru|paulinito/i.test(
     url,
   );
 }
@@ -177,6 +180,8 @@ async function resolveJumpFrames(embedUrl, { referer = `${DEFAULT_BASE_URL}/`, t
     if (!res.ok) return [];
     const frames = extractFrameUrlsFromHtml(res.text, current);
     if (frames.length > 0) return frames;
+    // Modern Cuevana3 player.php renders an inline/packed JWPlayer directly without child <iframe>s.
+    if (res.text) return [current];
     break;
   }
   return [];

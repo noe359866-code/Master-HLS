@@ -42,6 +42,21 @@ function isCineHDDomain(url, extraHosts = []) {
   }
 }
 
+/**
+ * CineHDPlus `goto.php` redirects via 302 to rotating bridge blogs (e.g.
+ * `https://fotise.com/que-es-una-hipoteca/`) that hold the ROT13+base64 `vid`
+ * payload or countdown form. Only stop following 3xx redirects early when the
+ * target is already a recognized video embed host or direct media file.
+ */
+function isKnownExternalEmbedUrl(url) {
+  const raw = String(url || '');
+  if (!/^https?:\/\//i.test(raw)) return false;
+  if (/\.(?:m3u8|mp4)(?:[?#]|$)/i.test(raw)) return true;
+  return /voe\.(?:sx|to|la|cx)|voe-?unbl|v-o-e|katherineschoolphone|audaciousdefaulthouse|richardsignfish|susanexpectcare|jilliandescribecompany|christopheruntilpoint|walterprettytheir|dianaavoidthey|lancewhosedifficult|m(?:i)?xdrop|mdy48tn97|streamtape|strtape|strp2p|stape|uqload|vimeos|lamovie\.link|videoapp|videoapi\.la|vidhide|morencius|mivalyo|dinisglows|thevidhub|ryderjet|dhtpre|peytonepre|movearnpre|streamwish|embedwish|hglink|swdyu|cybervynx|dumbalag|sfastwish|streamhg|wishfast|earnvids|filemoo+n|byse|moonplayer|mp4upload|yourupload|dood|do7go|vide0\.net|ds2play|d000d|luluvdo|luluvid|lulustream|lulu\.st|vidmoly|vidguard|listeamed|bembed|vgfplay|ok\.ru|odnoklassniki|veev\.to|goodstream|fastream|\/(?:embed|videoembed|e|v|f|d)\/[A-Za-z0-9_-]{4,}/i.test(
+    raw,
+  );
+}
+
 function scoreCandidate(candidate, media) {
   let score = 0;
   const candUrl = String(candidate.permalink || candidate.url || '').toLowerCase();
@@ -163,7 +178,7 @@ export async function searchCineHDPlus(media, { baseUrl = BASE_URL, timeoutMs = 
   const allCandidates = [];
   const seenUrls = new Set();
 
-  for (const query of queries.slice(0, 2)) {
+  for (const query of queries.slice(0, 3)) {
     const apiUrl = `${baseUrl}/wp-json/api_v1/buscar/?keyword=${encodeURIComponent(query)}`;
     const apiRes = await fetchJson(apiUrl, {
       headers: buildApiHeaders({ Referer: `${baseUrl}/` }),
@@ -371,7 +386,7 @@ export async function resolveCineHDIntermediary(
         if (!location) break;
         const nextUrl = resolveUrl(currentUrl, location);
         if (!nextUrl) break;
-        if (!isCineHDDomain(nextUrl, extraHosts)) return nextUrl;
+        if (!isCineHDDomain(nextUrl, extraHosts) && isKnownExternalEmbedUrl(nextUrl)) return nextUrl;
         currentReferer = currentUrl;
         currentUrl = nextUrl;
         continue;
@@ -444,7 +459,9 @@ export async function resolveCineHDIntermediary(
           if (postRes.status >= 300 && postRes.status < 400) {
             const loc = postRes.headers?.get?.('location');
             const nextUrl = resolveUrl(actionUrl, loc || '');
-            if (nextUrl && !isCineHDDomain(nextUrl, extraHosts)) return nextUrl;
+            if (nextUrl && !isCineHDDomain(nextUrl, extraHosts) && isKnownExternalEmbedUrl(nextUrl)) {
+              return nextUrl;
+            }
             if (nextUrl) {
               currentReferer = actionUrl;
               currentUrl = nextUrl;
