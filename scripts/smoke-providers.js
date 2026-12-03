@@ -1,57 +1,140 @@
 import { appendFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import * as cheerio from 'cheerio';
 import { getBaseConfig } from '../src/config.js';
 import {
   resolveCineCalidadStreams, resolveLaMovieStreams, resolvePelisJuanitaStreams,
 } from '../src/providers/spanish-catalogs.js';
-import { withBudget } from '../src/utils/context.js';
-import { fetchText } from '../src/utils/http.js';
+import { getRequestContext, withBudget } from '../src/utils/context.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
 
-const config = getBaseConfig({}); // Do not use deployment secrets or overridden URLs.
-const media = { type: 'movie', title: 'Interstellar', originalTitle: 'Interstellar', year: 2014 };
-const providers = [
-  ['CineCalidad', config.cinecalidadBaseUrl, resolveCineCalidadStreams],
-  ['PelisJuanita', config.pelisjuanitaBaseUrl, resolvePelisJuanitaStreams],
-  ['LaMovie', config.lamovieBaseUrl, resolveLaMovieStreams],
+const samples = [
+  { type: 'movie', title: 'Interstellar', titles: ['Interestelar'], year: 2014 },
+  { type: 'movie', title: 'Inception', titles: ['El origen'], year: 2010 },
+  { type: 'series', title: 'Breaking Bad', year: 2008, season: 1, episode: 1 },
 ];
 
-async function probe(base, resolve) {
-  const search = await fetchText(`${base}/?s=${encodeURIComponent(media.title)}`, {
-    timeoutMs: 7000, retries: 0, maxBytes: 65_536,
-  });
-  if (!search.ok) {
-    return { status: search.status ? `Búsqueda: HTTP ${search.status}` : 'Sin respuesta HTTP', found: 0, verified: 0 };
-  }
-  if (/<title[^>]*>\s*(?:just a moment|attention required|access denied|checking your browser)/i.test(search.text)) {
-    return { status: 'Búsqueda: página de bloqueo', found: 0, verified: 0 };
-  }
+function transportError(response) {
+  const message = response.error || '';
+  if (/timeout|abort/i.test(message)) return 'timeout';
+  if (/enotfound|eai_again/i.test(message)) return 'dns';
+  return 'sin-conexion';
+}
 
-  const candidates = await withBudget(15_000, () => resolve(media, { ...config, providerTimeoutMs: 15_000 }));
-  if (!candidates.length) return { status: 'Búsqueda: HTTP 200; sin candidatos', found: 0, verified: 0 };
-  const verified = await withBudget(9000, () => verifyCandidatesParallel(candidates.slice(0, 2), {
-    timeoutMs: 4000, concurrency: 1,
-  }));
+// Keep only bounded structural observations, never raw HTML, iframe URLs or query tokens.
+export function describePage(response, requestedUrl) {
+  const url = new URL(response.url || requestedUrl);
+  const info = { status: response.status || 0, host: url.host, redirected: (response.url || requestedUrl) !== requestedUrl };
+  if (!info.status) return { ...info, kind: transportError(response) };
+  if (!response.ok) return { ...info, kind: [401, 403, 429].includes(info.status) ? 'acceso-restringido' : 'http-error' };
+  if (!response.text) return { ...info, kind: 'cuerpo-vacio' };
+  const $ = cheerio.load(response.text);
+  const title = $('title').first().text().replace(/[^\p{L}\p{N} ._-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const restricted = /just a moment|attention required|access denied|checking your browser|acceso denegado/i.test(title)
+    || $('form#challenge-form, #cf-challenge-running, script[src*="/cdn-cgi/challenge-platform/"]').length > 0;
+  const parking = /domain for sale|domain parking|buy this domain|website is for sale/i.test(title);
+  const internal = new Set();
+  const prefixes = new Map();
+  let detailLinks = 0;
+  $('a[href]').each((_, el) => {
+    let link;
+    try { link = new URL($(el).attr('href'), url); } catch { return; }
+    if (link.origin !== url.origin || link.pathname === '/' || internal.has(link.pathname)) return;
+    internal.add(link.pathname);
+    const prefix = link.pathname.split('/')[1];
+    if (/^[a-z]{2,22}$/i.test(prefix)) prefixes.set(prefix, (prefixes.get(prefix) || 0) + 1);
+    if (/^\/(?:peliculas?|movies?|series?|tvshows?|tv)\/[^/]+\/?$/i.test(link.pathname)) detailLinks++;
+  });
+  const fields = [...new Set($('form input[name]').map((_, el) => $(el).attr('name')).get())]
+    .filter((name) => /^(s|q|search|query|keyword|keywords|buscar|term)$/i.test(name)).slice(0, 4);
   return {
-    status: verified.length ? 'HLS/MP4 verificado por HTTP' : 'Ningún enlace de la muestra pasó la verificación',
-    found: candidates.length,
-    verified: verified.length,
+    ...info, title, kind: restricted ? 'acceso-restringido' : parking ? 'dominio-aparcado' : 'html',
+    internal: internal.size, detailLinks, fields,
+    prefixes: [...prefixes].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([prefix, n]) => `${prefix}:${n}`),
+    players: $('iframe, video, [data-embed], [data-player], [data-iframe]').length,
   };
 }
 
-const summary = ['### Proveedores en vivo — Interstellar (2014)', '',
-  '| Proveedor | Resultado | Candidatos | Verificados (máx. 2) |', '| --- | --- | ---: | ---: |'];
-const reports = await Promise.all(providers.map(async ([name, base, resolve]) => {
+export async function probe(resolve, media, config) {
+  const trace = [];
+  const makeResult = (reason, found = 0, verified = 0) => ({ reason, found, verified, trace });
   try {
-    return await probe(base, resolve);
+    const result = await withBudget(16_000, async () => {
+      const candidates = await resolve(media, config, {
+        observe({ stage, response, requestedUrl, matched }) {
+          trace.push({ stage, matched, ...(response ? describePage(response, requestedUrl) : {}) });
+        },
+      });
+      return { candidates, timedOut: getRequestContext().signal.aborted };
+    });
+    const { candidates, timedOut } = result;
+    if (!candidates.length) {
+      const search = trace.filter((entry) => entry.stage === 'search');
+      const watch = trace.findLast(({ stage }) => stage === 'detail' || stage === 'episode');
+      if (timedOut) return makeResult('timeout-resolver');
+      if (trace.some(({ stage }) => stage === 'episode-missing')) return makeResult('episodio-no-identificado');
+      if (trace.some(({ stage }) => stage === 'episode-mismatch')) return makeResult('episodio-incorrecto');
+      if (watch) return makeResult(watch.kind === 'html' ? 'reproductor-sin-streams' : `ficha-${watch.kind}`);
+      if (search.some(({ kind }) => kind === 'acceso-restringido')) return makeResult('acceso-restringido');
+      if (search.some(({ kind }) => kind === 'dominio-aparcado')) return makeResult('dominio-aparcado');
+      if (search.some(({ kind }) => kind === 'html')) return makeResult('sin-coincidencia-en-busqueda');
+      return makeResult('busqueda-sin-respuesta-util');
+    }
+    const verified = await withBudget(10_000, () => verifyCandidatesParallel(candidates.slice(0, 3), {
+      timeoutMs: 3000, concurrency: 1,
+    }));
+    return makeResult(verified.length ? 'verificado' : 'enlaces-no-verificados', candidates.length, verified.length);
   } catch {
-    return { status: 'Error durante el diagnóstico', found: 0, verified: 0 };
+    return makeResult('error-de-diagnostico');
   }
-}));
-for (const [index, { status, found, verified }] of reports.entries()) {
-  const [name] = providers[index];
-  const message = `${name}: ${status} (${found} candidatos, ${verified} verificados)`;
-  console.log(verified || !process.env.GITHUB_ACTIONS ? message : `::warning::${message}`);
-  summary.push(`| ${name} | ${status} | ${found} | ${verified} |`);
 }
-summary.push('', 'Un bloqueo, un título ausente o un reproductor incompatible son resultados del diagnóstico, no fallos de las pruebas unitarias. No se descargan videos completos.');
-if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${summary.join('\n')}\n`);
+
+function compact(entry) {
+  if (!entry.host) return entry.stage;
+  const shape = entry.kind === 'html'
+    ? ` internos=${entry.internal} fichas=${entry.detailLinks} player=${entry.players} formas=${entry.fields.join(',') || '-'} rutas=${entry.prefixes.join(',') || '-'} titulo=${entry.title || '-'}`
+    : '';
+  return `${entry.stage} ${entry.host} ${entry.status || '-'} ${entry.kind}${entry.redirected ? ' redirigido' : ''}${entry.matched ? ' coincide' : ''}${shape}`;
+}
+
+function annotate(level, message) {
+  if (!process.env.GITHUB_ACTIONS) return console.log(message);
+  console.log(`::${level}::${message.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`);
+}
+
+async function main() {
+  const config = { ...getBaseConfig({}), providerTimeoutMs: 15_000 }; // No deployment secrets or overrides.
+  const providers = [
+    ['CineCalidad', resolveCineCalidadStreams],
+    ['PelisJuanita', resolvePelisJuanitaStreams],
+    ['LaMovie', resolveLaMovieStreams],
+  ];
+  const runs = await Promise.all(providers.map(async ([provider, resolver]) => {
+    const results = [];
+    for (const media of samples) {
+      results.push({ provider, media, ...(await probe(resolver, media, config)) });
+    }
+    return results;
+  }));
+  const summary = ['### Prueba de proveedores — película y episodio', '',
+    '| Proveedor | Muestra | Resultado | Candidatos | Verificados (máx. 3) |', '| --- | --- | --- | ---: | ---: |'];
+  for (const { provider, media, reason, found, verified, trace } of runs.flat()) {
+    const label = media.type === 'series' ? `${media.title} S${media.season}E${media.episode}` : `${media.title} (${media.year})`;
+    annotate(verified ? 'notice' : 'warning', `${provider} / ${label}: ${reason}, ${found} candidatos, ${verified} verificados. ${trace.map(compact).join(' ~ ')}`);
+    summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} |`);
+  }
+  // A provider is corroborated for this sample only if it serves at least one
+  // movie AND the exact episode. CI with fixtures is a separate workflow.
+  const failed = runs.filter((run) => !['movie', 'series'].every((type) => run.some((item) => item.media.type === type && item.verified > 0)));
+  if (failed.length) {
+    const line = `Sin cobertura de película y episodio verificada: ${failed.map((run) => run[0].provider).join(', ')}.`;
+    summary.push('', line);
+    annotate('error', line);
+    process.exitCode = 1;
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${summary.join('\n')}\n`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main();
+}

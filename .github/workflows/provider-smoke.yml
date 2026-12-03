@@ -7,6 +7,9 @@ on:
       - '.github/workflows/provider-smoke.yml'
       - 'scripts/smoke-providers.js'
       - 'src/providers/spanish-catalogs.js'
+      - 'src/utils/embeds.js'
+      - 'src/utils/http.js'
+      - 'src/utils/stream.js'
   workflow_dispatch:
 
 permissions:

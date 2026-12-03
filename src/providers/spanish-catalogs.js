@@ -73,7 +73,7 @@ function pickEpisode(html, pageUrl, { season, episode }) {
 }
 
 function catalogResolver(provider, baseKey, defaultBase) {
-  return async (media, config = {}) => {
+  return async (media, config = {}, { observe } = {}) => {
     if (!media || !['movie', 'series'].includes(media.type)) return [];
     if (media.type === 'series' && (!Number.isInteger(media.season) || media.season < 0 ||
       !Number.isInteger(media.episode) || media.episode < 1)) return [];
@@ -93,8 +93,8 @@ function catalogResolver(provider, baseKey, defaultBase) {
       for (const query of queries) {
         const url = `${base}${path}${encodeURIComponent(query)}`;
         const result = await load(url, `${base}/`, 3500);
-        if (!result.ok || !result.text) continue;
-        const detail = pickDetail(result.text, result.url || url, media);
+        const detail = result.ok && result.text ? pickDetail(result.text, result.url || url, media) : null;
+        observe?.({ stage: 'search', requestedUrl: url, response: result, matched: Boolean(detail) });
         if (detail && (!best || detail.score > best.score)) best = detail;
         if (best?.score >= (media.year ? 120 : 100)) break;
       }
@@ -103,18 +103,25 @@ function catalogResolver(provider, baseKey, defaultBase) {
     if (!best) return [];
 
     let watch = await load(best.url, best.referer, 5000);
+    observe?.({ stage: 'detail', requestedUrl: best.url, response: watch });
     if (!watch.ok || !watch.text) return [];
     let watchUrl = watch.url || best.url;
     if (media.type === 'series') {
       const episodeUrl = pickEpisode(watch.text, watchUrl, media);
-      if (!episodeUrl) return [];
+      if (!episodeUrl) {
+        observe?.({ stage: 'episode-missing' });
+        return [];
+      }
       watch = await load(episodeUrl, watchUrl, 5000);
+      observe?.({ stage: 'episode', requestedUrl: episodeUrl, response: watch });
       if (!watch.ok || !watch.text) return [];
       watchUrl = watch.url || episodeUrl;
       const finalPath = new URL(watchUrl).pathname;
-      if (!EPISODE_PATH.test(finalPath)) return [];
       const finalEpisode = episodeNumbers(finalPath);
-      if (finalEpisode && (finalEpisode[0] !== media.season || finalEpisode[1] !== media.episode)) return [];
+      if (!EPISODE_PATH.test(finalPath) || (finalEpisode && (finalEpisode[0] !== media.season || finalEpisode[1] !== media.episode))) {
+        observe?.({ stage: 'episode-mismatch' });
+        return [];
+      }
     }
     return resolvePageStreams(watch.text, watchUrl, {
       provider, referer: watchUrl, language: 'No identificado',
