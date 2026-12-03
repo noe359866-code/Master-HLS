@@ -57,6 +57,7 @@ const context = await browser.newContext({ serviceWorkers: 'block' });
 const page = await context.newPage();
 const observed = new Set();
 const jsonReports = [];
+let samplePlayer;
 function jsonShape(data) {
   const seen = new Set();
   function visit(value, path, depth) {
@@ -86,6 +87,12 @@ page.on('response', (response) => {
     const query = [...url.searchParams].map(([key, value]) => `${safe(key)}${/^(?:q|s|slug|type|kind|page|limit|season|episode|season_number|episode_number|id|tmdb_id)$/i.test(key) && /^[a-z0-9 -]{1,55}$/i.test(value) ? `=${value}` : ''}`).join(',');
     const task = response.json().then((data) => {
       const summary = [];
+      if (!samplePlayer && url.pathname.startsWith('/api/rest/v1/content/movie/') && typeof data.item?.player_url === 'string') {
+        try {
+          const player = new URL(data.item.player_url);
+          if (player.origin === 'https://videoapp.mov' && !player.username && !player.password) samplePlayer = player;
+        } catch { /* malformed player */ }
+      }
       function linkShape(value) {
         if (typeof value !== 'string' || !value) return typeof value;
         try {
@@ -155,6 +162,50 @@ try {
       else report(message);
     }
     console.log(`PelisJuanita navegador ${path} HTTP ${response?.status() || 0}: ${shape}; red=${[...observed].slice(0, 12).join(' | ') || '-'}`);
+  }
+  if (samplePlayer) {
+    const result = await fetchText(samplePlayer.href, { headers: { Referer: `${origin}/` }, timeoutMs: 7000, retries: 0 });
+    const $ = cheerio.load(result.text);
+    const hints = /\b(?:fetch|axios|atob|btoa|JSON\.parse|CryptoJS|videojs|jwplayer|Playerjs|iframe|postMessage|servers|sources|stream|token|playlist|m3u8|hls|embed|xhr|xmlhttprequest|hmac|aes|localStorage|sessionStorage)\b/gi;
+    const assets = [];
+    const shapes = $('script').map((_, el) => {
+      const src = $(el).attr('src');
+      const text = $(el).html() || '';
+      if (!src) return `${$(el).attr('type') || 'inline'}(${text.length},${[...new Set(text.match(hints) || [])].slice(0, 18).join(',')})`;
+      try {
+        const asset = new URL(src, samplePlayer);
+        if (asset.origin === samplePlayer.origin && !asset.username && !asset.password) assets.push(asset);
+        return `${asset.host}${asset.origin === samplePlayer.origin ? pathShape(asset) : ''}`;
+      } catch { return '-'; }
+    }).get();
+    const attrs = [...new Set($('iframe,video,source').toArray().flatMap((el) => Object.keys(el.attribs || {}).map((key) => `${el.tagName}.${safe(key)}`)))];
+    const routes = [...new Set(result.text.match(/\/api\/(?:[a-z0-9_-]+\/){0,3}[a-z0-9_-]+/gi) || [])];
+    report(`PelisJuanita videoapp HTTP ${result.status} bytes=${result.text.length}; scripts=${shapes.slice(0, 15).join(' | ')}; attrs=${attrs.join(',')}; rutas=${routes.slice(0, 15).join(',') || '-'}`);
+    for (const asset of [...new Map(assets.map((entry) => [entry.href, entry])).values()].slice(0, 3)) {
+      const js = await fetchText(asset.href, { headers: { Referer: samplePlayer.href }, timeoutMs: 5000, retries: 0, maxBytes: 1_500_000 });
+      const paths = [...new Set(js.text.match(/\/api\/(?:[a-z0-9_-]+\/){0,3}[a-z0-9_-]+/gi) || [])];
+      report(`PelisJuanita videoapp JS ${pathShape(asset)} HTTP ${js.status}; rutas=${paths.slice(0, 18).join(',') || '-'}; pistas=${[...new Set(js.text.match(hints) || [])].slice(0, 18).join(',')}`);
+    }
+    const playerContext = await browser.newContext({ serviceWorkers: 'block' });
+    try {
+      const embedded = await playerContext.newPage();
+      const log = new Set();
+      await playerContext.route('**/*', (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const type = request.resourceType();
+        if (log.size < 25 && ['fetch', 'xhr', 'script', 'document'].includes(type)) {
+          const path = type !== 'document' && url.origin === samplePlayer.origin ? pathShape(url) : '';
+          log.add(`${type} ${request.method()} ${url.host}${path} [${[...url.searchParams.keys()].map(safe).join(',') || '-'}]`);
+        }
+        return url.origin === samplePlayer.origin && ['GET', 'HEAD'].includes(request.method()) && !['image','media','font'].includes(type) ? route.continue() : route.abort();
+      });
+      await embedded.goto(samplePlayer.href, { referer: `${origin}/`, waitUntil: 'domcontentloaded', timeout: 9000 }).catch(() => {});
+      await embedded.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+      report(`PelisJuanita videoapp navegador: ${[...log].join(' | ') || '-'}`);
+    } finally {
+      await playerContext.close();
+    }
   }
 } finally {
   await browser.close();
