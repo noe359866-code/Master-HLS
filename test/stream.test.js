@@ -151,3 +151,33 @@ test('limitCandidates caps per provider and total while keeping sort order', () 
   const totalOnly = limitCandidates(list, { maxTotal: 3, maxPerProvider: 5 });
   assert.deepEqual(totalOnly.map((c) => c.url), ['a1', 'a2', 'a3']);
 });
+
+test('verifyCandidateStream times out on stalled playlists without poisoning the verification cache', { timeout: 4000 }, async (t) => {
+  let hits = 0;
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+    if (++hits === 1) res.write('#EXTM3U\n');
+    else res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\n1080.m3u8\n');
+  });
+  const port = await listen(server);
+  t.after(() => { server.close(); server.closeAllConnections(); });
+
+  const candidate = { url: `http://127.0.0.1:${port}/stall.m3u8`, format: 'hls' };
+  assert.equal(await verifyCandidateStream(candidate, 150), null);
+  const verified = await verifyCandidateStream(candidate, 1500);
+  assert.equal(verified.detectedHeight, 1080);
+  assert.equal(hits, 2);
+});
+
+test('torrent hashes, magnets and torrent files are neither verified nor exposed', async (t) => {
+  const outbound = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected network request'); });
+  for (const candidate of [
+    { format: 'torrent', infoHash: 'a'.repeat(40) },
+    { format: 'mp4', url: `magnet:?xt=urn:btih:${'a'.repeat(40)}` },
+    { format: 'mp4', url: 'https://fixture.test/movie.torrent' },
+  ]) {
+    assert.equal(await verifyCandidateStream(candidate), null);
+    assert.equal(toStremioStream(candidate), null);
+  }
+  assert.equal(outbound.mock.callCount(), 0);
+});

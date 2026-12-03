@@ -126,10 +126,10 @@ function retryAfterMs(res) {
 }
 
 /**
- * Fetch with timeout, bounded retries (honouring Retry-After), concurrency
- * limits and automatic cancellation from the active request budget.
+ * Fetch with a per-attempt timeout (including queue time). A consumer, when
+ * supplied, runs before the timer and concurrency slot are released.
  */
-export async function fetchWithTimeout(
+async function request(
   url,
   {
     method = 'GET',
@@ -139,77 +139,88 @@ export async function fetchWithTimeout(
     retries = 1,
     redirect = 'follow',
     signal = undefined,
-  } = {},
+  },
+  consume,
 ) {
   const ctx = getRequestContext();
-  const budgetSignal = signal || ctx?.signal;
+  const signals = [...new Set([signal, ctx?.signal].filter(Boolean))];
+  const remaining = () => (ctx?.deadlineAt == null ? Infinity : ctx.deadlineAt - Date.now());
+  const budgetAborted = () => signals.some((s) => s.aborted) || remaining() <= 0;
+  const abortError = () => new Error('Aborted (request budget exceeded)');
+  // Compose signals without requiring AbortSignal.any (Node >=20.3).
+  const budget = new AbortController();
+  const onBudgetAbort = () => budget.abort();
+  for (const s of signals) s.addEventListener('abort', onBudgetAbort, { once: true });
+
   const host = hostOf(url);
-  let lastErr = null;
+  let lastErr;
   const maxAttempts = Math.max(1, retries + 1);
-
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (budgetSignal?.aborted) {
-      stats.aborted++;
-      throw new Error('Aborted (request budget exceeded)');
-    }
-
-    if (attempt > 0) {
-      const backoff = Math.min(1500, 250 * 2 ** (attempt - 1));
-      await sleep(Math.max(backoff, lastErr?.retryAfterMs || 0), budgetSignal);
-    }
-
-    // Never wait longer than the remaining request budget.
-    const remaining = ctx?.deadlineAt ? ctx.deadlineAt - Date.now() : timeoutMs;
-    const effectiveTimeout = Math.max(300, Math.min(timeoutMs, remaining));
-
-    await acquire(host, budgetSignal);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), effectiveTimeout);
-    const onBudgetAbort = () => controller.abort();
-    if (budgetSignal?.aborted) controller.abort();
-    else budgetSignal?.addEventListener('abort', onBudgetAbort, { once: true });
-
-    try {
-      // The budget may have fired while we were queued for a slot.
-      if (controller.signal.aborted) {
-        stats.aborted++;
-        throw new Error('Aborted (request budget exceeded)');
-      }
-      stats.requests++;
-      const res = await fetch(url, {
-        method,
-        headers,
-        body,
-        redirect,
-        signal: controller.signal,
-      });
-
-      if (!res.ok && RETRYABLE_STATUSES.has(res.status) && attempt < maxAttempts - 1) {
-        await res.body?.cancel?.().catch(() => {});
-        const err = new Error(`HTTP ${res.status}`);
-        err.retryAfterMs = retryAfterMs(res);
-        lastErr = err;
+  try {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (budgetAborted()) throw abortError();
+      if (attempt > 0) {
+        const backoff = Math.min(1500, 250 * 2 ** (attempt - 1));
+        await sleep(Math.min(remaining(), Math.max(backoff, lastErr?.retryAfterMs || 0)), budget.signal);
+        if (budgetAborted()) throw abortError();
         stats.retries++;
-        continue;
       }
-      return res;
-    } catch (err) {
-      lastErr = err;
-      if (budgetSignal?.aborted) {
-        stats.aborted++;
-        throw new Error('Aborted (request budget exceeded)');
-      }
-      stats.retries++;
-      if (attempt >= maxAttempts - 1) break;
-    } finally {
-      clearTimeout(timer);
-      budgetSignal?.removeEventListener('abort', onBudgetAbort);
-      release(host);
-    }
-  }
 
+      const controller = new AbortController();
+      const timeout = new Error(`HTTP timeout (${timeoutMs}ms)`);
+      const timer = setTimeout(() => controller.abort(timeout), Math.min(timeoutMs, remaining()));
+      const onAbort = () => controller.abort(abortError());
+      budget.signal.addEventListener('abort', onAbort, { once: true });
+      let acquired = false;
+      try {
+        await acquire(host, controller.signal);
+        acquired = true;
+        controller.signal.throwIfAborted();
+        stats.requests++;
+        const res = await fetch(url, { method, headers, body, redirect, signal: controller.signal });
+
+        if (!res.ok && RETRYABLE_STATUSES.has(res.status) && attempt < maxAttempts - 1) {
+          await res.body?.cancel().catch(() => {});
+          lastErr = new Error(`HTTP ${res.status}`);
+          lastErr.retryAfterMs = retryAfterMs(res);
+        } else if (!consume) {
+          return res;
+        } else {
+          try {
+            return await consume(res);
+          } finally {
+            if (!res.body?.locked) await res.body?.cancel().catch(() => {});
+          }
+        }
+      } catch (err) {
+        if (budgetAborted()) throw abortError();
+        lastErr = controller.signal.aborted ? controller.signal.reason : err;
+      } finally {
+        clearTimeout(timer);
+        budget.signal.removeEventListener('abort', onAbort);
+        if (acquired) release(host);
+      }
+    }
+  } catch (err) {
+    if (budgetAborted()) {
+      stats.aborted++;
+      throw abortError();
+    }
+    throw err;
+  } finally {
+    for (const s of signals) s.removeEventListener('abort', onBudgetAbort);
+  }
   stats.failed++;
-  throw lastErr || new Error(`Fetch failed for ${url}`);
+  throw lastErr;
+}
+
+/** Return a raw response; the timeout only covers arrival of headers. */
+export function fetchWithTimeout(url, options = {}) {
+  return request(url, options);
+}
+
+/** Keep the HTTP budget active while reading a response. */
+export function withHttpResponse(url, options, consume) {
+  return request(url, options, consume);
 }
 
 function charsetFrom(contentType) {
@@ -220,44 +231,44 @@ function charsetFrom(contentType) {
   return cs;
 }
 
-/** Read at most maxBytes from a response body, then cancel the stream. */
-async function readBodyCapped(res, maxBytes) {
-  const reader = res.body?.getReader?.();
-  if (!reader) {
-    const text = await res.text();
-    return text.length > maxBytes ? text.slice(0, maxBytes) : text;
-  }
+/** Decode at most maxBytes from the body, then cancel any remaining data. */
+export async function readBodyCapped(res, maxBytes) {
+  const reader = res.body?.getReader();
+  if (!reader) return '';
 
-  const decoder = new TextDecoder(charsetFrom(res.headers.get('content-type')));
   let out = '';
-  let bytes = 0;
+  let remaining = maxBytes;
   try {
-    while (bytes < maxBytes) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      out += decoder.decode(value, { stream: true });
-      if (out.length >= maxBytes) break;
+    let decoder;
+    try {
+      decoder = new TextDecoder(charsetFrom(res.headers.get('content-type')));
+    } catch {
+      decoder = new TextDecoder();
     }
-    out += decoder.decode();
+    while (remaining > 0) {
+      const { done, value } = await reader.read();
+      if (done) return out + decoder.decode();
+      const chunk = value.subarray(0, remaining);
+      remaining -= chunk.byteLength;
+      out += decoder.decode(chunk, { stream: true });
+    }
+    // Don't emit a replacement character for a multibyte character cut by the cap.
+    return out;
   } finally {
     await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  return out.length > maxBytes ? out.slice(0, maxBytes) : out;
 }
 
-// In-flight dedupe: identical concurrent page/API reads share one request.
-const inFlight = new Map();
+// Only share reads with the same cancellation budget and identical options.
+const globalFlights = new Map();
+const contextualFlights = new WeakMap();
 
-function flightKey(url, { method = 'GET', headers = {}, body = '' } = {}) {
-  return [
-    method,
-    url,
-    headers.Referer || headers.referer || '',
-    headers.Cookie || headers.cookie || '',
-    headers.Accept || headers.accept || '',
-    typeof body === 'string' ? body : '',
-  ].join('|');
+function currentFlights() {
+  const ctx = getRequestContext();
+  if (!ctx) return globalFlights;
+  if (!contextualFlights.has(ctx)) contextualFlights.set(ctx, new Map());
+  return contextualFlights.get(ctx);
 }
 
 export async function fetchText(
@@ -273,39 +284,35 @@ export async function fetchText(
     dedupe = true,
   } = {},
 ) {
-  const key = flightKey(url, { method, headers, body });
-  if (dedupe && method === 'GET' && inFlight.has(key)) {
-    stats.deduped++;
-    const shared = await inFlight.get(key);
-    // If the shared request was cancelled by another caller's budget,
-    // retry independently instead of inheriting its failure.
-    if (shared.ok || !/abort/i.test(shared.error || '')) return shared;
-  }
-
-  const task = (async () => {
-    try {
-      const res = await fetchWithTimeout(url, { method, headers, body, timeoutMs, retries, redirect });
-      if (!res.ok) {
-        await res.body?.cancel?.().catch(() => {});
-        return { ok: false, status: res.status, url: res.url || url, text: '' };
+  let flights;
+  let key;
+  try {
+    if (dedupe && method.toUpperCase() === 'GET' && body == null) {
+      flights = currentFlights();
+      key = JSON.stringify([String(url), [...new Headers(headers)], timeoutMs, retries, maxBytes, redirect]);
+      const pending = flights.get(key);
+      if (pending) {
+        stats.deduped++;
+        return await pending;
       }
-      const text = await readBodyCapped(res, maxBytes);
-      return {
-        ok: true,
-        status: res.status,
-        url: res.url || url,
-        contentType: res.headers.get('content-type') || '',
-        text,
-      };
-    } catch (err) {
-      return { ok: false, status: 0, url, text: '', error: err?.message || String(err) };
-    } finally {
-      inFlight.delete(key);
     }
-  })();
 
-  if (dedupe && method === 'GET') inFlight.set(key, task);
-  return task;
+    const task = withHttpResponse(url, { method, headers, body, timeoutMs, retries, redirect }, async (res) => {
+      const result = { ok: res.ok, status: res.status, url: res.url || url, text: '' };
+      if (!res.ok) return result;
+      result.contentType = res.headers.get('content-type') || '';
+      result.text = await readBodyCapped(res, maxBytes);
+      return result;
+    });
+    if (key) flights.set(key, task);
+    try {
+      return await task;
+    } finally {
+      if (key) flights.delete(key);
+    }
+  } catch (err) {
+    return { ok: false, status: 0, url, text: '', error: err?.message || String(err) };
+  }
 }
 
 export async function fetchJson(
@@ -345,8 +352,8 @@ export function resolveUrl(baseUrl, raw) {
   if (!value) return null;
   if (/^(?:#|javascript:|data:|mailto:|about:|blob:)/i.test(value)) return null;
   try {
-    if (value.startsWith('//')) return `https:${value}`;
-    return new URL(value, baseUrl).toString();
+    const url = value.startsWith('//') ? new URL(`https:${value}`) : new URL(value, baseUrl);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
   } catch {
     return null;
   }

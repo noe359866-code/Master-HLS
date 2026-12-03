@@ -1,0 +1,67 @@
+name: Proveedores en vivo
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/provider-smoke.yml'
+      - 'scripts/smoke-providers.js'
+      - 'scripts/compare-lamovie.js'
+      - 'scripts/trace-lamovie-browser.js'
+      - 'scripts/trace-pelisjuanita.js'
+      - 'src/config.js'
+      - 'src/providers/spanish-catalogs.js'
+      - 'src/providers/pelisjuanita.js'
+      - 'src/providers/cuevana3.js'
+      - 'src/providers/lamovie.js'
+      - 'src/providers/videoapp.js'
+      - 'src/providers/frikiserie.js'
+      - 'src/extractors/hosts.js'
+      - 'src/utils/embeds.js'
+      - 'src/utils/http.js'
+      - 'src/utils/stream.js'
+  workflow_dispatch:
+    inputs:
+      inspect_frontends:
+        description: Inspeccionar las peticiones públicas de los frontends con Chromium
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: CineCalidad, PelisJuanita, LaMovie, VideoApp y FrikiSeries
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Comparar cliente público de LaMovie con LaMovieBot
+        if: inputs.inspect_frontends
+        run: node scripts/compare-lamovie.js
+      - name: Observar peticiones públicas de LaMovie desde Chromium
+        if: inputs.inspect_frontends
+        continue-on-error: true
+        run: |
+          export CHROME_PATH="$(command -v google-chrome)"
+          npm install --prefix "$RUNNER_TEMP/lamovie-browser" --no-package-lock --no-save playwright-core@1.59.1
+          node scripts/trace-lamovie-browser.js
+      - name: Inspeccionar el catálogo público de PelisJuanita
+        if: inputs.inspect_frontends
+        continue-on-error: true
+        run: |
+          export CHROME_PATH="$(command -v google-chrome)"
+          node scripts/trace-pelisjuanita.js
+      - name: Verificar capítulos exactos de FrikiSeries
+        run: node scripts/smoke-providers.js --frikiserie
+      - name: Verificar otros proveedores sin credenciales
+        if: success() || failure()
+        run: node scripts/smoke-providers.js --general

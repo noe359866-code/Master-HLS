@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { getCatalogManifest, parseCatalogExtra, resolveCatalog, resolveTmdbMeta } from './catalog.js';
@@ -8,7 +9,7 @@ import { mergeConfig, parseUserConfig } from './userconfig.js';
 import { getProviderMetrics, resolveAllStreams } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
 
-const ADDON_VERSION = '1.11.0';
+const { version: ADDON_VERSION } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const ASSETS_DIR = fileURLToPath(new URL('../public', import.meta.url));
 
 function getPublicBaseUrl(req, config) {
@@ -33,7 +34,11 @@ export function buildManifest(config, baseUrl = '') {
     config.enableAreaDocumental ? 'AreaDocumental' : null,
     config.enableDocumaniaTV ? 'DocumaniaTV' : null,
     config.enableMovienerds ? 'Movienerds' : null,
-    config.enableP2P ? 'P2P' : null,
+    config.enableCineCalidad ? 'CineCalidad' : null,
+    config.enablePelisJuanita ? 'PelisJuanita' : null,
+    config.enableLaMovie ? 'LaMovie' : null,
+    config.enableVideoApp ? 'VideoApp' : null,
+    config.enableFrikiSerie ? 'FrikiSeries' : null,
   ].filter(Boolean);
 
   const catalogsEnabled = Boolean(config.enableCatalogs && config.tmdbApiKey);
@@ -46,6 +51,9 @@ export function buildManifest(config, baseUrl = '') {
     ? 'Catálogo TMDB (plataformas, géneros, estrenos y en cines) con posters y metadatos, más streams directos HLS y MP4 en 🇲🇽 Latino, 🇪🇸 Castellano y 📝 audio original.'
     : `Streams directos HLS (.m3u8) y MP4 en 🇲🇽 Latino, 🇪 Castellano y 📝 audio original. ${activeProviders.length} fuentes integradas.`;
 
+  const origin = baseUrl.replace(/\/+$/, '');
+  const artwork = (filename) => `${origin}/assets/${filename}?v=${ADDON_VERSION}`;
+
   return {
     id: 'com.fanpelis.stremio',
     version: ADDON_VERSION,
@@ -55,8 +63,8 @@ export function buildManifest(config, baseUrl = '') {
     types,
     idPrefixes: ['tt', 'tmdb:'],
     catalogs,
-    ...(baseUrl
-      ? { logo: `${baseUrl}/assets/logo.png`, background: `${baseUrl}/assets/hero.jpg` }
+    ...(origin
+      ? { logo: artwork('logo-small.png'), background: artwork('hero.jpg') }
       : {}),
     behaviorHints: {
       configurable: true,
@@ -99,7 +107,7 @@ function renderLandingPage(req, config) {
     <div class="hero-inner">
       <div class="eyebrow">Stremio · Addon</div>
       <h1>Todo tu cine y series.<br>Un solo addon.</h1>
-      <p class="lead">Catálogos con posters al estilo de tus plataformas favoritas, streams directos HLS y MP4 en latino, castellano y audio original, y fuentes P2P solo en 1080p–4K con preferencia REMUX. Sin nombres de proveedores y sin proxy.</p>
+      <p class="lead">Catálogos con posters al estilo de tus plataformas favoritas, streams directos HLS y MP4 en latino, castellano y audio original. Sin nombres de proveedores y sin proxy.</p>
       <div class="row">
         <a class="btn btn-primary" href="/configure">Configurar mi addon</a>
         <a class="btn btn-glass" href="${escapeHtml(stremioUrl)}">▶ Instalar por defecto</a>
@@ -109,7 +117,6 @@ function renderLandingPage(req, config) {
       <div class="chips">
         <span class="chip ${hasTmdb ? '' : 'warn'}">${hasTmdb ? '✓ TMDB activo' : '⚠ Configura tu TMDB API Key'}</span>
         <span class="chip">✓ Catálogos TMDB</span>
-        <span class="chip">✓ P2P 1080p–4K · REMUX</span>
         <span class="chip">✓ HLS · MP4 directos</span>
         <span class="chip">🇲🇽 Latino · 🇪🇸 Castellano · 📝 Original</span>
       </div>
@@ -138,9 +145,8 @@ function renderLandingPage(req, config) {
         <p>Texto en español latino y disponibilidad de la región US por defecto; cada usuario elige idioma, región y filas en <a href="/configure">Configurar</a>.</p>
       </div>
       <div class="card">
-        <h2>P2P · solo 1080p a 4K</h2>
-        <p>Torrentio en español (latino + castellano) con preferencia <strong>REMUX &gt; BluRay &gt; WEB-DL</strong>, más MediaFusion y Comet opcionales. Filtro duro: nada de 720p, CAM ni resolución desconocida.</p>
-        <p>Etiquetas con chips de release: <code>🟣 4K · P2P</code> · <code>REMUX · DV · HDR10</code>. ¿Ya tienes tu Torrentio configurado? Pega tu URL y se usa tal cual.</p>
+        <h2>Resultados a tu medida</h2>
+        <p>Elige cuántos enlaces quieres ver por película o episodio, en total y por fuente, desde <a href="/configure">Configurar</a>.</p>
       </div>
       <div class="card">
         <h2>Streams directos, sin proxy</h2>
@@ -280,10 +286,6 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
   app.disable('x-powered-by');
   app.set('trust proxy', true);
 
-  // Brand assets (logo, hero background) generated for Fanpelis.
-  app.use('/assets', express.static(ASSETS_DIR, { maxAge: '1d', fallthrough: true }));
-  app.get('/favicon.ico', (req, res) => res.redirect(302, '/assets/logo-small.png'));
-
   // Stremio CORS headers on all routes
   app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -301,6 +303,10 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     }
     return next();
   });
+
+  // Brand assets (logo, hero background) generated for Fanpelis.
+  app.use('/assets', express.static(ASSETS_DIR, { maxAge: '1d', fallthrough: true }));
+  app.get('/favicon.ico', (req, res) => res.redirect(302, '/assets/logo-small.png'));
 
   app.get('/health', (req, res) => {
     res.json({
@@ -323,19 +329,11 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         areadocumental: baseConfig.enableAreaDocumental,
         documaniatv: baseConfig.enableDocumaniaTV,
         movienerds: baseConfig.enableMovienerds,
-        p2p: baseConfig.enableP2P,
-      },
-      p2p: {
-        enabled: baseConfig.enableP2P,
-        minQuality: `${baseConfig.p2pMinQuality || 1080}p`,
-        maxQuality: '2160p (4K)',
-        language: baseConfig.p2pLanguage || 'es',
-        profile: baseConfig.p2pProfile || 'prefer',
-        spanishOnly: Boolean(baseConfig.p2pSpanishOnly),
-        torrentio: baseConfig.p2pTorrentio !== false,
-        torrentioCustomConfig: Boolean(baseConfig.torrentioConfigUrl),
-        mediafusion: Boolean(baseConfig.mediafusionUrl),
-        comet: Boolean(baseConfig.cometUrl),
+        cinecalidad: baseConfig.enableCineCalidad,
+        pelisjuanita: baseConfig.enablePelisJuanita,
+        lamovie: baseConfig.enableLaMovie,
+        videoapp: baseConfig.enableVideoApp,
+        frikiserie: baseConfig.enableFrikiSerie,
       },
       limits: {
         maxStreams: baseConfig.maxStreams,
@@ -379,6 +377,10 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       renderConfigurePage({
         baseUrl: getPublicBaseUrl(req, baseConfig),
         initial: req.userConfig || null,
+        playbackDefaults: {
+          maxStreams: baseConfig.maxStreams ?? 15,
+          maxStreamsPerProvider: baseConfig.maxStreamsPerProvider ?? 5,
+        },
         hasServerTmdb: Boolean(baseConfig.tmdbApiKey),
         version: ADDON_VERSION,
       }),

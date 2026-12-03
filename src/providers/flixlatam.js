@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import { extractMediaUrlsFromText, extractStreamsFromEmbed } from '../extractors/hosts.js';
 import { resolveEmbed69Html } from '../utils/crypto.js';
+import { buildTitleQueries } from '../utils/embeds.js';
 import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
 
 function normalizeAscii(str) {
@@ -117,13 +118,12 @@ async function resolveFromPlayerHtml(html, pageUrl, timeoutMs) {
 }
 
 async function searchFlixLatamSlugUrl(baseUrl, meta, timeoutMs) {
-  const titles = Array.isArray(meta?.titles) ? meta.titles : [];
-  if (titles.length === 0) return null;
-
+  const queries = buildTitleQueries(meta, 2);
   const targetPath = meta.type === 'series' ? '/serie/' : '/pelicula/';
-  const queries = titles.slice(0, 2);
 
   for (const q of queries) {
+    const normQuery = normalizeAscii(q);
+    if (!normQuery) continue;
     const searchUrls = [
       `${baseUrl}/?s=${encodeURIComponent(q)}`,
       `${baseUrl}/${meta.type === 'series' ? 'series' : 'peliculas'}?q=${encodeURIComponent(q)}`,
@@ -137,18 +137,21 @@ async function searchFlixLatamSlugUrl(baseUrl, meta, timeoutMs) {
       });
       if (!res.ok || !res.text) continue;
 
+      const searchPage = new URL(res.url || searchUrl);
       const $ = cheerio.load(res.text);
-      const normQuery = normalizeAscii(q);
       let bestUrl = null;
       let bestScore = 0;
 
       $(`a[href*="${targetPath}"]`).each((_, el) => {
         const href = $(el).attr('href');
-        const resolved = resolveUrl(baseUrl, href);
-        if (!resolved || /\/temporada\/|\/capitulo\//i.test(resolved)) return;
+        const resolved = resolveUrl(searchPage, href);
+        if (!resolved) return;
+        const itemUrl = new URL(resolved);
+        if (itemUrl.origin !== searchPage.origin || !itemUrl.pathname.startsWith(targetPath)) return;
+        if (!/^[^/]+\/?$/.test(itemUrl.pathname.slice(targetPath.length))) return;
 
         const imgAlt = $(el).find('img').attr('alt') || '';
-        const rawTitle = ($(el).text() || imgAlt).replace(/^Ver\s+|\s+online$/gi, '').trim();
+        const rawTitle = ($(el).text().trim() || imgAlt.trim()).replace(/^Ver\s+|\s+online$/gi, '').trim();
         const normItem = normalizeAscii(rawTitle);
         if (!normItem) return;
 
@@ -171,8 +174,24 @@ async function searchFlixLatamSlugUrl(baseUrl, meta, timeoutMs) {
   return null;
 }
 
-export async function resolveFlixLatamStreams(meta, config) {
-  const baseUrl = config.flixlatamBaseUrl || 'https://flixlatam.com';
+function findMatchingVidPath(html, media) {
+  for (const match of html.matchAll(/(\/vidurl\/(tt\d{5,12})(?:-(\d+)x(\d+))?)(?=[/?#\s"'<>]|$)/gi)) {
+    const [, path, imdbId, season, episode] = match;
+    if (media.imdbId && imdbId.toLowerCase() !== media.imdbId.toLowerCase()) continue;
+    if (media.type === 'series') {
+      if (Number(season) !== media.season || Number(episode) !== media.episode) continue;
+    } else if (season !== undefined) {
+      continue;
+    }
+    return `${path}/`;
+  }
+  return null;
+}
+
+export async function resolveFlixLatamStreams(meta, config = {}) {
+  const baseUrl = String(config.flixlatamBaseUrl || 'https://flixlatam.com').replace(/\/+$/, '');
+  if (meta.type === 'series' && (!Number.isInteger(meta.season) || meta.season < 0 ||
+    !Number.isInteger(meta.episode) || meta.episode < 1)) return [];
   const timeoutMs = Math.min(config.providerTimeoutMs || 15_000, 12_000);
 
   // 1. Direct /vidurl/{imdbId}/ and embed69 fallback
@@ -191,33 +210,34 @@ export async function resolveFlixLatamStreams(meta, config) {
   const pageUrl = await searchFlixLatamSlugUrl(baseUrl, meta, timeoutMs);
   if (!pageUrl) return [];
 
-  let targetPageUrl = pageUrl;
-  if (meta.type === 'series' && Number.isInteger(meta.season) && Number.isInteger(meta.episode)) {
-    const slugMatch = pageUrl.match(/\/serie\/([^/?#]+)/);
-    if (slugMatch) {
-      targetPageUrl = `${baseUrl}/serie/${slugMatch[1]}/temporada/${meta.season}/capitulo/${meta.episode}`;
-    }
+  const targetPage = new URL(pageUrl);
+  if (meta.type === 'series') {
+    targetPage.pathname = `${targetPage.pathname.replace(/\/+$/, '')}/temporada/${meta.season}/capitulo/${meta.episode}`;
+    targetPage.search = '';
+    targetPage.hash = '';
   }
+  const targetPageUrl = targetPage.href;
 
   const pageRes = await fetchText(targetPageUrl, {
-    headers: buildBrowserHeaders({ Referer: `${baseUrl}/` }),
+    headers: buildBrowserHeaders({ Referer: pageUrl }),
     timeoutMs: Math.min(timeoutMs, 8000),
   });
   if (!pageRes.ok || !pageRes.text) return [];
 
-  // Look for /vidurl/... inside detail page
-  const vidMatch = pageRes.text.match(/\/vidurl\/(tt\d{6,10}(?:-\d+x\d+)?)\/?/i);
-  if (vidMatch) {
-    const vidUrl = `${baseUrl}/vidurl/${vidMatch[1]}/`;
+  const finalPage = pageRes.url || targetPageUrl;
+  // A detail page can contain links to other episodes or related titles.
+  const vidPath = findMatchingVidPath(pageRes.text, meta);
+  if (vidPath) {
+    const vidUrl = new URL(vidPath, finalPage).href;
     const vidRes = await fetchText(vidUrl, {
-      headers: buildBrowserHeaders({ Referer: targetPageUrl }),
+      headers: buildBrowserHeaders({ Referer: finalPage }),
       timeoutMs: Math.min(timeoutMs, 8000),
     });
     if (vidRes.ok && vidRes.text) {
-      const streams = await resolveFromPlayerHtml(vidRes.text, vidUrl, timeoutMs);
+      const streams = await resolveFromPlayerHtml(vidRes.text, vidRes.url || vidUrl, timeoutMs);
       if (streams.length > 0) return streams;
     }
   }
 
-  return resolveFromPlayerHtml(pageRes.text, targetPageUrl, timeoutMs);
+  return resolveFromPlayerHtml(pageRes.text, finalPage, timeoutMs);
 }

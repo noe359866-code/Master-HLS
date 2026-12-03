@@ -1,0 +1,141 @@
+import * as cheerio from 'cheerio';
+import { buildTitleQueries, resolvePageStreams, scoreTitle } from '../utils/embeds.js';
+import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
+
+// These adapters use public, server-rendered catalog and player pages. No
+// private API endpoints or provider-specific player protocols are assumed.
+const DETAIL_PATH = /^\/(peliculas?|movies?|series?|tvshows?|tv)\/([^/]+)\/?$/i;
+const EPISODE_PATH = /\/(?:episodios?|capitulos?|episodes?)\/|\/(?:episodio|capitulo|episode)-/i;
+
+function catalogLink(page, raw) {
+  const href = resolveUrl(page.href, raw);
+  if (!href) return null;
+  const url = new URL(href);
+  if (url.origin !== page.origin || url.username || url.password) return null;
+  url.hash = '';
+  return url;
+}
+
+function pickDetail(html, pageUrl, media, { detailPath, matchSlug }) {
+  const page = new URL(pageUrl);
+  const $ = cheerio.load(html);
+  let best = null;
+  $('a[href]').each((_, el) => {
+    const anchor = $(el);
+    const url = catalogLink(page, anchor.attr('href'));
+    const path = url?.pathname.match(detailPath);
+    if (!path) return;
+    const type = /^(?:ver-)?(?:pelicula|movie)/i.test(path[1]) ? 'movie' : 'series';
+    if (type !== media.type) return;
+
+    const card = anchor.closest('article, .item, .result-item, .search-result, li');
+    const rawTitle = anchor.find('h1, h2, h3, h4, h5, h6, .title, .entry-title').first().text().trim()
+      || anchor.attr('title')?.trim() || anchor.find('img[alt]').first().attr('alt')?.trim() || anchor.text().trim();
+    const title = rawTitle
+      .replace(/^ver\s+/i, '').replace(/\s+online$/i, '').replace(/\s+\(?(?:19|20)\d{2}\)?$/i, '').trim();
+    // Some catalog links wrap the entire card, including the synopsis, so
+    // their anchor text is not a usable title. Restrict the slug fallback to
+    // providers with observed title-only permalinks.
+    const slugTitle = matchSlug ? path[2].replace(/-(?:19|20)\d{2}$/, '').replace(/-/g, ' ') : '';
+    const similarity = Math.max(scoreTitle(title, media), scoreTitle(slugTitle, media));
+    if (similarity < 66) return;
+    const year = (rawTitle.match(/\s+\(?((?:19|20)\d{2})\)?(?:\s+online)?$/i)
+      || card.find('[itemprop="datePublished"], time, .year, .release').first().text().match(/\b((?:19|20)\d{2})\b/)
+      || path[2].match(/-((?:19|20)\d{2})$/))?.[1];
+    const difference = media.year && year ? Math.abs(Number(year) - Number(media.year)) : null;
+    if (difference !== null && difference > 1) return;
+    const score = similarity + (difference === 0 ? 20 : difference === 1 ? -5 : 0);
+    if (!best || score > best.score) best = { url: url.href, referer: page.href, score };
+  });
+  return best;
+}
+
+function episodeNumbers(path) {
+  const match = path.match(/(?:[/-])(?:temporada|season)[/-](\d+)[/-](?:episodio|capitulo|episode)[/-](\d+)(?=[/-]|$)/i)
+    || path.match(/(?:[/-])s(\d+)e(\d+)(?=[/-]|$)/i)
+    || path.match(/(?:[/-])(\d+)x(\d+)(?=[/-]|$)/i);
+  return match ? [Number(match[1]), Number(match[2])] : null;
+}
+
+function pickEpisode(html, pageUrl, { season, episode }) {
+  const page = new URL(pageUrl);
+  const $ = cheerio.load(html);
+  let best = null;
+  $('a[href]').each((_, el) => {
+    const anchor = $(el);
+    const url = catalogLink(page, anchor.attr('href'));
+    if (!url || !EPISODE_PATH.test(url.pathname)) return;
+    const fromPath = episodeNumbers(url.pathname);
+    const numbers = anchor.closest('li').find('.numerando').first().text().trim();
+    const fromLabel = numbers.match(/^(\d+)\s*[-x]\s*(\d+)$/i);
+    if (fromPath && (fromPath[0] !== season || fromPath[1] !== episode)) return;
+    if (fromLabel && (Number(fromLabel[1]) !== season || Number(fromLabel[2]) !== episode)) return;
+    const score = fromPath ? 2 : fromLabel ? 1 : 0;
+    if (score && (!best || score > best.score)) best = { url: url.href, score };
+  });
+  return best?.url || null;
+}
+
+function catalogResolver(provider, baseKey, defaultBase, { detailPath = DETAIL_PATH, matchSlug = false } = {}) {
+  return async (media, config = {}, { observe } = {}) => {
+    if (!media || !['movie', 'series'].includes(media.type)) return [];
+    if (media.type === 'series' && (!Number.isInteger(media.season) || media.season < 0 ||
+      !Number.isInteger(media.episode) || media.episode < 1)) return [];
+    const queries = buildTitleQueries(media, 2).filter((q) => !/^(?:tt\d+|tmdb\s*\d+)$/i.test(q));
+    if (!queries.length) return [];
+
+    const base = String(config[baseKey] || defaultBase).replace(/\/+$/, '');
+    const budget = config.providerTimeoutMs || 15_000;
+    const load = (url, referer, maximum) => fetchText(url, {
+      headers: buildBrowserHeaders({ Referer: referer }), timeoutMs: Math.min(budget, maximum), retries: 0,
+    });
+
+    let best = null;
+    // Try the HTML search convention, then a common /buscar fallback only
+    // when neither localized title found a matching card.
+    for (const path of ['/?s=', '/buscar?q=']) {
+      for (const query of queries) {
+        const url = `${base}${path}${encodeURIComponent(query)}`;
+        const result = await load(url, `${base}/`, 3500);
+        const detail = result.ok && result.text ? pickDetail(result.text, result.url || url, media, { detailPath, matchSlug }) : null;
+        observe?.({ stage: 'search', requestedUrl: url, response: result, matched: Boolean(detail) });
+        if (detail && (!best || detail.score > best.score)) best = detail;
+        if (best?.score >= (media.year ? 120 : 100)) break;
+      }
+      if (best) break;
+    }
+    if (!best) return [];
+
+    let watch = await load(best.url, best.referer, 5000);
+    observe?.({ stage: 'detail', requestedUrl: best.url, response: watch });
+    if (!watch.ok || !watch.text) return [];
+    let watchUrl = watch.url || best.url;
+    if (media.type === 'series') {
+      const episodeUrl = pickEpisode(watch.text, watchUrl, media);
+      if (!episodeUrl) {
+        observe?.({ stage: 'episode-missing' });
+        return [];
+      }
+      watch = await load(episodeUrl, watchUrl, 5000);
+      observe?.({ stage: 'episode', requestedUrl: episodeUrl, response: watch });
+      if (!watch.ok || !watch.text) return [];
+      watchUrl = watch.url || episodeUrl;
+      const finalPath = new URL(watchUrl).pathname;
+      const finalEpisode = episodeNumbers(finalPath);
+      if (!EPISODE_PATH.test(finalPath) || (finalEpisode && (finalEpisode[0] !== media.season || finalEpisode[1] !== media.episode))) {
+        observe?.({ stage: 'episode-mismatch' });
+        return [];
+      }
+    }
+    return resolvePageStreams(watch.text, watchUrl, {
+      provider, referer: watchUrl, language: 'No identificado',
+      timeoutMs: Math.min(budget, 6000), maxEmbeds: 5, scanSameOrigin: false,
+    });
+  };
+}
+
+export const resolveCineCalidadStreams = catalogResolver('CineCalidad', 'cinecalidadBaseUrl', 'https://www.cinecalidad.am', {
+  detailPath: /^\/(ver-pelicula|peliculas?|movies?|series?)\/([^/]+)\/?$/i,
+  matchSlug: true,
+});
+export const resolveLaMovieHtmlStreams = catalogResolver('LaMovie', 'lamovieBaseUrl', 'https://lamovie.org');

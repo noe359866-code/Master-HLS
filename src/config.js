@@ -60,20 +60,11 @@ export function getBaseConfig(env = process.env) {
     enableAreaDocumental: envBool(env.ENABLE_AREADOCUMENTAL, true),
     enableDocumaniaTV: envBool(env.ENABLE_DOCUMANIATV, true),
     enableMovienerds: envBool(env.ENABLE_MOVIENERDS, true),
-    // P2P (torrent) sources, hard-gated to 1080p–4K in src/providers/p2p.js.
-    enableP2P: envBool(env.ENABLE_P2P, true),
-    p2pMinQuality: Math.max(1080, envInt(env.P2P_MIN_QUALITY, 1080, 1080)),
-    p2pTorrentio: envBool(env.P2P_TORRENTIO, true),
-    torrentioBaseUrl: normalizeOrigin(env.TORRENTIO_BASE_URL, 'https://torrentio.strem.fun'),
-    // Spanish priority by default (Torrentio language=spanish,latino) and
-    // REMUX/BluRay preference at equal resolution. 'es'|'lat'|'cast'|'en'|'all'.
-    p2pLanguage: ['es', 'lat', 'cast', 'en', 'all'].includes(env.P2P_LANGUAGE) ? env.P2P_LANGUAGE : 'es',
-    p2pProfile: ['all', 'prefer', 'remux'].includes(env.P2P_PROFILE) ? env.P2P_PROFILE : 'prefer',
-    p2pSpanishOnly: envBool(env.P2P_SPANISH_ONLY, false),
-    // Optional: the user's own already-configured Torrentio URL (used verbatim).
-    torrentioConfigUrl: String(env.TORRENTIO_CONFIG_URL || '').trim(),
-    mediafusionUrl: String(env.MEDIAFUSION_URL || '').trim(),
-    cometUrl: String(env.COMET_URL || '').trim(),
+    enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, true),
+    enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
+    enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),
+    enableVideoApp: envBool(env.ENABLE_VIDEOAPP, true),
+    enableFrikiSerie: envBool(env.ENABLE_FRIKISERIE, true),
     flixlatamBaseUrl: normalizeOrigin(env.FLIXLATAM_BASE_URL, 'https://flixlatam.com'),
     unlimplayBaseUrl: normalizeOrigin(env.UNLIMPLAY_BASE_URL, 'https://unlimplay.com'),
     pelis182BaseUrl: normalizeOrigin(env.PELIS182_BASE_URL, 'https://pelis182.net'),
@@ -88,6 +79,12 @@ export function getBaseConfig(env = process.env) {
     areadocumentalBaseUrl: normalizeOrigin(env.AREADOCUMENTAL_BASE_URL, 'https://www.area-documental.com'),
     documaniatvBaseUrl: normalizeOrigin(env.DOCUMANIATV_BASE_URL, 'https://www.documaniatv.com'),
     movienerdsBaseUrl: normalizeOrigin(env.MOVIENERDS_BASE_URL, 'https://movienerds.site'),
+    cinecalidadBaseUrl: normalizeOrigin(env.CINECALIDAD_BASE_URL, 'https://www.cinecalidad.am'),
+    pelisjuanitaBaseUrl: normalizeOrigin(env.PELISJUANITA_BASE_URL, 'https://pelisjuanita.org'),
+    frikiserieBaseUrl: normalizeOrigin(env.FRIKISERIE_BASE_URL, 'https://www.frikiserie.com'),
+    videoappBaseUrl: normalizeOrigin(env.VIDEOAPP_BASE_URL, 'https://videoapp.zip'),
+    lamovieBaseUrl: normalizeOrigin(env.LAMOVIE_BASE_URL, 'https://lamovie.org'),
+    lamovieApiUrl: normalizeOrigin(env.LAMOVIE_API_URL, ''),
   };
 }
 

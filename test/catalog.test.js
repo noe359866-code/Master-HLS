@@ -4,6 +4,7 @@ import test, { beforeEach } from 'node:test';
 import {
   clearCatalogCaches,
   getCatalogManifest,
+  getCatalogOptions,
   parseCatalogExtra,
   resolveCatalog,
   resolveTmdbMeta,
@@ -51,6 +52,26 @@ test('getCatalogManifest exposes platform/genre/release catalogs per type', () =
   assert.equal(c[0].pageSize, 20);
 });
 
+test('catalogs follow editorial order for both types without changing their IDs', () => {
+  const movies = [
+    ['estrenos', 'Estrenos'], ['en-cines', 'En cines'], ['tendencia', 'Tendencias'], ['populares', 'Populares'],
+    ['apple', 'Apple TV+'], ['crunchyroll', 'Crunchyroll'], ['disney', 'Disney+'], ['max', 'Max'],
+    ['netflix', 'Netflix'], ['paramount', 'Paramount+'], ['prime', 'Prime Video'],
+    ['accion', 'Acción'], ['drama', 'Drama'], ['buscar', 'Buscar'],
+  ];
+  const manifest = getCatalogManifest();
+  const pairs = (type) => manifest.filter((entry) => entry.type === type).map(({ id, name }) => [id, name]);
+  assert.deepEqual(pairs('movie'), movies.map(([key, name]) => [`mh-${key}`, name]));
+  assert.deepEqual(pairs('series'), movies.filter(([key]) => key !== 'en-cines')
+    .map(([key, name]) => [`mh-${key}`, key === 'accion' ? 'Acción y aventura' : name]));
+  const groups = getCatalogOptions();
+  assert.deepEqual(groups.map(({ label }) => label), ['Descubrir', 'Plataformas', 'Géneros', 'Búsqueda']);
+  assert.deepEqual(groups.flatMap(({ items }) => items.map(({ key }) => key)), movies.map(([key]) => key));
+  const essentials = groups.flatMap(({ items }) => items.filter((item) => item.essential).map(({ key }) => key));
+  assert.deepEqual(getCatalogManifest({ catalogKeys: essentials, catalogTypes: ['series'] }).map(({ id }) => id), ['mh-estrenos', 'mh-tendencia', 'mh-buscar']);
+  assert.deepEqual(getCatalogManifest({ catalogKeys: ['buscar', 'drama', 'netflix'] }).filter(({ type }) => type === 'movie').map(({ id }) => id), ['mh-netflix', 'mh-drama', 'mh-buscar']);
+});
+
 test('parseCatalogExtra decodes skip and search', () => {
   assert.deepEqual(parseCatalogExtra('skip=20&search=matrix%20reload'), { skip: '20', search: 'matrix reload' });
   assert.deepEqual(parseCatalogExtra(''), {});
@@ -73,6 +94,16 @@ test('resolveCatalog Netflix uses the correct US watch-provider query', async (t
   assert.equal(q.watch_region, 'US');
   assert.equal(q.with_watch_monetization_types, 'flatrate');
   assert.equal(q.language, 'es-MX');
+});
+
+test('catalog pages keep upstream ranking and show each valid title once', async (t) => {
+  const { base } = await startTmdb(t, () => ({ results: [
+    { ...MOVIE_ITEM, title: ' Fight Club ' }, { ...MOVIE_ITEM, title: 'Duplicado' },
+    { ...MOVIE_ITEM, id: 2, adult: true }, { id: 3, title: '   ' }, null,
+    { id: 4, title: ' ', original_title: 'Título original' },
+  ] }));
+  const { metas } = await resolveCatalog({ type: 'movie', id: 'mh-populares' }, cfg(base));
+  assert.deepEqual(metas.map(({ id, name }) => [id, name]), [['tmdb:550', 'Fight Club'], ['tmdb:4', 'Título original']]);
 });
 
 test('resolveCatalog Acción filters by genre 28 and Drama by 18', async (t) => {

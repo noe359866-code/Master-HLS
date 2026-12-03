@@ -146,19 +146,22 @@ function detailMatchesMedia(detail, kind, media) {
   return true;
 }
 
-function selectHlsCandidates(streamData, fallbackStreamUrl) {
-  const blocked = new Set(
+function blockedStreamUrls(streamData) {
+  return new Set(
     (Array.isArray(streamData?.videos?.hls_status) ? streamData.videos.hls_status : [])
       .filter((e) => /bloquead|forbidden|error|expir|\b[45]\d{2}\b/i.test(e?.status || ''))
       .map((e) => e.url),
   );
+}
+
+function selectHlsCandidates(streamData, fallbackStreamUrl, blocked) {
   const freshHls = (Array.isArray(streamData?.videos?.hls) ? streamData.videos.hls : [])
     .filter((u) => classifyMediaUrl(u) && !blocked.has(u));
   if (freshHls.length > 0) return [...new Set(freshHls)];
 
   const qualities = Array.isArray(streamData?.qualities) ? streamData.qualities.map((q) => q?.url) : [];
-  const all = [fallbackStreamUrl, ...qualities].filter((u) => classifyMediaUrl(u));
-  return [...new Set(all)].sort((a, b) => Number(blocked.has(a)) - Number(blocked.has(b)));
+  const all = [fallbackStreamUrl, ...qualities].filter((u) => classifyMediaUrl(u) && !blocked.has(u));
+  return [...new Set(all)];
 }
 
 export async function resolveSpinFlixStreams(media, config = {}) {
@@ -240,7 +243,9 @@ export async function resolveSpinFlixStreams(media, config = {}) {
         timeoutMs: 6000,
         retries: 0,
       });
-      const hlsList = selectHlsCandidates(suRes.ok ? suRes.data : null, streamUrl);
+      const streamData = suRes.ok ? suRes.data : null;
+      const blocked = blockedStreamUrls(streamData);
+      const hlsList = selectHlsCandidates(streamData, streamUrl, blocked);
       for (const u of hlsList.slice(0, 2)) {
         const fmt = classifyMediaUrl(u);
         if (fmt) {
@@ -262,7 +267,7 @@ export async function resolveSpinFlixStreams(media, config = {}) {
           language: lang,
           timeoutMs: 7000,
         });
-        resolvedHere = extracted.map((s) => ({
+        resolvedHere = extracted.filter((s) => !blocked.has(s.url)).map((s) => ({
           ...s,
           provider: 'SpinFlix',
           language: s.language || lang,

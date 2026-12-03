@@ -1,5 +1,5 @@
 import { TtlCache } from './cache.js';
-import { DEFAULT_USER_AGENT, fetchWithTimeout } from './http.js';
+import { DEFAULT_USER_AGENT, fetchText, fetchWithTimeout, readBodyCapped, withHttpResponse } from './http.js';
 
 const BLACKLIST_PATTERNS = [
   /test-videos\.co\.uk/i,
@@ -39,7 +39,7 @@ export function classifyMediaUrl(url, declaredType = '') {
   }
 
   // Explicitly reject non-stream extensions
-  if (/\.(?:html?|php|js|css|jpe?g|png|gif|webp|svg|vtt|srt|ass|zip|rar|mkv|avi|flv|wmv|ts|m4s)$/i.test(pathname)) {
+  if (/\.(?:html?|php|js|css|jpe?g|png|gif|webp|svg|vtt|srt|ass|zip|rar|torrent|mkv|avi|flv|wmv|ts|m4s)$/i.test(pathname)) {
     // Exception: streamtape get_video?id=...&stream=1 is MP4 even if no extension, and php endpoints are rejected unless explicitly streamtape
     if (!/streamtape\.[^/]+\/get_video/i.test(trimmed)) {
       return null;
@@ -178,13 +178,7 @@ function looksLikeHtml(snippet) {
  * Returns the candidate enriched with finalUrl / detectedHeight / videoSize.
  */
 export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypassCache = false } = {}) {
-  // Torrent candidates are played by Stremio's own engine: there is no URL to
-  // probe. Their validity is the infoHash itself (already hard-filtered 1080p+).
-  if (candidate?.format === 'torrent' && candidate.infoHash) {
-    return { ...candidate, verified: true };
-  }
-  if (!candidate || !candidate.url) return null;
-  const kind = candidate.format || classifyMediaUrl(candidate.url, candidate.declaredType);
+  const kind = classifyMediaUrl(candidate?.url, candidate?.format || candidate?.declaredType);
   if (!kind) return null;
 
   const cacheKey = verifyCacheKey(candidate);
@@ -208,34 +202,11 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
 
   try {
     if (kind === 'hls') {
-      const res = await fetchWithTimeout(candidate.url, {
-        method: 'GET',
-        headers,
-        timeoutMs,
-        retries: 0,
-      });
-      if (!res.ok) {
-        await res.body?.cancel?.().catch(() => {});
-        return markDead();
-      }
-      const reader = res.body?.getReader?.();
-      let snippet = '';
-      if (reader) {
-        const decoder = new TextDecoder();
-        while (snippet.length < 8192) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          snippet += decoder.decode(value, { stream: true });
-          if (snippet.includes('#EXTM3U') && snippet.length >= 1024) break;
-        }
-        await reader.cancel().catch(() => {});
-      } else {
-        snippet = (await res.text()).slice(0, 8192);
-      }
+      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 8192 });
+      if (!res.ok) return res.status === 0 ? null : markDead();
+      if (!/^#EXTM3U(?:\r?\n|$)/.test(res.text)) return markDead();
 
-      if (!snippet.includes('#EXTM3U')) return markDead();
-
-      const maxH = parseMaxHeightFromM3u8(snippet);
+      const maxH = parseMaxHeightFromM3u8(res.text);
       const facts = {
         finalUrl: res.url || candidate.url,
         detectedHeight: maxH || candidate.detectedHeight || 0,
@@ -252,16 +223,17 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
       retries: 0,
     });
 
-    let usedGet = false;
-    if (res.status === 403 || res.status === 405 || res.status === 501) {
-      await res.body?.cancel?.().catch(() => {});
-      usedGet = true;
-      res = await fetchWithTimeout(candidate.url, {
-        method: 'GET',
+    if ([403, 405, 501].includes(res.status)) {
+      const probe = await withHttpResponse(candidate.url, {
         headers: { ...headers, Range: 'bytes=0-1023' },
         timeoutMs,
         retries: 0,
-      });
+      }, async (response) => ({
+        response,
+        snippet: response.ok ? await readBodyCapped(response, 512) : '',
+      }));
+      if (looksLikeHtml(probe.snippet)) return markDead();
+      res = probe.response;
     }
 
     const okStatus = res.status === 200 || res.status === 206;
@@ -271,21 +243,6 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
     const rangeTotal = (res.headers.get('content-range') || '').match(/\/(\d+)\s*$/)?.[1];
     let videoSize = rangeTotal ? Number.parseInt(rangeTotal, 10) : null;
     if (!videoSize && res.status === 200 && contentLength > 0) videoSize = contentLength;
-
-    // Some hosts serve an HTML error/paywall page with a 200: inspect the body.
-    if (usedGet && okStatus) {
-      const reader = res.body?.getReader?.();
-      if (reader) {
-        const { value } = await reader.read().catch(() => ({ value: null }));
-        await reader.cancel().catch(() => {});
-        if (value) {
-          const snippet = new TextDecoder().decode(value.subarray(0, 512));
-          if (looksLikeHtml(snippet)) return markDead();
-        }
-      }
-    } else {
-      await res.body?.cancel?.().catch(() => {});
-    }
 
     if (!okStatus) return markDead();
     if (ct.includes('text/html') || ct.includes('application/json') || ct.includes('text/plain')) {
@@ -302,7 +259,8 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
     verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
     return { ...candidate, ...facts, format: 'mp4', verified: true };
   } catch {
-    return markDead();
+    // A failed or cancelled request is not proof that the URL is invalid.
+    return null;
   }
 }
 
@@ -343,45 +301,12 @@ export function qualityBadge(quality = '') {
 }
 
 export function toStremioStream(candidate, { titleLabel = '' } = {}) {
-  // P2P (torrent) candidates: infoHash + trackers, played by Stremio's engine.
-  // Same designed, provider-free labels as direct streams.
-  if (candidate.format === 'torrent' && candidate.infoHash) {
-    const quality = detectQuality('', candidate.quality);
-    const lang = normalizeLanguage(candidate.language);
-    const sizeLabel = formatBytes(candidate.videoSize);
-    const infoParts = [lang.label];
-    if (sizeLabel) infoParts.push(`💾 ${sizeLabel}`);
-    if (Number.isFinite(candidate.seeders) && candidate.seeders > 0) {
-      infoParts.push(`👤 ${candidate.seeders}`);
-    }
-    // Release chips (REMUX · DV · HDR10+ · x265…) so the source is obvious.
-    if (Array.isArray(candidate.releaseTags)) {
-      infoParts.push(...candidate.releaseTags.slice(0, 4));
-    }
-    const name = `${qualityBadge(quality)} ${quality} · P2P`;
-    const title = `${infoParts.join('  ·  ')}\n${candidate.releaseTitle || titleLabel || 'P2P'}`;
-    const streamObj = {
-      name,
-      title,
-      infoHash: candidate.infoHash,
-      sources: Array.isArray(candidate.sources) ? candidate.sources : [],
-      behaviorHints: {
-        bingeGroup: `fanpelis-p2p-${lang.code.toLowerCase()}-${quality.toLowerCase()}`,
-      },
-    };
-    if (Number.isInteger(candidate.fileIdx)) streamObj.fileIdx = candidate.fileIdx;
-    if (candidate.filename) streamObj.behaviorHints.filename = candidate.filename;
-    if (Number.isFinite(candidate.videoSize) && candidate.videoSize > 0) {
-      streamObj.behaviorHints.videoSize = candidate.videoSize;
-    }
-    return streamObj;
-  }
-
-  const format = candidate.format === 'mp4' ? 'mp4' : 'hls';
+  const targetUrl = candidate?.finalUrl || candidate?.url;
+  const format = classifyMediaUrl(targetUrl, candidate?.format || candidate?.declaredType);
+  if (!format) return null;
   const formatTag = format.toUpperCase();
   const quality = detectQuality(candidate.url, candidate.quality, candidate.detectedHeight);
   const lang = normalizeLanguage(candidate.language);
-  const targetUrl = candidate.finalUrl || candidate.url;
 
   const referer = candidate.headers?.Referer || candidate.headers?.referer || '';
   const origin = candidate.headers?.Origin || candidate.headers?.origin || '';

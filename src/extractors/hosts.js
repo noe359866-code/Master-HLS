@@ -100,10 +100,10 @@ export function extractMediaUrlsFromText(text, baseUrl = '') {
   const found = [];
   const seen = new Set();
 
-  const pushUrl = (rawUrl, declaredType = '', label = '') => {
+  const pushUrl = (rawUrl, declaredType = '', label = '', quoted = false) => {
     const resolved = baseUrl ? resolveUrl(baseUrl, rawUrl) : rawUrl;
     if (!resolved) return;
-    const cleaned = resolved.replace(/\\/g, '').replace(/[),;]+$/, '');
+    const cleaned = quoted ? resolved : resolved.replace(/\\/g, '').replace(/[),;]+$/, '');
     const fmt = classifyMediaUrl(cleaned, declaredType);
     if (!fmt) return;
     if (seen.has(cleaned)) return;
@@ -127,7 +127,14 @@ export function extractMediaUrlsFromText(text, baseUrl = '') {
       pushUrl(m[1], m[2]);
     }
 
-    // 3. Direct .m3u8 or .mp4 URLs anywhere
+    // A quoted URL is delimited by its matching quote, not by commas or
+    // semicolons. Vimeos publishes HLS variant paths such as ,n,h,.urlset.
+    const quotedRe = /(["'`])((?:https?:)?\/\/[^\s"'`<>\\]+?\.(?:m3u8|mp4)(?:[?#][^\s"'`<>\\]*)?)\1/gi;
+    while ((m = quotedRe.exec(corpus)) !== null) {
+      pushUrl(m[2], '', '', true);
+    }
+
+    // 4. Unquoted direct .m3u8 or .mp4 URLs.
     const directRe = /(?:https?:)?\/\/[^\s"'`<>\\)\]},;]+?\.(?:m3u8|mp4)(?:\?[^\s"'`<>\\)\]},;]*)?/gi;
     while ((m = directRe.exec(corpus)) !== null) {
       pushUrl(m[0]);

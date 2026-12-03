@@ -1,13 +1,13 @@
 # Fanpelis — Addon de Stremio
 
-Addon de Stremio para películas, series y anime: **catálogos TMDB** con posters, **streams directos HLS (`.m3u8`) y MP4 (`.mp4`)** y fuentes **P2P solo en 1080p–4K** (español, preferencia REMUX). Configuración por usuario y diseño **Apple TV+ × Prime Video**, listo para desplegar en **Render.com**.
+Addon de Stremio para películas, series y anime: **catálogos TMDB** con posters, **streams directos HLS (`.m3u8`) y MP4 (`.mp4`)**. Configuración por usuario y diseño **Apple TV+ × Prime Video**, listo para desplegar en **Render.com**.
 
 ## Marca
 
 - **Nombre:** Fanpelis · **ID de Stremio:** `com.fanpelis.stremio`.
-- **Logo:** `public/logo.png` (alta resolución, usado en el manifest de Stremio) y `public/logo-small.png` (256px, nav y favicon). Play azul Prime sobre negro, estilo Apple TV+.
+- **Logo:** `public/logo-small.png` (256 px, manifiesto de Stremio, navegación y favicon) y `public/logo.png` (original de alta resolución). Play azul Prime sobre negro, estilo Apple TV+.
 - **Fondo:** `public/hero.jpg`, hero cinematográfico negro/navy con destellos azul Prime (`#00A8E1`).
-- Los assets se sirven en `/assets/*`; el manifest expone `logo` y `background` con URLs absolutas para que Stremio los muestre al instalar.
+- Los archivos se sirven en `/assets/*`. El manifiesto expone URLs absolutas y versionadas en `logo` y `background`. El cliente de Stremio decide en qué pantallas muestra el fondo.
 
 ## Proveedores integrados
 
@@ -24,6 +24,11 @@ Addon de Stremio para películas, series y anime: **catálogos TMDB** con poster
 11. **DocumaniaTV** (`www.documaniatv.com`): búsqueda `search.php?keywords=` y reproductor propio vía AJAX (`ajax.php?p=video&do=getplayer&vid={id}`), con respaldo a la ficha `-video_{id}.html`. Documentales en castellano.
 12. **Movienerds** (`movienerds.site`): catálogo por TMDB ID con **audio original (inglés) + subtítulos**. Resuelve directo por ID: película `/watch/movie/{tmdb}` y serie `/watch/tv/{tmdb}?season={s}&episode={e}`; extrae el reproductor multi-servidor del HTML servido. Streams etiquetados como `SUB`.
 
+13. **CineCalidad** (`www.cinecalidad.am`): búsqueda por título localizado en `/?s=` y fichas `/ver-pelicula/`; verificado en vivo para películas. **PelisJuanita** (`pelisjuanita.org`): API pública de catálogo (`/api/rest/v1`) y reproductor Videoapp/Vimeos; HLS verificado en vivo para películas y un episodio exacto. Se puede desactivar con `ENABLE_PELISJUANITA=0`.
+14. **LaMovie** (`lamovie.org`): el frontend carga su catálogo por JavaScript y consulta `/wp-api/v1` en su propio dominio. Usa el mismo cliente JSON que Cuevana3 con configuración independiente (`LAMOVIE_BASE_URL` y, opcionalmente, `LAMOVIE_API_URL`), con respaldo HTML si hace falta. No consulta el worker LaMovieBot de SpinFlix.
+15. **VideoApp** (`videoapp.zip`): reproductor directo por ID de TMDB (`/e/movie/{id}` o `/e/tv/{id}/{temporada}/{episodio}`). Fuente independiente de PelisJuanita; devuelve solo HLS/MP4 extraídos. `ENABLE_VIDEOAPP=0` la desactiva; `VIDEOAPP_BASE_URL` permite cambiar el dominio.
+16. **FrikiSeries** (`www.frikiserie.com`): series retro y anime en español latino. Cruza el catálogo público con el índice de capítulos y exige la temporada y el número exactos; no usa compilaciones. `ENABLE_FRIKISERIE=0` desactiva la fuente y `FRIKISERIE_BASE_URL` permite cambiar el dominio.
+
 > Los proveedores nuevos comparten `src/utils/embeds.js` (detección de iframes/hosts, filtrado de anuncios y descargas, puntuación de título y resolución de página). Los documentales se limitan a tipo `movie` y audio `CAST`.
 
 ## Hosts de video soportados
@@ -39,13 +44,12 @@ Los extractores convierten embeds de terceros en URLs directas `.m3u8`/`.mp4`:
 
 - **Catálogos TMDB** (`resources: ["stream", "catalog", "meta"]` con `TMDB_API_KEY`): 27 catálogos con posters y fichas completas — plataformas (Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+, Crunchyroll), géneros (Acción, Drama), Estrenos, En cines, Tendencia, Populares y búsqueda, para películas y series. Las series incluyen lista de episodios (`videos`).
 - **Diseño Apple TV+ × Prime Video**: web con lienzo negro cinematográfico, superficies de vidrio esmerilado (glassmorphism), azul Prime `#00A8E1`, tipografía estilo SF, nav superior difuminada, filas horizontales de plataformas tipo canales y una fila de **posters reales de Estrenos** (solo aparece si tu catálogo TMDB devuelve datos; sin contenido de relleno).
-- **Configuración por usuario** (`/configure`): cada usuario elige catálogos, tipos, idioma, región y fuentes P2P, y obtiene su propia URL de instalación `/{config}/manifest.json`. Sin cuentas y sin datos guardados en el servidor.
-- **P2P solo 1080p–4K**: Torrentio por defecto (sin cuenta) + MediaFusion/Comet opcionales. Filtro duro por resolución (nada de 720p, CAM ni resolución desconocida), orden por calidad/seeders y dedupe por infoHash. Reproducción con el motor torrent de Stremio.
+- **Configuración por usuario** (`/configure`): cada usuario elige catálogos, idioma, región y límites de resultados, y obtiene su propia URL de instalación `/{config}/manifest.json`. Sin cuentas y sin datos guardados en el servidor.
 - **Etiquetas limpias y diseñadas**: los streams se muestran sin nombres de proveedores ni hosts. Nombre = punto de calidad + resolución + formato (`🔵 1080p · HLS`); detalle = idioma con bandera + tamaño + título (`🇲🇽 Latino · 💾 1.40 GB`).
-- **Directos solo HLS y MP4** (más P2P con infoHash): descarta páginas HTML/iframe sin resolver, enlaces de Mega, MKV, etc. Verifica que los playlists respondan con `#EXTM3U` (detectando la resolución máxima del master) y los MP4 con `200/206`, rechazando páginas HTML/paywalls disfrazados de vídeo.
+- **Directos solo HLS y MP4**: descarta páginas HTML/iframe sin resolver, enlaces de Mega, MKV, etc. Verifica que los playlists respondan con `#EXTM3U` (detectando la resolución máxima del master) y los MP4 con `200/206`, rechazando páginas HTML/paywalls disfrazados de vídeo.
 - **Sin proxy ni retransmisión**: entrega directamente las URLs finales `.m3u8` / `.mp4` a Stremio (con `behaviorHints.proxyHeaders` cuando algún servidor requiere `Referer`/`Origin`), evitando consumo de ancho de banda en Render. Muestra el **tamaño del vídeo** (`videoSize`) cuando el servidor lo informa.
 - **Cancelación real por presupuesto**: cada proveedor corre con su propio `AbortSignal`; si agota su tiempo, las peticiones en vuelo se cancelan (sin trabajo "zombie"). La búsqueda de metadatos y la verificación también tienen presupuesto propio.
-- **HTTP endurecido**: lectura de cuerpo con límite de bytes (streaming), deduplicación de peticiones idénticas en vuelo, límites de concurrencia global y por host (evita bans de CDN), reintentos con backoff y respeto de `Retry-After`.
+- **HTTP endurecido**: lecturas en streaming con límite de bytes y timeout desde la cola hasta el cuerpo. Las lecturas idénticas comparten petición solo dentro del mismo presupuesto. Hay límites de concurrencia global y por host, y reintentos con espera progresiva y `Retry-After` acotado.
 - **Lista de streams acotada**: máximo configurable por proveedor y total, ordenado por idioma (LAT > DUAL > CAST > SUB) y calidad (4K > 1440p > 1080p > … > CAM), para no inundar Stremio de duplicados.
 - **Caché por capas**: metadatos (6 h), streams resueltos (30 min) y verificación de URLs (5 min; 45 s para enlaces muertos).
 - **Observabilidad**: métricas por proveedor (aciertos/vacíos/errores/timeouts, tiempo medio, último error) en `/health` y panel de estado en la portada; logs de una línea por resolución; apagado elegante en SIGTERM.
@@ -66,10 +70,14 @@ Los extractores convierten embeds de terceros en URLs directas `.m3u8`/`.mp4`:
 - **Health Check Path:** `/health`
 - **Variable de entorno:** `TMDB_API_KEY` (tu API Key v3 o Token v4 de TMDB).
 
+### Si el logo o el fondo no aparecen
+
+Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `background` directamente en el navegador: ambas deben devolver una imagen sin iniciar sesión. Si apuntan a `localhost`, a un dominio interno o a HTTP en un despliegue público, configura `PUBLIC_URL=https://tu-servicio.onrender.com` (o tu dominio HTTPS) y vuelve a desplegar. En Docker se debe reconstruir la imagen para incluir `public/`. Si tu cliente aún muestra datos antiguos, actualiza o reinstala el addon con el mismo enlace.
+
 ## Instalación en Stremio
 
 1. Abre `https://<tu-servicio>.onrender.com/configure` en tu navegador.
-2. Elige tu TMDB API Key (o usa la del servidor), idioma, región, catálogos y opciones P2P (1080p–4K).
+2. Elige tu TMDB API Key (o usa la del servidor), idioma, región, catálogos, tipo de enlaces y límite de resultados.
 3. Pulsa **Instalar en Stremio** con tu URL personal, o cópiala y pégala en **Stremio → Addons → Install**.
 4. ¿Quieres la configuración por defecto del servidor? Instala directamente `https://<tu-servicio>.onrender.com/manifest.json`.
 
@@ -79,7 +87,7 @@ Los extractores convierten embeds de terceros en URLs directas `.m3u8`/`.mp4`:
 | :--- | :--- |
 | `GET /` | Consola web de instalación, estado de los scrapers y pruebas |
 | `GET /manifest.json` | Manifiesto oficial de Stremio (config por defecto del servidor) |
-| `GET /configure` | **Configurador por usuario**: catálogos, idioma, región y P2P; genera tu URL personal |
+| `GET /configure` | **Configurador por usuario**: catálogos, idioma, región, reproducción y límites; genera tu URL personal |
 | `GET /{config}/manifest.json` | Manifiesto con la configuración del usuario (generado en `/configure`) |
 | `GET /{config}/stream\|catalog\|meta/...` | Mismos recursos, aplicando la configuración del usuario |
 | `GET /stream/movie/{id}.json` | Streams HLS/MP4 para película (`tt...` o `tmdb:...`) |
@@ -96,8 +104,8 @@ Con `TMDB_API_KEY` configurada, el manifiesto añade los recursos `catalog` y `m
 
 - **Por plataforma** (región `CATALOG_REGION`, por defecto `US`): Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+, Crunchyroll.
 - **Por género**: Acción, Drama.
-- **Descubrimiento**: Estrenos (lanzamientos recientes), En cines (solo películas), Tendencia, Populares.
-- **Búsqueda**: catálogo `🔎 Buscar` (extra `search`) para la búsqueda global de Stremio.
+- **Descubrir**: Estrenos (lanzamientos recientes), En cines (solo películas), Tendencias, Populares. En Stremio estas filas salen primero, seguidas de Plataformas, Géneros y Búsqueda.
+- **Búsqueda**: catálogo `Buscar` (extra `search`) para la búsqueda global de Stremio.
 
 Cada ítem del catálogo usa IDs `tmdb:...`; al abrirlo, Stremio pide la ficha a `/meta` (poster, fondo, logo, sinopsis, reparto, dirección, tráilers y, en series, la lista de episodios) y los streams a `/stream`. El texto usa `CATALOG_LANGUAGE` (por defecto `es-MX`, español latino). Sin clave TMDB, el addon sigue entregando streams y los catálogos quedan ocultos.
 
@@ -109,46 +117,24 @@ Cada usuario configura su propio addon sin tocar el servidor: abre `https://tu-d
 
 - **TMDB API Key propia** (opcional si el servidor ya tiene una; viaja en tu URL, base64 sin cifrar).
 - **Idioma** de textos (es-MX por defecto) y **región** de plataformas (US por defecto).
-- **Tipos** (películas/series) y **catálogos exactos**: estrenos, en cines, tendencia, populares, acción, drama, una fila por plataforma (Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+, Crunchyroll) y búsqueda.
-- **P2P**: activar/desactivar, calidad mínima (1080p+ o solo 4K), idioma de audio (español por defecto), perfil de release (Preferir REMUX / Solo REMUX / todos), solo-español, tu URL de Torrentio ya configurada, y URLs opcionales de MediaFusion/Comet.
+- **Tipos** (películas/series) y **catálogos exactos**: estrenos, en cines, tendencias, populares, acción, drama, una fila por plataforma (Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+, Crunchyroll) y búsqueda.
+- **Selección rápida de catálogos**: Esenciales (Estrenos, En cines, Tendencias y Buscar), Todos o Ninguno. Puedes ajustar cada grupo y ver cuántos catálogos quedan activos por tipo. Las instalaciones existentes conservan los mismos IDs y selecciones.
+- **Resultados**: máximo total y por fuente, dentro de los límites `MAX_STREAMS` y `MAX_STREAMS_PER_PROVIDER` del servidor.
 
 La página genera una URL personal `https://tu-dominio/{config}/manifest.json` que se instala en Stremio (Addons → pegar URL → Install). Nada se guarda en el servidor: toda la configuración vive en la URL. Reabrir `/{config}/configure` precarga tus elecciones para editarlas.
 
-## P2P (torrents) — solo 1080p a 4K
-
-Fuentes torrent reales reproducidas por el **motor P2P de Stremio** (sin debrid y sin proxy del addon):
-
-| Fuente | Cuenta | Notas |
-| --- | --- | --- |
-| **Torrentio** (por defecto) | No | 20+ indexers públicos (1337x, YTS, EZTV, TPB…); pre-filtro de calidades bajas y orden por calidad/size |
-| **MediaFusion** (opcional) | Config propia | Fuerte cobertura en español; activa el modo P2P en su `/configure` y pega tu manifest |
-| **Comet** (opcional) | Config propia | Jackett/Prowlarr/Zilean + CometNet; activa *direct torrent* en su `/configure` y pega tu manifest |
-
-**Configurado como tu Torrentio en español**: por defecto `language=spanish,latino` (prioridad latino + castellano), orden por calidad/tamaño y **preferencia REMUX > BluRay > WEB-DL** a igual resolución, luego seeders. Etiquetas con chips de release (`REMUX · DV · HDR10 · x265`). Opciones por usuario en `/configure`: idioma (latino/castellano/inglés/todos), perfil (**Preferir REMUX**, **Solo REMUX** o todos), **solo audio en español** (filtro duro), y un campo para **pegar tu URL de Torrentio ya configurada** (Copy Link) que se usa tal cual.
-
-**Filtro duro aplicado siempre** (aunque la fuente etiquete mal): solo 1080p, 1440p y 4K con `infoHash` válido; fuera quedan 720p o menos, resolución desconocida, CAM/TS/screener y cualquier URL que no sea P2P (las configs con debrid no producen streams P2P). Dedupe por infoHash entre fuentes.
-
-> ⚠ **Aviso**: el P2P expone tu IP al swarm (como cualquier torrent). Usa VPN si tu legislación lo requiere y úsalo solo con contenido que tengas derecho a ver. La fluidez depende de los seeders: un 4K con pocos seeders puede tardar en arrancar (los servicios debrid existen para eso, pero este addon no los usa).
+Los enlaces de instalación anteriores siguen funcionando. Se conservan los límites y los catálogos configurados; las opciones antiguas de P2P se ignoran y solo se ofrecen enlaces directos HLS/MP4.
 
 ## Configuración (variables de entorno)
 
 | Variable | Por defecto | Descripción |
 | :--- | :--- | :--- |
+| `PUBLIC_URL` | — | URL HTTPS pública; sobrescribe el origen autodetectado para el manifiesto y sus imágenes |
 | `TMDB_API_KEY` | — | API Key v3 o Read Access Token v4 de TMDB (necesaria para catálogos y metadatos) |
 | `ENABLE_CATALOGS` | `1` | Activa los catálogos TMDB (requiere `TMDB_API_KEY`) |
 | `CATALOG_LANGUAGE` | `es-MX` | Idioma de títulos/sinopsis de los catálogos |
 | `CATALOG_REGION` | `US` | Región para las plataformas (watch-providers) |
 | `TMDB_API_BASE` | `https://api.themoviedb.org/3` | Base de la API TMDB (solo para proxy propio) |
-| `ENABLE_P2P` | `1` | Fuentes P2P (torrent) con filtro duro **1080p–4K** |
-| `P2P_MIN_QUALITY` | `1080` | Piso de calidad P2P: `1080` o `2160` (solo 4K). Nunca baja de 1080 |
-| `P2P_TORRENTIO` | `1` | Usa Torrentio (público, sin cuenta) como fuente P2P |
-| `P2P_LANGUAGE` | `es` | Prioridad de idioma en Torrentio: `es` (latino+castellano), `lat`, `cast`, `en`, `all` |
-| `P2P_PROFILE` | `prefer` | Perfil de release: `prefer` (REMUX/BluRay primero), `remux` (solo REMUX), `all` |
-| `P2P_SPANISH_ONLY` | `0` | Filtro duro: solo releases con audio en español (LAT/CAST/DUAL) |
-| `TORRENTIO_CONFIG_URL` | — | Tu URL de Torrentio ya configurada (se usa tal cual, sin debrid para P2P) |
-| `TORRENTIO_BASE_URL` | `https://torrentio.strem.fun` | Instancia de Torrentio |
-| `MEDIAFUSION_URL` | — | URL de tu manifest de MediaFusion (opcional, modo P2P activado allí) |
-| `COMET_URL` | — | URL de tu manifest de Comet (opcional, modo P2P activado allí) |
 | `UNLIMPLAY_API_KEY` | — | API key opcional de UnLimPlay v1 |
 | `VERIFY_STREAMS` | `1` | Verificar que cada URL responde antes de entregarla |
 | `VERIFY_TIMEOUT_MS` | `5500` | Timeout por URL durante la verificación |
@@ -159,7 +145,7 @@ Fuentes torrent reales reproducidas por el **motor P2P de Stremio** (sin debrid 
 | `HTTP_GLOBAL_CONCURRENCY` | `32` | Peticiones HTTP simultáneas globales |
 | `HTTP_HOST_CONCURRENCY` | `6` | Peticiones HTTP simultáneas por host |
 | `LOG_REQUESTS` | `1` | Log de una línea por cada resolución |
-| `ENABLE_*` | `1` | Activa/desactiva cada proveedor (`ENABLE_FLIXLATAM`, `ENABLE_CUEVANA3`, `ENABLE_FANPELIS`, `ENABLE_PELISFORTE`, `ENABLE_AREADOCUMENTAL`, `ENABLE_DOCUMANIATV`, …) |
+| `ENABLE_*` | `1` | Activa/desactiva cada proveedor (`ENABLE_FLIXLATAM`, `ENABLE_CUEVANA3`, `ENABLE_FANPELIS`, `ENABLE_PELISFORTE`, `ENABLE_AREADOCUMENTAL`, `ENABLE_DOCUMANIATV`, `ENABLE_CINECALIDAD`, `ENABLE_PELISJUANITA`, `ENABLE_LAMOVIE`, …) |
 | `*_BASE_URL` / `*_API_URL` | dominios oficiales | Sobrescribe el dominio de cada proveedor si cambia (`FANPELIS_BASE_URL`, `PELISFORTE_BASE_URL`, `AREADOCUMENTAL_BASE_URL`, `DOCUMANIATV_BASE_URL`, `MOVIEMASTER_BASE_URL`, …) |
 
 ## Desarrollo local y pruebas
@@ -171,8 +157,15 @@ cp .env.example .env
 npm start
 ```
 
-Ejecutar pruebas unitarias y de integración (43 tests, sin red externa):
+Ejecutar las pruebas unitarias y de integración (sin red externa):
 
 ```bash
 npm test
 ```
+
+Las pruebas usan HTML, JSON y servidores HTTP locales para comprobar los extractores, la selección de episodios y la verificación HLS/MP4. No comprueban la disponibilidad actual de los proveedores. Para revisar una instalación, consulta `/health` y compara los contadores de resultados vacíos, errores y tiempos de espera tras probar un título conocido.
+
+### GitHub Actions
+
+- **CI** ejecuta `npm ci` y `npm test` en Node 22 y 24 al enviar cambios y en los pull requests. No necesita claves ni proveedores externos.
+- **Proveedores en vivo** prueba *Interstellar (2014)*, *Inception (2010)* y *Breaking Bad S1E1* en CineCalidad, PelisJuanita, LaMovie y VideoApp. Informa por separado el estado HTTP, la coincidencia de búsqueda, la ficha/episodio y la verificación de hasta tres candidatos por muestra. No copia enlaces de reproducción al log. El diagnóstico exige al menos una película por proveedor y un episodio para PelisJuanita, LaMovie y VideoApp; la muestra de series es informativa para CineCalidad. FrikiSeries se prueba aparte con *Initial D* S1E2/S1E10 y *Patlabor* S1E1. El resultado no invalida la suite local de **CI**. Arranca al modificar el workflow, el script o el adaptador; también se puede ejecutar manualmente una vez disponible en la rama principal. La ejecución manual admite inspeccionar el frontend en Chromium.

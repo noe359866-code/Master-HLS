@@ -1,4 +1,5 @@
 import { getCatalogOptions } from './catalog.js';
+import { CONFIGURE_CSS } from './configure-ui.js';
 import { CONFIG_LANGS, CONFIG_REGIONS } from './userconfig.js';
 import { WEB_CSS, renderFooter, renderNav } from './webui.js';
 
@@ -31,13 +32,34 @@ const REGION_LABELS = {
   DE: 'Alemania', FR: 'Francia', IT: 'Italia',
 };
 
-/**
- * Real, fully functional per-user configuration page (Apple TV+ × Prime Video
- * design). Everything the user picks is encoded into their own install URL —
- * nothing is stored server-side and there is no placeholder/preview data.
- */
-export function renderConfigurePage({ baseUrl, initial = null, hasServerTmdb = false, version = '' }) {
+const ICON_PATHS = {
+  play: '<path d="M9 6v12l10-6-10-6Z"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h1m-1 6h1m-1 6h1"/>',
+  grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
+  link: '<path d="m10 13 4-4M8 16l-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m5-1 1-1a3 3 0 0 1 4 4l-4 4a3 3 0 0 1-4 0"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  external: '<path d="M14 4h6v6m0-6-9 9m7-1v7H5V6h7"/>',
+};
+
+function icon(name) {
+  return `<svg class="setup-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICON_PATHS[name]}</svg>`;
+}
+
+function limitControl(id, label, caption, max) {
+  return `<div class="limit-tile">
+    <div><label class="field" for="${id}">${label}</label><small>${caption}</small></div>
+    <div class="limit-stepper">
+      <button type="button" data-limit="${id}" data-step="-1" aria-label="Reducir ${label.toLowerCase()}">−</button>
+      <input id="${id}" type="number" min="1" max="${esc(max)}" step="1" inputmode="numeric" />
+      <button type="button" data-limit="${id}" data-step="1" aria-label="Aumentar ${label.toLowerCase()}">+</button>
+    </div>
+  </div>`;
+}
+
+/** Render the personal installer; preferences are encoded in its URL. */
+export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults, hasServerTmdb = false, version = '' }) {
   const groups = getCatalogOptions();
+  const options = groups.flatMap(({ items }) => items);
   const initialJson = jsonForScript(initial || {});
   const langOptions = CONFIG_LANGS.map(
     (l) => `<option value="${l}">${esc(LANG_LABELS[l] || l)}</option>`,
@@ -46,23 +68,22 @@ export function renderConfigurePage({ baseUrl, initial = null, hasServerTmdb = f
     (r) => `<option value="${r}">${esc(REGION_LABELS[r] || r)} (${r})</option>`,
   ).join('');
 
-  const catalogGroupsHtml = groups
-    .map((g, gi) => {
-      const items = g.items
-        .map(
-          (it) => `<label class="check"><input type="checkbox" class="cat" value="${esc(it.key)}" checked /> <span>${esc(it.label)}</span></label>`,
-        )
-        .join('\n          ');
-      return `<div class="catgroup">
-        <div class="catgroup-head"><strong>${esc(g.group)}</strong>
-          <span class="mini-actions"><button type="button" class="linkbtn" data-group="${gi}" data-action="all">Todos</button> · <button type="button" class="linkbtn" data-group="${gi}" data-action="none">Ninguno</button></span>
+  const catalogGroupsHtml = groups.map(({ key, label, caption, items }, index) => {
+    const checks = items.map((item) => `<label class="check"><input type="checkbox" class="cat" value="${esc(item.key)}" checked /> <span>${esc(item.label)}${item.types.length === 1 ? '<small>Solo películas</small>' : ''}</span></label>`).join('');
+    return `<details class="catalog-fold"${index === 0 ? ' open' : ''}>
+      <summary>
+        <span class="catalog-group-label"><strong>${esc(label)}</strong><small>${esc(caption)}</small></span>
+        <span class="group-count" data-count-group="${key}" aria-label="Opciones activas"></span>
+      </summary>
+      <div class="catalog-body">
+        <div class="checks" data-group="${key}">${checks}</div>
+        <div class="mini-actions">
+          <button type="button" class="catalog-text-btn" data-group="${key}" data-action="all" aria-label="Seleccionar todos en ${esc(label)}">Seleccionar</button>
+          <button type="button" class="catalog-text-btn" data-group="${key}" data-action="none" aria-label="Quitar todos en ${esc(label)}">Quitar</button>
         </div>
-        <div class="checks" data-group="${gi}">
-          ${items}
-        </div>
-      </div>`;
-    })
-    .join('\n      ');
+      </div>
+    </details>`;
+  }).join('');
 
   return `<!doctype html>
 <html lang="es">
@@ -71,129 +92,124 @@ export function renderConfigurePage({ baseUrl, initial = null, hasServerTmdb = f
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Configurar Fanpelis — Stremio Addon</title>
   <link rel="icon" type="image/png" href="/assets/logo-small.png" />
-  <style>${WEB_CSS}</style>
+  <style>${WEB_CSS}${CONFIGURE_CSS}</style>
 </head>
-<body>
+<body class="setup">
   ${renderNav({ active: 'configure', installHref: '#instalar' })}
 
-  <header class="hero compact">
-    <div class="hero-inner">
-      <div class="eyebrow">Configuración personal</div>
-      <h1>Configura tu Fanpelis</h1>
-      <p class="lead">Elige tus catálogos, idioma, región y fuentes P2P. Al final se genera <strong>tu URL personal de instalación</strong>: pégala en Stremio y listo. Tu configuración viaja en la URL; no se guarda nada en el servidor.</p>
-      <div class="chips">
-        <span class="chip">✓ Sin cuentas</span>
-        <span class="chip">✓ Tu URL personal</span>
-        <span class="chip">✓ P2P solo 1080p–4K</span>
+  <main class="setup-shell">
+    <header class="setup-hero">
+      <div>
+        <p class="setup-kicker">Stremio · Configuración personal</p>
+        <h1>Configura tu Fanpelis<span>.</span></h1>
+        <p>Elige cómo ver películas y series y genera tu enlace personal para Stremio.</p>
       </div>
-    </div>
-  </header>
+      <span class="hero-mark" aria-hidden="true">FANPELIS / SALA DE CINE</span>
+    </header>
 
-  <div class="wrap">
-    <div class="card">
-      <h2><span class="step">1</span>Catálogo y metadatos (TMDB)</h2>
-      <p>Los catálogos (plataformas, géneros, estrenos, en cines) y las fichas con posters usan la API de TMDB. Consigue tu clave gratuita en <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org → Settings → API</a>.</p>
-      <label class="field" for="tmdb">Tu TMDB API Key (v3 o v4)</label>
-      <input id="tmdb" type="password" autocomplete="off" placeholder="Pega aquí tu clave de TMDB" />
-      <div class="note${hasServerTmdb ? '' : ' warn'}">${hasServerTmdb ? 'El servidor ya tiene una clave TMDB configurada: puedes dejar este campo vacío y se usará la del servidor.' : 'Sin clave TMDB el addon sigue dando streams, pero no muestra catálogos ni fichas. Tu clave viaja dentro de tu URL de instalación (base64, no cifrada): usa una clave propia.'}</div>
-      <div class="form-grid" style="margin-top: 14px;">
-        <div>
-          <label class="field" for="lang">Idioma de textos</label>
-          <select id="lang">${langOptions}</select>
-        </div>
-        <div>
-          <label class="field" for="region">Región de plataformas (disponibilidad)</label>
-          <select id="region">${regionOptions}</select>
-        </div>
-      </div>
-    </div>
+    <nav class="setup-path" aria-label="Secciones de configuración">
+      <a href="#reproduccion"><span>01</span> Reproducción</a>
+      <a href="#catalogos"><span>02</span> Catálogos</a>
+      <a href="#metadatos"><span>03</span> Metadatos</a>
+    </nav>
 
-    <div class="card">
-      <h2><span class="step">2</span>Tus catálogos</h2>
-      <p>Marca solo las filas que quieres ver en Stremio (Discover y Board).</p>
-      <div class="checks" style="margin-bottom: 14px;">
-        <label class="check"><input type="checkbox" id="typeMovie" checked /> <span>🎬 Películas</span></label>
-        <label class="check"><input type="checkbox" id="typeSeries" checked /> <span>📺 Series</span></label>
-      </div>
-      <hr class="divider" />
-      ${catalogGroupsHtml}
-    </div>
+    <div class="setup-layout">
+      <div class="setup-panels">
+        <section class="setup-panel" id="reproduccion" aria-labelledby="playback-title">
+          <div class="setup-heading">
+            <span class="setup-index" aria-hidden="true">01</span>
+            <div><h2 id="playback-title">Reproducción y resultados</h2><p class="section-copy">Elige cuántos enlaces directos HLS y MP4 aparecen en Stremio.</p></div>
+          </div>
+          <div class="limits-grid">
+            ${limitControl('maxStreams', 'Máximo de resultados', 'Por película o episodio', playbackDefaults.maxStreams)}
+            ${limitControl('maxStreamsPerProvider', 'Máximo por fuente', 'Por proveedor de enlaces', playbackDefaults.maxStreamsPerProvider)}
+          </div>
+          <p class="setup-help">Puedes ver menos enlaces según la disponibilidad.</p>
+        </section>
 
-    <div class="card">
-      <h2><span class="step">3</span>P2P (torrents) — solo 1080p a 4K</h2>
-      <p>Fuentes torrent reales reproducidas por el motor P2P de Stremio. Por defecto: <strong>español (latino + castellano) con preferencia REMUX/BluRay</strong>. El addon <strong>descarta automáticamente</strong> todo lo que no sea 1080p, 1440p o 4K (nada de 720p, CAM ni TS/screener).</p>
-      <div class="checks" style="margin-bottom: 14px;">
-        <label class="check"><input type="checkbox" id="p2p" checked /> <span>🧲 Activar fuentes P2P</span></label>
-        <label class="check"><input type="checkbox" id="trio" checked /> <span>Torrentio (20+ indexers, sin cuenta)</span></label>
-      </div>
-      <div class="form-grid">
-        <div>
-          <label class="field" for="p2pMin">Calidad mínima</label>
-          <select id="p2pMin">
-            <option value="1080">1080p o superior (hasta 4K)</option>
-            <option value="2160">Solo 4K (2160p)</option>
-          </select>
-        </div>
-        <div>
-          <label class="field" for="p2pLang">Idioma de audio (prioridad Torrentio)</label>
-          <select id="p2pLang">
-            <option value="es">🇲🇽 Español (latino + castellano)</option>
-            <option value="lat">🇲🇽 Solo latino</option>
-            <option value="cast">🇪🇸 Solo castellano</option>
-            <option value="en">🇬🇧 Inglés</option>
-            <option value="all">🌐 Todos los idiomas</option>
-          </select>
-        </div>
-        <div>
-          <label class="field" for="p2pProfile">Perfil de release</label>
-          <select id="p2pProfile">
-            <option value="prefer">💿 Preferir REMUX y BluRay</option>
-            <option value="remux">💎 Solo REMUX (máxima calidad)</option>
-            <option value="all">📦 Todos (WEB-DL, BluRay, REMUX…)</option>
-          </select>
-        </div>
-      </div>
-      <div class="checks" style="margin-top: 14px;">
-        <label class="check"><input type="checkbox" id="esOnly" /> <span>🇪🇸 Solo audio en español (descarta releases sin español; puede dejar pocos resultados en 4K)</span></label>
-      </div>
-      <hr class="divider" />
-      <p style="margin-bottom: 8px;"><strong>¿Ya tienes tu Torrentio configurado?</strong> Pega aquí tu URL (la de <em>Copy Link</em> en <a href="https://torrentio.strem.fun/configure" target="_blank" rel="noopener">torrentio.strem.fun/configure</a>, con tu idioma, REMUX, providers, etc.). Se usa <strong>tal cual</strong> y el filtro 1080p–4K se aplica igualmente. Si tu config usa debrid, esas URLs no son P2P y se descartan: para P2P usa una config sin debrid.</p>
-      <label class="field" for="trioUrl">Tu URL de Torrentio ya configurada (opcional)</label>
-      <input id="trioUrl" type="url" placeholder="https://torrentio.strem.fun/language=spanish,latino|sort=qualitysize|…/manifest.json" />
-      <hr class="divider" />
-      <p style="margin-bottom: 8px;"><strong>Opcionales</strong> (más fuentes): crea tu configuración en <a href="https://mediafusion.elfhosted.com/configure" target="_blank" rel="noopener">MediaFusion</a> o <a href="https://comet.elfhosted.com/configure" target="_blank" rel="noopener">Comet</a> (activa ahí el modo P2P/direct torrent) y pega aquí la URL de tu manifest. El filtro 1080p–4K se aplica igualmente.</p>
-      <div class="form-grid">
-        <div>
-          <label class="field" for="mf">MediaFusion — URL de tu manifest (opcional)</label>
-          <input id="mf" type="url" placeholder="https://mediafusion.elfhosted.com/…/manifest.json" />
-        </div>
-        <div>
-          <label class="field" for="comet">Comet — URL de tu manifest (opcional)</label>
-          <input id="comet" type="url" placeholder="https://comet.elfhosted.com/…/manifest.json" />
-        </div>
-      </div>
-      <div class="note warn">⚠ El P2P expone tu IP al swarm (como cualquier torrent): usa VPN si tu país lo requiere. La disponibilidad depende de los seeders; sin debrid, un 4K con pocos seeders puede tardar en arrancar. Úsalo solo con contenido que tengas derecho a ver.</div>
-    </div>
+        <section class="setup-panel" id="catalogos" aria-labelledby="catalog-title">
+          <div class="setup-heading">
+            <span class="setup-index" aria-hidden="true">02</span>
+            <div><h2 id="catalog-title">Tu catálogo en Stremio</h2><p class="section-copy">Elige qué explorar y qué secciones quieres tener a mano.</p></div>
+          </div>
+          <div class="catalog-controls">
+            <div>
+              <p class="field">Tipos de contenido</p>
+              <div class="checks catalog-types">
+                <label class="check"><input type="checkbox" id="typeMovie" checked /> <span>Películas</span></label>
+                <label class="check"><input type="checkbox" id="typeSeries" checked /> <span>Series</span></label>
+              </div>
+            </div>
+            <div>
+              <p class="field">Selección rápida</p>
+              <div class="catalog-presets" role="group" aria-label="Selección rápida de catálogos">
+                <button type="button" data-catalog-preset="essential" aria-pressed="false">Esenciales</button>
+                <button type="button" data-catalog-preset="all" aria-pressed="true">Todos</button>
+                <button type="button" data-catalog-preset="none" aria-pressed="false">Ninguno</button>
+              </div>
+            </div>
+          </div>
+          ${catalogGroupsHtml}
+        </section>
 
-    <div class="card" id="instalar">
-      <h2><span class="step">4</span>Instalar</h2>
-      <p>Tu URL personal se actualiza con cada cambio:</p>
-      <div id="urlBox" class="urlbox"></div>
-      <div class="row" style="margin-top: 14px;">
-        <a id="installBtn" class="btn btn-primary" href="#">▶ Instalar en Stremio</a>
-        <button id="copyBtn" class="btn btn-glass" type="button">Copiar URL</button>
-        <a id="manifestBtn" class="btn btn-glass" href="#" target="_blank" rel="noopener">Ver manifest</a>
+        <section class="setup-panel" id="metadatos" aria-labelledby="meta-title">
+          <div class="setup-heading">
+            <span class="setup-index" aria-hidden="true">03</span>
+            <div><h2 id="meta-title">Metadatos y región</h2><p class="section-copy">Ajusta el idioma de las fichas y la disponibilidad regional de los catálogos.</p></div>
+          </div>
+          <label class="field" for="tmdb">Tu TMDB API Key (v3 o v4)</label>
+          <input id="tmdb" type="password" autocomplete="off" placeholder="Pega aquí tu clave de TMDB" />
+          <div class="note${hasServerTmdb ? '' : ' warn'}">${hasServerTmdb ? 'El servidor ya tiene una clave TMDB configurada: puedes dejar este campo vacío y se usará la del servidor.' : 'Sin clave TMDB el addon sigue dando streams, pero no muestra catálogos ni fichas. Tu clave viaja dentro de tu URL de instalación (base64, no cifrada): usa una clave propia.'}</div>
+          <div class="form-grid" style="margin-top: 14px;">
+            <div>
+              <label class="field" for="lang">Idioma de textos</label>
+              <select id="lang">${langOptions}</select>
+            </div>
+            <div>
+              <label class="field" for="region">Región de catálogos</label>
+              <select id="region">${regionOptions}</select>
+            </div>
+          </div>
+          <p class="setup-help"><a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Cómo conseguir una clave de TMDB ${icon('external')}</a></p>
+        </section>
       </div>
-      <div class="note">En Stremio: <strong>Addons → Community Addons → pegar URL → Install</strong>. Si ya lo tenías instalado, desinstala la versión anterior y usa esta URL nueva. Puedes volver a esta página cuando quieras y generar otra configuración.</div>
+
+      <aside class="setup-panel setup-install" id="instalar" aria-labelledby="install-title">
+        <p class="setup-kicker">Resumen de instalación</p>
+        <h2 id="install-title">Tu addon de Stremio</h2>
+        <p class="section-copy">El enlace se actualiza con cada cambio.</p>
+        <dl class="setup-summary">
+          <div><dt>${icon('play')} Reproducción</dt><dd>Directos · HLS y MP4</dd></div>
+          <div><dt>${icon('list')} Tope de resultados</dt><dd id="summaryResults">—</dd></div>
+          <div><dt>${icon('grid')} Catálogos elegidos</dt><dd id="summaryCatalogs" aria-live="polite">—</dd></div>
+        </dl>
+        <label class="field" for="urlBox">${icon('link')} Enlace personal</label>
+        <input id="urlBox" class="urlbox" type="text" readonly spellcheck="false" />
+        <a id="installBtn" class="btn btn-primary" href="${esc(`${baseUrl}/manifest.json`)}">${icon('play')} Instalar en Stremio</a>
+        <div class="install-actions">
+          <button id="copyBtn" class="btn btn-glass" type="button">${icon('copy')} <span>Copiar</span></button>
+          <a id="manifestBtn" class="btn btn-glass" href="${esc(`${baseUrl}/manifest.json`)}" target="_blank" rel="noopener">${icon('external')} Manifiesto</a>
+        </div>
+        <p class="install-help" id="installStatus" role="status">¿No se abre Stremio? Copia el enlace y pégalo en la sección Addons.</p>
+        <noscript><p class="setup-noscript">Activa JavaScript para generar un enlace personalizado.</p></noscript>
+      </aside>
     </div>
-  </div>
+  </main>
 
   ${renderFooter(version)}
 
   <script>
     const BASE = ${jsonForScript(baseUrl)};
     const INITIAL = ${initialJson};
-    const ALL_KEYS = ${jsonForScript(groups.flatMap((g) => g.items.map((i) => i.key)))};
+    const PLAYBACK = ${jsonForScript(playbackDefaults)};
+    const LIMITS = ['maxStreams', 'maxStreamsPerProvider'];
+    const CATALOGS = ${jsonForScript(Object.fromEntries(options.map(({ key, types }) => [key, types])))};
+    const PRESETS = ${jsonForScript({
+      essential: options.filter((option) => option.essential).map(({ key }) => key),
+      all: options.map(({ key }) => key),
+      none: [],
+    })};
+    const catalogInputs = [...document.querySelectorAll('.cat')];
     const $ = (id) => document.getElementById(id);
 
     // Restore a previous configuration when arriving via /<config>/configure.
@@ -206,15 +222,7 @@ export function renderConfigurePage({ baseUrl, initial = null, hasServerTmdb = f
       if (Array.isArray(INITIAL.cats)) {
         document.querySelectorAll('.cat').forEach((c) => { c.checked = INITIAL.cats.includes(c.value); });
       }
-      $('p2p').checked = INITIAL.p2p !== 0;
-      $('trio').checked = INITIAL.trio !== 0;
-      $('p2pMin').value = String(INITIAL.p2pMin === 2160 ? 2160 : 1080);
-      $('p2pLang').value = INITIAL.p2pLang || 'es';
-      $('p2pProfile').value = INITIAL.p2pProfile || 'prefer';
-      $('esOnly').checked = INITIAL.esOnly === 1;
-      if (INITIAL.trioUrl) $('trioUrl').value = INITIAL.trioUrl;
-      if (INITIAL.mf) $('mf').value = INITIAL.mf;
-      if (INITIAL.comet) $('comet').value = INITIAL.comet;
+      LIMITS.forEach((key) => { $(key).value = String(Math.min(INITIAL[key] ?? PLAYBACK[key], PLAYBACK[key])); });
     })();
 
     function b64url(str) {
@@ -222,6 +230,11 @@ export function renderConfigurePage({ baseUrl, initial = null, hasServerTmdb = f
       let bin = '';
       bytes.forEach((b) => { bin += String.fromCharCode(b); });
       return btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+    }
+
+    function resultLimit(key) {
+      const value = $(key).valueAsNumber;
+      return Number.isSafeInteger(value) ? Math.max(1, Math.min(value, PLAYBACK[key])) : PLAYBACK[key];
     }
 
     function buildConfig() {
@@ -236,19 +249,11 @@ export function renderConfigurePage({ baseUrl, initial = null, hasServerTmdb = f
       if (types.length === 0) { types.push('movie'); $('typeMovie').checked = true; }
       if (types.length !== 2) cfg.types = types;
       const cats = Array.from(document.querySelectorAll('.cat:checked')).map((c) => c.value);
-      if (cats.length !== ALL_KEYS.length) cfg.cats = cats;
-      if (!$('p2p').checked) cfg.p2p = 0;
-      if (!$('trio').checked) cfg.trio = 0;
-      if ($('p2pMin').value === '2160') cfg.p2pMin = 2160;
-      if ($('p2pLang').value !== 'es') cfg.p2pLang = $('p2pLang').value;
-      if ($('p2pProfile').value !== 'prefer') cfg.p2pProfile = $('p2pProfile').value;
-      if ($('esOnly').checked) cfg.esOnly = 1;
-      const trioUrl = $('trioUrl').value.trim().replace(/\\/manifest\\.json$/i, '').replace(/\\/+$/, '');
-      if (trioUrl) cfg.trioUrl = trioUrl;
-      const mf = $('mf').value.trim().replace(/\\/manifest\\.json$/i, '').replace(/\\/+$/, '');
-      if (mf) cfg.mf = mf;
-      const comet = $('comet').value.trim().replace(/\\/manifest\\.json$/i, '').replace(/\\/+$/, '');
-      if (comet) cfg.comet = comet;
+      if (cats.length !== PRESETS.all.length) cfg.cats = cats;
+      for (const key of LIMITS) {
+        const value = resultLimit(key);
+        if (value !== PLAYBACK[key]) cfg[key] = value;
+      }
       return cfg;
     }
 
@@ -256,33 +261,74 @@ export function renderConfigurePage({ baseUrl, initial = null, hasServerTmdb = f
       const cfg = buildConfig();
       const hasCfg = Object.keys(cfg).length > 0;
       const url = hasCfg ? BASE + '/' + b64url(JSON.stringify(cfg)) + '/manifest.json' : BASE + '/manifest.json';
-      $('urlBox').textContent = url;
+      $('urlBox').value = url;
+      $('summaryResults').textContent = resultLimit('maxStreams');
+      const types = new Set(cfg.types || ['movie', 'series']);
+      const countRows = (key) => CATALOGS[key].filter((type) => types.has(type)).length;
+      const activeOptions = cfg.cats ?? PRESETS.all;
+      const selected = new Set(activeOptions);
+      const total = PRESETS.all.reduce((sum, key) => sum + countRows(key), 0);
+      const count = activeOptions.reduce((sum, key) => sum + countRows(key), 0);
+      $('summaryCatalogs').textContent = count + ' de ' + total;
+      catalogInputs.forEach((input) => { input.disabled = countRows(input.value) === 0; });
+      document.querySelectorAll('[data-catalog-preset]').forEach((button) => {
+        const keys = PRESETS[button.dataset.catalogPreset];
+        button.setAttribute('aria-pressed', String(keys.length === selected.size && keys.every((key) => selected.has(key))));
+      });
+      document.querySelectorAll('[data-count-group]').forEach((count) => {
+        const group = document.querySelector('.checks[data-group="' + count.dataset.countGroup + '"]');
+        count.textContent = group.querySelectorAll('.cat:checked:not(:disabled)').length + '/' + group.querySelectorAll('.cat:not(:disabled)').length;
+      });
+      document.querySelectorAll('[data-limit]').forEach((btn) => {
+        const key = btn.dataset.limit;
+        const value = resultLimit(key);
+        const atBoundary = Number(btn.dataset.step) < 0 ? value <= 1 : value >= PLAYBACK[key];
+        btn.setAttribute('aria-disabled', String(atBoundary));
+      });
       $('installBtn').href = url.replace(/^https?:\\/\\//i, 'stremio://');
       $('manifestBtn').href = url;
     }
 
-    document.querySelectorAll('input, select').forEach((el) => {
+    document.querySelectorAll('input:not([readonly]), select').forEach((el) => {
       el.addEventListener('input', update);
-      el.addEventListener('change', update);
+      el.addEventListener('change', () => {
+        if (LIMITS.includes(el.id)) el.value = String(resultLimit(el.id));
+        update();
+      });
     });
-    document.querySelectorAll('.linkbtn').forEach((btn) => {
+    document.querySelectorAll('[data-catalog-preset]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const keys = new Set(PRESETS[button.dataset.catalogPreset]);
+        catalogInputs.forEach((input) => { input.checked = keys.has(input.value); });
+        update();
+      });
+    });
+    document.querySelectorAll('.catalog-text-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const group = document.querySelector('.checks[data-group="' + btn.dataset.group + '"]');
-        group.querySelectorAll('.cat').forEach((c) => { c.checked = btn.dataset.action === 'all'; });
+        group.querySelectorAll('.cat:not(:disabled)').forEach((c) => { c.checked = btn.dataset.action === 'all'; });
+        update();
+      });
+    });
+    document.querySelectorAll('[data-limit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.getAttribute('aria-disabled') === 'true') return;
+        const key = btn.dataset.limit;
+        $(key).value = String(resultLimit(key) + Number(btn.dataset.step));
         update();
       });
     });
     $('copyBtn').addEventListener('click', async () => {
-      const url = $('urlBox').textContent;
+      const field = $('urlBox');
       try {
-        await navigator.clipboard.writeText(url);
+        await navigator.clipboard.writeText(field.value);
       } catch {
-        const ta = document.createElement('textarea');
-        ta.value = url; document.body.appendChild(ta); ta.select();
-        document.execCommand('copy'); ta.remove();
+        field.focus();
+        field.select();
+        $('installStatus').textContent = 'Enlace seleccionado. Cópialo y pégalo en Stremio.';
+        return;
       }
-      $('copyBtn').textContent = '✓ Copiada';
-      setTimeout(() => { $('copyBtn').textContent = 'Copiar URL'; }, 1600);
+      $('installStatus').textContent = 'Enlace copiado. Ya puedes pegarlo en Stremio.';
     });
     update();
   </script>

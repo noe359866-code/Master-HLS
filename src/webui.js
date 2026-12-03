@@ -180,7 +180,7 @@ export const WEB_CSS = `
   code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #c7d3dd; }
 
   /* ---- Forms (Prime Video dark inputs) ---- */
-  input[type="text"], input[type="password"], input[type="url"], select {
+  input[type="text"], input[type="password"], input[type="url"], input[type="number"], select {
     width: 100%; padding: 11px 14px; border-radius: 10px;
     border: 1px solid rgba(255, 255, 255, 0.14);
     background: var(--navy); color: var(--text); font-size: 0.94rem;
@@ -190,6 +190,9 @@ export const WEB_CSS = `
     border-color: var(--accent); box-shadow: 0 0 0 3px rgba(0, 168, 225, 0.25);
   }
   label.field { display: block; font-size: 0.86rem; color: var(--muted); margin-bottom: 6px; }
+  .advanced { margin-top: 16px; }
+  .advanced summary { cursor: pointer; font-weight: 600; }
+  .advanced[open] summary { margin-bottom: 12px; }
   .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
   .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; }
   .check { display: flex; gap: 10px; align-items: center; font-size: 0.94rem; color: var(--text); cursor: pointer; }
@@ -235,7 +238,7 @@ function esc(str) {
 /** Sticky top navigation shared by every page. */
 export function renderNav({ active = 'home', installHref = '/configure' } = {}) {
   const link = (href, label, key) =>
-    `<a href="${href}"${active === key ? ' class="active"' : ''}>${label}</a>`;
+    `<a href="${href}"${active === key ? ' class="active" aria-current="page"' : ''}>${label}</a>`;
   return `<nav class="nav">
     <div class="nav-inner">
       <a class="logo" href="/"><img class="logo-img" src="/assets/logo-small.png" alt="" onerror="this.remove()" />Fan<span class="plus">pelis</span></a>
