@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/provider-smoke.yml'
       - 'scripts/smoke-providers.js'
+      - 'scripts/compare-lamovie.js'
       - 'src/providers/spanish-catalogs.js'
       - 'src/utils/embeds.js'
       - 'src/utils/http.js'
@@ -29,5 +30,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Comparar cliente público de LaMovie con LaMovieBot
+        run: node scripts/compare-lamovie.js
       - name: Consultar proveedores sin credenciales
         run: node scripts/smoke-providers.js
