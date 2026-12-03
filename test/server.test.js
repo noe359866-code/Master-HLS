@@ -211,6 +211,9 @@ test('getBaseConfig lists 17 direct sources and enables PelisJuanita by default'
   assert.equal(health.providers.cinecalidad, true);
   assert.equal(health.providers.lamovie, true);
   assert.equal(health.providers.videoapp, true);
+  assert.equal(health.providers.frikiserie, true);
+  assert.equal(defaults.frikiserieBaseUrl, 'https://www.frikiserie.com');
+  assert.equal(getBaseConfig({ ENABLE_FRIKISERIE: '0' }).enableFrikiSerie, false);
   assert.equal(defaults.videoappBaseUrl, 'https://videoapp.zip');
   assert.equal(getBaseConfig({ ENABLE_VIDEOAPP: '0' }).enableVideoApp, false);
   assert.equal(health.providers.pelisjuanita, true);

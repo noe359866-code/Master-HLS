@@ -129,7 +129,9 @@ async function main() {
     ['VideoApp', resolveVideoAppStreams],
     ['FrikiSeries', resolveFrikiSerieStreams, frikiSamples],
   ];
-  const runs = await Promise.all(providers.map(async ([provider, resolver, titles = samples]) => {
+  const selection = process.argv.includes('--frikiserie') ? providers.slice(-1)
+    : process.argv.includes('--general') ? providers.slice(0, -1) : providers;
+  const runs = await Promise.all(selection.map(async ([provider, resolver, titles = samples]) => {
     const results = [];
     for (const media of titles) {
       results.push({ provider, media, ...(await probe(resolver, media, config)) });
@@ -143,7 +145,7 @@ async function main() {
     annotate(verified ? 'notice' : 'warning', `${provider} / ${label}: ${reason}, ${found} candidatos, ${verified} verificados. ${trace.map(compact).join(' ~ ')}`);
     summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} |`);
   }
-  // Require a media verification for each format supported by the provider.
+  // Require a media verification for each content type supported by the provider.
   const failed = runs.filter((run) => {
     const expectedTypes = ({ CineCalidad: ['movie'], FrikiSeries: ['series'] })[run[0].provider] || ['movie', 'series'];
     return !expectedTypes.every((type) => run.some((item) => item.media.type === type && item.verified > 0));
