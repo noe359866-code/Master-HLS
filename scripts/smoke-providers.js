@@ -134,11 +134,14 @@ async function main() {
     annotate(verified ? 'notice' : 'warning', `${provider} / ${label}: ${reason}, ${found} candidatos, ${verified} verificados. ${trace.map(compact).join(' ~ ')}`);
     summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} |`);
   }
-  // A provider is corroborated for this sample only if it serves at least one
-  // movie AND the exact episode. CI with fixtures is a separate workflow.
-  const failed = runs.filter((run) => !['movie', 'series'].every((type) => run.some((item) => item.media.type === type && item.verified > 0)));
+  // CineCalidad is verified for movies only. The other providers must verify a
+  // movie and the exact episode. Fixture-based CI runs independently.
+  const failed = runs.filter((run) => {
+    const expectedTypes = run[0].provider === 'CineCalidad' ? ['movie'] : ['movie', 'series'];
+    return !expectedTypes.every((type) => run.some((item) => item.media.type === type && item.verified > 0));
+  });
   if (failed.length) {
-    const line = `Sin cobertura de película y episodio verificada: ${failed.map((run) => run[0].provider).join(', ')}.`;
+    const line = `Sin la cobertura esperada verificada: ${failed.map((run) => run[0].provider).join(', ')}.`;
     summary.push('', line);
     annotate('error', line);
     process.exitCode = 1;
