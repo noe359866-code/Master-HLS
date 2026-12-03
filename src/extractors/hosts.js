@@ -1,3 +1,4 @@
+import * as cheerio from 'cheerio';
 import {
   decodeBase64Payloads,
   decodeJuicyCodes,
@@ -11,7 +12,7 @@ import {
 import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, fetchWithTimeout, getOrigin, resolveUrl } from '../utils/http.js';
 import { classifyMediaUrl } from '../utils/stream.js';
 
-const SUBTITLE_SKIP_RE = /thumbnail\.vtt/i;
+const SUBTITLE_SKIP_RE = /thumbnail\.vtt|\/thumbnails?\/|sprite\.vtt/i;
 
 function buildCorpuses(html) {
   const raw = String(html || '');
@@ -26,6 +27,73 @@ function buildCorpuses(html) {
     list.push(b64, unescapeSource(b64));
   }
   return list;
+}
+
+function subtitleLangFrom(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (/eng|english|ingl/.test(s)) return 'eng';
+  if (/por|portugu/.test(s)) return 'por';
+  return 'spa';
+}
+
+/**
+ * Extract caption/subtitle tracks (.srt/.vtt) from JWPlayer `tracks:[...]`,
+ * Playerjs `subtitle:"..."` configs and HTML <track> tags. Works on packed,
+ * base64-encoded and JuicyCodes corpora too. Thumbnails/sprites are skipped.
+ */
+export function extractSubtitlesFromText(text, baseUrl = '') {
+  const out = [];
+  const seen = new Set();
+
+  const push = (raw, langRaw = '') => {
+    const resolved = baseUrl ? resolveUrl(baseUrl, raw) : String(raw || '').trim();
+    if (!resolved) return;
+    const cleaned = resolved.replace(/\\/g, '');
+    if (SUBTITLE_SKIP_RE.test(cleaned)) return;
+    if (!/\.(?:srt|vtt)(?:\?|$)/i.test(cleaned)) return;
+    if (seen.has(cleaned)) return;
+    seen.add(cleaned);
+    out.push({ url: cleaned, lang: subtitleLangFrom(langRaw) });
+  };
+
+  for (const corpus of buildCorpuses(text)) {
+    // JWPlayer tracks: [{ file: "...", label: "Español", kind: "captions" }]
+    const tracksMatch = corpus.match(/tracks\s*:\s*\[([\s\S]*?)\]/);
+    if (tracksMatch) {
+      const objRe = /\{([^{}]+)\}/g;
+      let om;
+      while ((om = objRe.exec(tracksMatch[1])) !== null) {
+        const inner = om[1];
+        if (/kind["']?\s*:\s*["']?(?:thumbnails|chapters|metadata)/i.test(inner)) continue;
+        const file = inner.match(/["']?file["']?\s*:\s*["']([^"']+)["']/i)?.[1];
+        const label = inner.match(/["']?(?:label|srclang|language)["']?\s*:\s*["']([^"']+)["']/i)?.[1] || '';
+        if (file) push(file, label);
+      }
+    }
+
+    // Playerjs / generic: subtitle: "[Español]https://...srt,[English]https://...srt"
+    const subMatch = corpus.match(/["']?(?:subtitle|subtitles|captions)["']?\s*[:=]\s*["']([^"']+\.(?:srt|vtt)[^"']*)["']/i);
+    if (subMatch) {
+      for (const part of subMatch[1].split(',')) {
+        const label = part.match(/^\[([^\]]+)\]/)?.[1] || '';
+        const url = part.replace(/^\[[^\]]+\]/, '').trim();
+        if (url) push(url, label);
+      }
+    }
+
+    // HTML <track kind="captions" src="..." srclang="es">
+    const trackRe = /<track\b[^>]*>/gi;
+    let tm;
+    while ((tm = trackRe.exec(corpus)) !== null) {
+      const tag = tm[0];
+      if (/kind\s*=\s*["']?(?:thumbnails|chapters|metadata)/i.test(tag)) continue;
+      const src = tag.match(/src\s*=\s*["']([^"']+)["']/i)?.[1];
+      const srclang = tag.match(/srclang\s*=\s*["']([^"']+)["']/i)?.[1] || tag.match(/label\s*=\s*["']([^"']+)["']/i)?.[1] || '';
+      if (src) push(src, srclang);
+    }
+  }
+
+  return out;
 }
 
 export function extractMediaUrlsFromText(text, baseUrl = '') {
@@ -44,9 +112,9 @@ export function extractMediaUrlsFromText(text, baseUrl = '') {
   };
 
   for (const corpus of buildCorpuses(text)) {
-    // 1. Keyed player properties: file: "...", src: "...", hls: "..."
+    // 1. Keyed player properties: file: "...", src: "...", hls: "...", hls2: "..."
     const keyedRe =
-      /(?:file|src|source|url|hls(?:_?url)?|mp4|video(?:_?url)?|stream(?:_?url)?|playlist|manifest)\s*[:=]\s*["'`]((?:https?:)?\/\/[^"'`\s<>\\]+|\/[^"'`\s<>\\]+\.(?:m3u8|mp4)[^"'`\s<>\\]*)["'`]/gi;
+      /(?:file|src|source|url|hls\d?(?:_?url)?|mp4|video(?:_?url)?|stream(?:_?url)?|playlist|manifest|link|download(?:_?url)?|play(?:_?url)?)\s*[:=]\s*["'`]((?:https?:)?\/\/[^"'`\s<>\\]+|\/[^"'`\s<>\\]+\.(?:m3u8|mp4)[^"'`\s<>\\]*)["'`]/gi;
     let m;
     while ((m = keyedRe.exec(corpus)) !== null) {
       pushUrl(m[1]);
@@ -107,23 +175,7 @@ export async function extractPaulinito(embedUrl, { referer = 'https://pelis182.n
   const playerOrigin = getOrigin(res.url || cleanUrl, 'https://paulinito.com');
   const streamReferer = `${playerOrigin}/`;
   const corpuses = buildCorpuses(res.text);
-
-  const subtitles = [];
-  const seenSubs = new Set();
-  for (const corpus of corpuses) {
-    const tracksMatch = corpus.match(/tracks\s*:\s*\[([\s\S]*?)\]/);
-    if (tracksMatch) {
-      const fileRe = /["']?file["']?\s*:\s*["'](https?:\/\/[^"']+)["']/g;
-      let fm;
-      while ((fm = fileRe.exec(tracksMatch[1])) !== null) {
-        const subUrl = fm[1].trim();
-        if (SUBTITLE_SKIP_RE.test(subUrl) || seenSubs.has(subUrl)) continue;
-        if (!/\.(?:srt|vtt)(?:\?|$)/i.test(subUrl)) continue;
-        seenSubs.add(subUrl);
-        subtitles.push({ url: subUrl, lang: 'spa' });
-      }
-    }
-  }
+  const subtitles = extractSubtitlesFromText(res.text, res.url || cleanUrl);
 
   const out = [];
   const seenUrls = new Set();
@@ -210,6 +262,7 @@ export async function extractVidHide(embedUrl, { referer = 'https://flixlatam.co
     if (!candidates.some((c) => c.url === item.url)) candidates.push(item);
   }
 
+  const subtitles = extractSubtitlesFromText(res.text, res.url || embedUrl);
   return candidates
     .slice(0, 3)
     .map((c) =>
@@ -221,6 +274,7 @@ export async function extractVidHide(embedUrl, { referer = 'https://flixlatam.co
         quality: c.quality,
         referer: `${origin}/`,
         origin,
+        subtitles,
       }),
     )
     .filter(Boolean);
@@ -234,6 +288,7 @@ export async function extractStreamWish(embedUrl, { referer = 'https://flixlatam
   if (!res.ok || !res.text) return [];
 
   const origin = getOrigin(res.url || embedUrl);
+  const subtitles = extractSubtitlesFromText(res.text, res.url || embedUrl);
   return extractMediaUrlsFromText(res.text, res.url || embedUrl)
     .slice(0, 3)
     .map((c) =>
@@ -245,6 +300,7 @@ export async function extractStreamWish(embedUrl, { referer = 'https://flixlatam
         quality: c.quality,
         referer: `${origin}/`,
         origin,
+        subtitles,
       }),
     )
     .filter(Boolean);
@@ -645,10 +701,9 @@ export async function extractVimeos(embedUrl, { referer = 'https://spinoff.link/
 
   const finalUrl = res.url || embedUrl;
   const origin = getOrigin(finalUrl) || 'https://vimeos.net';
-  const unpacked = unpackAllDeanEdwards(res.text).join('\n') || res.text;
-  const subtitles = extractSubtitlesFromText(unpacked, finalUrl);
+  const subtitles = extractSubtitlesFromText(res.text, finalUrl);
 
-  return extractMediaUrlsFromText(unpacked, finalUrl)
+  return extractMediaUrlsFromText(res.text, finalUrl)
     .slice(0, 3)
     .map((c) =>
       makeResult({
@@ -665,7 +720,17 @@ export async function extractVimeos(embedUrl, { referer = 'https://spinoff.link/
     .filter(Boolean);
 }
 
-export async function extractGenericEmbed(embedUrl, { host = 'Embed', referer = '', language = '', timeoutMs = 10_000 } = {}) {
+const AD_IFRAME_RE = /about:blank|google|gstatic|facebook|twitter|doubleclick|adsystem|adservice|cloudflare|recaptcha|hcaptcha|\/ads?\/|popunder|banner/i;
+
+/**
+ * Generic embed extractor: handles packed/obfuscated players (Uqload, Vidmoly,
+ * LuluStream, Vidguard, ...), plain <video>/<source> tags, caption tracks and
+ * one level of iframe indirection for "jump" pages.
+ */
+export async function extractGenericEmbed(
+  embedUrl,
+  { host = 'Embed', referer = '', language = '', timeoutMs = 10_000, depth = 0 } = {},
+) {
   const res = await fetchText(embedUrl, {
     headers: buildBrowserHeaders({ Referer: referer || `${getOrigin(embedUrl)}/` }),
     timeoutMs,
@@ -674,7 +739,47 @@ export async function extractGenericEmbed(embedUrl, { host = 'Embed', referer = 
 
   const finalUrl = res.url || embedUrl;
   const origin = getOrigin(finalUrl);
-  return extractMediaUrlsFromText(res.text, finalUrl)
+  const subtitles = extractSubtitlesFromText(res.text, finalUrl);
+
+  const found = extractMediaUrlsFromText(res.text, finalUrl);
+  const seen = new Set(found.map((f) => f.url));
+
+  // Plain HTML5 players with relative URLs (not caught by the text regexes).
+  try {
+    const $ = cheerio.load(res.text);
+    $('video[src], video source[src], source[src]').each((_, el) => {
+      const src = resolveUrl(finalUrl, $(el).attr('src') || '');
+      if (!src || seen.has(src)) return;
+      const fmt = classifyMediaUrl(src, $(el).attr('type') || '');
+      if (!fmt) return;
+      seen.add(src);
+      found.push({ url: src, format: fmt, quality: $(el).attr('label') || $(el).attr('size') || '' });
+    });
+
+    // No direct media: follow one level of embedded player iframes.
+    if (found.length === 0 && depth < 1) {
+      const frames = [];
+      $('iframe[src], iframe[data-src]').each((_, el) => {
+        const src = resolveUrl(finalUrl, $(el).attr('src') || $(el).attr('data-src') || '');
+        if (!src || src === finalUrl || AD_IFRAME_RE.test(src) || frames.includes(src)) return;
+        frames.push(src);
+      });
+      for (const frame of frames.slice(0, 2)) {
+        const sub = await extractStreamsFromEmbed(frame, {
+          host,
+          referer: finalUrl,
+          language,
+          timeoutMs,
+          depth: depth + 1,
+        });
+        if (sub.length > 0) return sub;
+      }
+    }
+  } catch {
+    // Malformed HTML: keep whatever the text scan found.
+  }
+
+  return found
     .slice(0, 3)
     .map((c) =>
       makeResult({
@@ -685,9 +790,90 @@ export async function extractGenericEmbed(embedUrl, { host = 'Embed', referer = 
         quality: c.quality,
         referer: `${origin}/`,
         origin,
+        subtitles,
       }),
     )
     .filter(Boolean);
+}
+
+const OKRU_QUALITY = {
+  mobile: '144p',
+  lowest: '240p',
+  low: '360p',
+  sd: '480p',
+  hd: '720p',
+  full: '1080p',
+  quad: '1440p',
+  ultra: '4K',
+};
+
+/**
+ * Ok.ru extractor: the embed page carries a HTML-escaped `data-options` JSON
+ * whose flashvars.metadata holds direct MP4 URLs (no .mp4 extension).
+ */
+export async function extractOkru(embedUrl, { referer = '', language = '', timeoutMs = 10_000 } = {}) {
+  const res = await fetchText(embedUrl, {
+    headers: buildBrowserHeaders({ Referer: referer || 'https://ok.ru/' }),
+    timeoutMs,
+  });
+  if (!res.ok || !res.text) return [];
+
+  const finalUrl = res.url || embedUrl;
+  const origin = getOrigin(finalUrl, 'https://ok.ru');
+  const out = [];
+  const seen = new Set();
+
+  const addVideo = (rawUrl, name) => {
+    const url = String(rawUrl || '').replace(/\\u0026/gi, '&').replace(/\\\//g, '/').trim();
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) return;
+    seen.add(url);
+    out.push(
+      makeResult({
+        url,
+        format: 'mp4',
+        host: 'Okru',
+        language,
+        quality: OKRU_QUALITY[String(name || '').toLowerCase()] || '',
+        referer: `${origin}/`,
+        origin,
+      }),
+    );
+  };
+
+  try {
+    const $ = cheerio.load(res.text);
+    const rawOptions =
+      $('[data-module="OKVideo"]').attr('data-options') ||
+      $('[data-options]').first().attr('data-options') ||
+      '';
+    if (rawOptions) {
+      let options;
+      try {
+        options = JSON.parse(rawOptions);
+      } catch {
+        options = JSON.parse(unescapeSource(rawOptions));
+      }
+      const metadataRaw = options?.flashvars?.metadata;
+      const metadata = typeof metadataRaw === 'string' ? JSON.parse(metadataRaw) : metadataRaw;
+      const videos = Array.isArray(metadata?.videos) ? metadata.videos : [];
+      // Highest quality first.
+      const order = ['ultra', 'quad', 'full', 'hd', 'sd', 'low', 'lowest', 'mobile'];
+      const sorted = [...videos].sort(
+        (a, b) => order.indexOf(String(a?.name).toLowerCase()) - order.indexOf(String(b?.name).toLowerCase()),
+      );
+      for (const v of sorted) addVideo(v?.url, v?.name);
+    }
+  } catch {
+    // Fall through to text scan below.
+  }
+
+  if (out.length === 0) {
+    for (const m of String(res.text).matchAll(/"url"\s*:\s*"(https?:[^"]+mycdn\.me[^"]+)"/gi)) {
+      addVideo(m[1], '');
+    }
+  }
+
+  return out.filter(Boolean).slice(0, 3);
 }
 
 const HOST_RULES = [
@@ -716,7 +902,20 @@ const HOST_RULES = [
   { name: 'MixDrop', re: /m(?:i)?xdrop|mdy48tn97/i, fn: extractMixDrop },
   { name: 'MP4Upload', re: /mp4upload/i, fn: extractMp4Upload },
   { name: 'Doodstream', re: /dood|vide0\.net|ds2play|d000d/i, fn: extractDoodstream },
-  { name: 'Streamtape', re: /streamtape|strtape/i, fn: extractStreamtape },
+  { name: 'Streamtape', re: /streamtape|strtape|strp2p|stape/i, fn: extractStreamtape },
+  { name: 'Uqload', re: /uqload|uqloads/i, fn: (url, opts) => extractGenericEmbed(url, { ...opts, host: 'Uqload' }) },
+  { name: 'Vidmoly', re: /vidmoly/i, fn: (url, opts) => extractGenericEmbed(url, { ...opts, host: 'Vidmoly' }) },
+  {
+    name: 'LuluStream',
+    re: /luluvdo|luluvid|lulustream|1am\.sv/i,
+    fn: (url, opts) => extractGenericEmbed(url, { ...opts, host: 'LuluStream' }),
+  },
+  {
+    name: 'Vidguard',
+    re: /vidguard|listeamed|bembed|vgfplay|fslinks|embedv2/i,
+    fn: (url, opts) => extractGenericEmbed(url, { ...opts, host: 'Vidguard' }),
+  },
+  { name: 'Okru', re: /ok\.ru|okru|odnoklassniki/i, fn: extractOkru },
 ];
 
 /**
@@ -725,7 +924,7 @@ const HOST_RULES = [
  */
 export async function extractStreamsFromEmbed(
   embedUrl,
-  { host = '', language = '', referer = '', timeoutMs = 10_000 } = {},
+  { host = '', language = '', referer = '', timeoutMs = 10_000, depth = 0 } = {},
 ) {
   const url = String(embedUrl || '').trim();
   if (!/^https?:\/\//i.test(url)) return [];
@@ -754,9 +953,9 @@ export async function extractStreamsFromEmbed(
   const targetMatch = `${host} ${url}`;
   for (const rule of HOST_RULES) {
     if (rule.re.test(targetMatch)) {
-      return rule.fn(url, { referer, language, timeoutMs });
+      return rule.fn(url, { referer, language, timeoutMs, depth });
     }
   }
 
-  return extractGenericEmbed(url, { host: host || 'Embed', referer, language, timeoutMs });
+  return extractGenericEmbed(url, { host: host || 'Embed', referer, language, timeoutMs, depth });
 }

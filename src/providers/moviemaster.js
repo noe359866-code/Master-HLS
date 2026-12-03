@@ -1,10 +1,11 @@
 import * as cheerio from 'cheerio';
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
+import { fulfilledValues, mapLimit } from '../utils/async.js';
 import { decodeBase64Payloads, unpackAllDeanEdwards, unescapeSource } from '../utils/crypto.js';
 import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, getOrigin, resolveUrl } from '../utils/http.js';
 import { classifyMediaUrl, detectQuality, isBlacklistedUrl, normalizeLanguage } from '../utils/stream.js';
 
-const DEMO_BASE_URL = 'https://demo.moviemaster.lat';
+const MOVIE_MASTER_BASE_URL = 'https://demo.moviemaster.lat';
 const API_BASE_URL = 'https://api.moviemaster.lat';
 
 function isBlockedHostUrl(url) {
@@ -33,7 +34,33 @@ function tokenize(value) {
     .filter((w) => w.length >= 2);
 }
 
-function buildIframeHeaders(referer = `${DEMO_BASE_URL}/`) {
+/** Fuzzy title similarity (0-100) between two already-normalized strings. */
+export function titleSimilarity(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 100;
+
+  // Containment, scaled by length ratio so "Up" does not match "Up Close".
+  let contain = 0;
+  if (a.includes(b) || b.includes(a)) {
+    const ratio = Math.min(a.length, b.length) / Math.max(a.length, b.length);
+    contain = Math.round(90 * ratio);
+  }
+
+  // Token Jaccard overlap (order-independent, robust to articles/punctuation).
+  const as = new Set(tokenize(a));
+  const bs = new Set(tokenize(b));
+  let jaccard = 0;
+  if (as.size && bs.size) {
+    let inter = 0;
+    for (const w of as) if (bs.has(w)) inter++;
+    const union = as.size + bs.size - inter;
+    if (union > 0) jaccard = Math.round(85 * (inter / union));
+  }
+
+  return Math.max(contain, jaccard);
+}
+
+function buildIframeHeaders(referer = `${MOVIE_MASTER_BASE_URL}/`) {
   return buildBrowserHeaders({
     Referer: referer,
     Origin: getOrigin(referer),
@@ -60,7 +87,42 @@ export function isMovieMasterDomain(url, extraOrigin = '') {
   }
 }
 
-export function parseMovieMasterSearch(html, baseUrl = DEMO_BASE_URL) {
+/** Derive a clean, normalized title from a /movie/<slug>-<year> or /series/<slug> URL. */
+export function slugToTitle(url) {
+  try {
+    const seg = new URL(url).pathname.split('/').filter(Boolean).pop() || '';
+    return seg.replace(/-(?:19|20)\d{2}$/, '').replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  } catch {
+    return '';
+  }
+}
+
+/** Release year encoded at the end of a movie slug (series slugs carry none). */
+function slugYear(url) {
+  const m = String(url || '').match(/-(19\d{2}|20\d{2})(?:[/?#]|$)/);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Clean a catalog card's text: the site concatenates "Title<rating>% <year><duration>"
+ * (and prefixes series with "Serie"). Recover just the title.
+ */
+export function cleanCardTitle(raw, fallback = '') {
+  let t = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!t) return fallback;
+  // The "Serie"/"Película" badge is glued to the title (no space); only strip it
+  // when an uppercase/digit (the real title's start) follows, so "Series…" survives.
+  t = t.replace(/^(?:Serie|Pel[ií]cula)\s*(?=[A-ZÁÉÍÓÚÑ0-9])/, '').trim();
+  // The title always precedes the rating percentage.
+  const pct = t.search(/\d{1,3}\s*%/);
+  if (pct > 0) t = t.slice(0, pct).trim();
+  // Strip a trailing year glued to a duration / season count (e.g. "19992h 11m", "20211 temporada").
+  t = t.replace(/\s*(?:19|20)\d{2}\s*(?:\d{1,2}\s*h\s*\d{1,2}\s*m|\d{1,2}\s*m|\d+\s*temporadas?)?\s*$/i, '').trim();
+  if (t.length < 2) return fallback || t;
+  return t;
+}
+
+export function parseMovieMasterSearch(html, baseUrl = MOVIE_MASTER_BASE_URL) {
   const $ = cheerio.load(html);
   const results = [];
   const seen = new Set();
@@ -70,63 +132,91 @@ export function parseMovieMasterSearch(html, baseUrl = DEMO_BASE_URL) {
     if (/\/season\/\d+\/episode\/\d+/i.test(rawHref)) return;
     const url = resolveUrl(baseUrl, rawHref);
     if (!url || seen.has(url)) return;
+    // Ignore in-page anchors (#watch / #trailer) and taxonomy links.
+    if (/\/(?:year|genre|person|movies|series)\/?$/i.test(rawHref) && !/\/(?:movie|series)\/[^/]+/i.test(rawHref)) return;
     seen.add(url);
 
+    const type = /\/series\//i.test(url) ? 'series' : 'movie';
+    const slugTitle = slugToTitle(url);
     const card = $(el).closest('article, .card, .group, li, div');
-    const title =
-      $(el).find('h2, h3, h4, .title').first().text().trim() ||
-      $(el).attr('title')?.trim() ||
-      $(el).attr('aria-label')?.trim() ||
-      $(el).text().trim();
-    if (!title) return;
+    const rawText = $(el).text().replace(/\s+/g, ' ').trim();
 
-    const yearMatch = `${title} ${url} ${card.text()}`.match(/\b(19\d{2}|20\d{2})\b/);
-    results.push({
-      url,
-      title: title.replace(/\s*\(\d{4}\)\s*$/, '').trim(),
-      year: yearMatch ? Number(yearMatch[1]) : null,
-      type: url.includes('/series/') ? 'series' : 'movie',
-    });
+    const heading = $(el).find('h2, h3, h4, [class*="title" i]').first().text().trim();
+    const attrTitle = $(el).attr('title')?.trim() || $(el).attr('aria-label')?.trim() || '';
+    const imgAlt = $(el).find('img[alt]').first().attr('alt')?.trim() || '';
+    const title = (heading || attrTitle || imgAlt || cleanCardTitle(rawText, slugTitle) || slugTitle)
+      .replace(/\s*\(\d{4}\)\s*$/, '')
+      .trim();
+    if (!title && !slugTitle) return;
+
+    // Year: movie slug is authoritative; otherwise read it from the card text
+    // (handles both a standalone "2013" and a glued "20211 temporada").
+    const durYear = rawText.match(/((?:19|20)\d{2})(?=\d{1,2}\s*h|\d{1,2}\s*m|\d+\s*temporada)/i);
+    const textYear = `${title} ${card.text()}`.match(/\b(19\d{2}|20\d{2})\b/);
+    const year = slugYear(url) || (durYear ? Number(durYear[1]) : null) || (textYear ? Number(textYear[1]) : null);
+
+    results.push({ url, title: title || slugTitle, slugTitle, year, type });
   });
 
   return results;
 }
 
-function scoreSearchCandidate(candidate, media) {
-  let score = 0;
-  if (candidate.type === media.type) score += 45;
-  else score -= 45;
+function mediaTitlePool(media) {
+  return [media.title, media.originalTitle, ...(Array.isArray(media.titles) ? media.titles : [])].filter(Boolean);
+}
 
-  const candTitle = normalizeText(candidate.title);
-  const titles = [media.title, media.originalTitle, media.englishTitle].filter(Boolean).map(normalizeText);
+/**
+ * Locate the canonical episode permalink on a series/season page.
+ * MovieMaster uses `/series/<slug>/season/<s>/episode/<e>`; matching the exact
+ * numbers (with a boundary so episode 1 never matches episode 10) is far more
+ * reliable than blindly concatenating the path.
+ */
+export function findMovieMasterEpisode(html, baseUrl, season, episode) {
+  const s = Number(season);
+  const e = Number(episode);
+  if (!Number.isInteger(s) || !Number.isInteger(e)) return null;
+  const $ = cheerio.load(String(html || ''));
+  const re = new RegExp(`/season/${s}/episode/${e}(?:[/?#]|$)`, 'i');
+  let found = null;
+  $('a[href*="/season/"]').each((_, el) => {
+    if (found) return;
+    const href = resolveUrl(baseUrl, $(el).attr('href') || '');
+    if (href && re.test(href)) found = href.split('#')[0];
+  });
+  return found;
+}
 
-  let bestTitle = 0;
-  for (const t of titles) {
-    if (!t || !candTitle) continue;
-    if (candTitle === t) {
-      bestTitle = Math.max(bestTitle, 110);
-    } else if (candTitle.includes(t) || t.includes(candTitle)) {
-      bestTitle = Math.max(bestTitle, 65);
-    } else {
-      const tSet = new Set(tokenize(t));
-      const cWords = tokenize(candTitle);
-      if (tSet.size && cWords.length) {
-        let overlap = 0;
-        for (const w of cWords) if (tSet.has(w)) overlap++;
-        bestTitle = Math.max(bestTitle, Math.round((overlap / Math.max(tSet.size, cWords.length)) * 70));
-      }
-    }
+/** Build the episode URL directly when the series page does not list it. */
+export function movieMasterEpisodeUrl(seriesUrl, season, episode) {
+  return `${String(seriesUrl || '').replace(/\/+$/, '')}/season/${Number(season)}/episode/${Number(episode)}`;
+}
+
+/**
+ * Score a catalog candidate. Returns { score, titleScore } where titleScore is
+ * the pure title match (0-100). Callers MUST gate on titleScore so a candidate
+ * can never qualify on type/year alone (the old +45 type-only bug).
+ */
+export function scoreSearchCandidate(candidate, media) {
+  const mediaTitles = mediaTitlePool(media).map(normalizeText).filter(Boolean);
+  const candTitles = [candidate.title, candidate.slugTitle].map(normalizeText).filter(Boolean);
+
+  let titleScore = 0;
+  for (const t of mediaTitles) {
+    for (const c of candTitles) titleScore = Math.max(titleScore, titleSimilarity(c, t));
   }
-  score += bestTitle;
+
+  let score = titleScore;
+  if (candidate.type === media.type) score += 25;
+  else score -= 60;
 
   if (media.year && candidate.year) {
     const diff = Math.abs(Number(media.year) - Number(candidate.year));
     if (diff === 0) score += 30;
-    else if (diff === 1) score += 10;
-    else if (diff >= 4) score -= 25;
+    else if (diff === 1) score += 12;
+    else if (diff >= 3) score -= 30;
   }
 
-  return score;
+  return { score, titleScore };
 }
 
 function inferLangFromContext(text, fallback = 'Latino') {
@@ -364,7 +454,7 @@ function sameHostname(a, b) {
 
 export async function resolvePlayerUrl(
   playerUrl,
-  { referer = `${DEMO_BASE_URL}/`, langHint = '', timeoutMs = 9000, cookie = '', providerName = 'MovieMaster' } = {},
+  { referer = `${MOVIE_MASTER_BASE_URL}/`, langHint = '', timeoutMs = 9000, cookie = '', providerName = 'MovieMaster' } = {},
 ) {
   const headers = buildIframeHeaders(referer);
   if (cookie && sameHostname(playerUrl, referer)) {
@@ -410,65 +500,69 @@ export async function resolvePlayerUrl(
   }
 
   if (uniqueEmbeds.length > 0) {
-    const hostResults = await Promise.all(
-      uniqueEmbeds.slice(0, 6).map(async (embed) => {
-        const resStreams = await extractStreamsFromEmbed(embed.url, {
-          referer: res.url || playerUrl,
-          language: embed.language || langHint,
-          timeoutMs: 8000,
-        });
-        return resStreams.map((s) => ({
-          ...s,
-          provider: providerName,
-          language: s.language || embed.language || langString(langHint) || 'Latino',
-          quality: s.quality || embed.quality || '',
-        }));
-      }),
-    );
-    streams.push(...hostResults.flat());
+    // One dead embed must not kill the whole provider: isolate failures.
+    const hostResults = await mapLimit(uniqueEmbeds.slice(0, 6), 4, async (embed) => {
+      const resStreams = await extractStreamsFromEmbed(embed.url, {
+        referer: res.url || playerUrl,
+        language: embed.language || langHint,
+        timeoutMs: 8000,
+      });
+      return resStreams.map((s) => ({
+        ...s,
+        provider: providerName,
+        language: s.language || embed.language || langString(langHint) || 'Latino',
+        quality: s.quality || embed.quality || '',
+      }));
+    });
+    streams.push(...fulfilledValues(hostResults));
   }
 
   return streams;
 }
 
-export async function searchDemoCatalog(media, { demoBaseUrl = DEMO_BASE_URL, timeoutMs = 8000, cookie = '' } = {}) {
+export async function searchMovieMasterCatalog(media, { catalogBaseUrl = MOVIE_MASTER_BASE_URL, timeoutMs = 8000, cookie = '' } = {}) {
   const queries = [];
-  for (const q of [media.title, media.originalTitle, media.englishTitle]) {
-    const clean = String(q || '').replace(/[:\-–—]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (clean && !queries.includes(clean)) queries.push(clean);
+  for (const q of mediaTitlePool(media)) {
+    const clean = String(q || '')
+      .replace(/\s*\((?:19|20)\d{2}\)\s*$/g, '') // "(2001)"
+      .replace(/\s+(?:19|20)\d{2}\s*$/g, '') // trailing " 2001"
+      .replace(/[:\-–—]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (clean && !queries.some((x) => normalizeText(x) === normalizeText(clean))) queries.push(clean);
   }
   if (!queries.length) return [];
 
   const candidates = [];
   const seen = new Set();
 
-  for (const query of queries.slice(0, 2)) {
-    const headers = buildBrowserHeaders({ Referer: `${demoBaseUrl}/` });
+  for (const query of queries.slice(0, 4)) {
+    const headers = buildBrowserHeaders({ Referer: `${catalogBaseUrl}/` });
     if (cookie) headers.Cookie = cookie;
-    const res = await fetchText(`${demoBaseUrl}/search?q=${encodeURIComponent(query)}`, {
+    const res = await fetchText(`${catalogBaseUrl}/search?q=${encodeURIComponent(query)}`, {
       headers,
       timeoutMs,
       retries: 1,
     });
     if (!res.ok || !res.text) continue;
 
-    for (const item of parseMovieMasterSearch(res.text, demoBaseUrl)) {
-      if (!seen.has(item.url)) {
-        seen.add(item.url);
-        candidates.push(item);
-      }
+    for (const item of parseMovieMasterSearch(res.text, catalogBaseUrl)) {
+      if (seen.has(item.url)) continue;
+      seen.add(item.url);
+      const { score, titleScore } = scoreSearchCandidate(item, media);
+      // Require a genuine title match; type/year alone must never qualify.
+      if (titleScore >= 45 && score >= 55) candidates.push({ ...item, score, titleScore });
     }
-    if (candidates.length > 0) break;
+
+    // Stop as soon as we have a confident, type-correct exact-title hit.
+    if (candidates.some((c) => c.titleScore >= 95 && c.type === media.type)) break;
   }
 
-  return candidates
-    .map((c) => ({ ...c, score: scoreSearchCandidate(c, media) }))
-    .filter((c) => c.score >= 35)
-    .sort((a, b) => b.score - a.score);
+  return candidates.sort((a, b) => b.score - a.score || b.titleScore - a.titleScore);
 }
 
 export async function resolveMovieMasterStreams(media, config = {}) {
-  const demoBaseUrl = String(config.moviemasterDemoUrl || DEMO_BASE_URL).replace(/\/+$/, '');
+  const catalogBaseUrl = String(config.moviemasterBaseUrl || MOVIE_MASTER_BASE_URL).replace(/\/+$/, '');
   const apiBaseUrl = String(config.moviemasterApiUrl || API_BASE_URL).replace(/\/+$/, '');
   const timeoutMs = config.providerTimeoutMs || 15_000;
 
@@ -482,60 +576,72 @@ export async function resolveMovieMasterStreams(media, config = {}) {
         : `${apiBaseUrl}/e/movie/${media.tmdbId}`;
 
     const directPlayerStreams = await resolvePlayerUrl(playerUrl, {
-      referer: `${demoBaseUrl}/`,
+      referer: `${catalogBaseUrl}/`,
       timeoutMs: Math.min(timeoutMs, 10_000),
     });
     collected.push(...directPlayerStreams);
   }
 
-  // 2. Fallback / supplement via demo.moviemaster.lat catalog pages
+  // 2. Fallback / supplement via demo.moviemaster.lat catalog pages.
+  //    Try the best-scoring matches in order until one yields playable streams.
   if (collected.length === 0) {
-    const candidates = await searchDemoCatalog(media, { demoBaseUrl, timeoutMs: 7000 });
-    const best = candidates[0];
-    if (best) {
+    const candidates = await searchMovieMasterCatalog(media, { catalogBaseUrl, timeoutMs: Math.min(timeoutMs, 7000) });
+    for (const best of candidates.slice(0, 2)) {
       let targetUrl = best.url;
+      let seriesReferer = `${catalogBaseUrl}/`;
       if (media.type === 'series') {
-        targetUrl = `${best.url.replace(/\/+$/, '')}/season/${media.season}/episode/${media.episode}`;
+        if (!Number.isInteger(media.season) || !Number.isInteger(media.episode)) break;
+        // Open the series page and locate the exact episode permalink; fall back
+        // to the canonical path when the requested season is not the one listed.
+        const seriesRes = await fetchText(best.url, {
+          headers: buildBrowserHeaders({ Referer: `${catalogBaseUrl}/` }),
+          timeoutMs: Math.min(timeoutMs, 7000),
+        });
+        const seriesBase = seriesRes.url || best.url;
+        const epUrl = seriesRes.ok && seriesRes.text
+          ? findMovieMasterEpisode(seriesRes.text, seriesBase, media.season, media.episode)
+          : null;
+        targetUrl = epUrl || movieMasterEpisodeUrl(seriesBase, media.season, media.episode);
+        seriesReferer = seriesBase;
       }
 
       const pageRes = await fetchText(targetUrl, {
-        headers: buildBrowserHeaders({ Referer: `${demoBaseUrl}/` }),
-        timeoutMs: 8000,
+        headers: buildBrowserHeaders({ Referer: seriesReferer }),
+        timeoutMs: Math.min(timeoutMs, 8000),
       });
+      if (!pageRes.ok || !pageRes.text) continue;
 
-      if (pageRes.ok && pageRes.text) {
-        const inline = extractFromMovieMasterPlayerText(pageRes.text, pageRes.url || targetUrl);
-        collected.push(...inline.directStreams);
+      const inline = extractFromMovieMasterPlayerText(pageRes.text, pageRes.url || targetUrl);
+      collected.push(...inline.directStreams);
 
-        const pageEmbeds = extractMovieMasterPageEmbeds(pageRes.text, pageRes.url || targetUrl);
-        for (const emb of inline.embedUrls) {
-          if (!pageEmbeds.some((p) => p.url === emb.url)) pageEmbeds.push(emb);
-        }
-
-        const embedResults = await Promise.all(
-          pageEmbeds.slice(0, 6).map(async (emb) => {
-            if (isMovieMasterDomain(emb.url, apiBaseUrl)) {
-              return resolvePlayerUrl(emb.url, {
-                referer: pageRes.url || targetUrl,
-                langHint: emb.language,
-                timeoutMs: 8000,
-              });
-            }
-            const res = await extractStreamsFromEmbed(emb.url, {
-              referer: pageRes.url || targetUrl,
-              language: emb.language,
-              timeoutMs: 8000,
-            });
-            return res.map((s) => ({
-              ...s,
-              provider: 'MovieMaster',
-              language: s.language || emb.language || 'Latino',
-              quality: s.quality || emb.quality || '',
-            }));
-          }),
-        );
-        collected.push(...embedResults.flat());
+      const pageEmbeds = extractMovieMasterPageEmbeds(pageRes.text, pageRes.url || targetUrl);
+      for (const emb of inline.embedUrls) {
+        if (!pageEmbeds.some((p) => p.url === emb.url)) pageEmbeds.push(emb);
       }
+
+      const embedResults = await mapLimit(pageEmbeds.slice(0, 6), 4, async (emb) => {
+        if (isMovieMasterDomain(emb.url, apiBaseUrl)) {
+          return resolvePlayerUrl(emb.url, {
+            referer: pageRes.url || targetUrl,
+            langHint: emb.language,
+            timeoutMs: 8000,
+          });
+        }
+        const res = await extractStreamsFromEmbed(emb.url, {
+          referer: pageRes.url || targetUrl,
+          language: emb.language,
+          timeoutMs: 8000,
+        });
+        return res.map((s) => ({
+          ...s,
+          provider: 'MovieMaster',
+          language: s.language || emb.language || 'Latino',
+          quality: s.quality || emb.quality || '',
+        }));
+      });
+      collected.push(...fulfilledValues(embedResults));
+
+      if (collected.length > 0) break;
     }
   }
 

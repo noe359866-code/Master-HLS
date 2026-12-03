@@ -1,7 +1,7 @@
 {
-  "name": "master-hls",
-  "version": "1.0.0",
-  "description": "Addon de Stremio (solo resolución de streams HLS y MP4) con FlixLatam, UnLimPlay y Pelis182, resolución por TMDB y proxy integrado para Render.",
+  "name": "fanpelis",
+  "version": "1.11.0",
+  "description": "Fanpelis — addon de Stremio con catálogos TMDB, streams directos HLS/MP4 y P2P solo 1080p–4K (español, preferencia REMUX), configuración por usuario y diseño Apple TV+ × Prime Video.",
   "type": "module",
   "main": "src/server.js",
   "scripts": {

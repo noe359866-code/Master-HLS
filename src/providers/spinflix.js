@@ -1,4 +1,5 @@
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
+import { fulfilledValues, mapLimit } from '../utils/async.js';
 import { buildApiHeaders, fetchJson } from '../utils/http.js';
 import { classifyMediaUrl } from '../utils/stream.js';
 
@@ -226,8 +227,7 @@ export async function resolveSpinFlixStreams(media, config = {}) {
   const embeds = Array.isArray(targetDetail?.embeds?.video) ? targetDetail.embeds.video : [];
   if (!embeds.length) return [];
 
-  const streams = [];
-  for (const emb of embeds.slice(0, 4)) {
+  const groups = await mapLimit(embeds.slice(0, 4), 3, async (emb) => {
     const lang = normalizeSpinFlixLang(emb?.language);
     const quality = String(emb?.quality || '').trim();
     const link = typeof emb?.link === 'string' && /^https?:\/\//i.test(emb.link) ? emb.link.trim() : '';
@@ -284,8 +284,8 @@ export async function resolveSpinFlixStreams(media, config = {}) {
       }
     }
 
-    streams.push(...resolvedHere);
-  }
+    return resolvedHere;
+  });
 
-  return streams;
+  return fulfilledValues(groups);
 }

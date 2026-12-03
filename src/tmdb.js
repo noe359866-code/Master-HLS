@@ -6,9 +6,9 @@ const CINEMETA_BASE = 'https://v3-cinemeta.strem.io';
 
 const metaCache = new TtlCache({ maxEntries: 1000, defaultTtlMs: 6 * 60 * 60 * 1000 });
 
-async function tmdbFetch(path, apiKey, params = {}, timeoutMs = 5000) {
+export async function tmdbFetch(path, apiKey, params = {}, timeoutMs = 5000, baseUrl = TMDB_API_BASE) {
   if (!apiKey) return null;
-  const url = new URL(`${TMDB_API_BASE}${path}`);
+  const url = new URL(`${baseUrl}${path}`);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
   }
