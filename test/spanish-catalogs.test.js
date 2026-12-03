@@ -74,8 +74,8 @@ test('new sources can be disabled independently and require real search metadata
   const config = getBaseConfig({ ENABLE_CINECALIDAD: '0', ENABLE_LAMOVIE: '0', PELISJUANITA_BASE_URL: 'https://fixture.test/' });
   assert.equal(config.enableCineCalidad, false);
   assert.equal(config.enableLaMovie, false);
-  assert.equal(config.enablePelisJuanita, false);
-  assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '1' }).enablePelisJuanita, true);
+  assert.equal(config.enablePelisJuanita, true);
+  assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '0' }).enablePelisJuanita, false);
   assert.equal(config.pelisjuanitaBaseUrl, 'https://fixture.test');
   const fetchMock = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected request'); });
   assert.deepEqual(await resolveLaMovieStreams({ type: 'movie', title: 'TMDB 123' }, config), []);

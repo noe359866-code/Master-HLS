@@ -9,6 +9,7 @@ on:
       - 'scripts/compare-lamovie.js'
       - 'scripts/trace-lamovie-browser.js'
       - 'scripts/trace-pelisjuanita.js'
+      - 'src/config.js'
       - 'src/providers/spanish-catalogs.js'
       - 'src/providers/pelisjuanita.js'
       - 'src/providers/cuevana3.js'
@@ -52,10 +53,10 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/lamovie-browser" --no-package-lock --no-save playwright-core@1.59.1
           node scripts/trace-lamovie-browser.js
       - name: Inspeccionar el catálogo público de PelisJuanita
+        if: inputs.inspect_frontends
         continue-on-error: true
         run: |
           export CHROME_PATH="$(command -v google-chrome)"
-          npm install --prefix "$RUNNER_TEMP/lamovie-browser" --no-package-lock --no-save playwright-core@1.59.1
           node scripts/trace-pelisjuanita.js
       - name: Consultar proveedores sin credenciales
         run: node scripts/smoke-providers.js

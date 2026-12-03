@@ -24,7 +24,7 @@ Addon de Stremio para películas, series y anime: **catálogos TMDB** con poster
 11. **DocumaniaTV** (`www.documaniatv.com`): búsqueda `search.php?keywords=` y reproductor propio vía AJAX (`ajax.php?p=video&do=getplayer&vid={id}`), con respaldo a la ficha `-video_{id}.html`. Documentales en castellano.
 12. **Movienerds** (`movienerds.site`): catálogo por TMDB ID con **audio original (inglés) + subtítulos**. Resuelve directo por ID: película `/watch/movie/{tmdb}` y serie `/watch/tv/{tmdb}?season={s}&episode={e}`; extrae el reproductor multi-servidor del HTML servido. Streams etiquetados como `SUB`.
 
-13. **CineCalidad** (`www.cinecalidad.am`): búsqueda por título localizado en `/?s=` y fichas `/ver-pelicula/`; verificado en vivo para películas. **PelisJuanita** (`pelisjuanita.org`): integración HTML experimental, sin reproducción confirmada en vivo. Desactivada por defecto; `ENABLE_PELISJUANITA=1` la habilita para pruebas.
+13. **CineCalidad** (`www.cinecalidad.am`): búsqueda por título localizado en `/?s=` y fichas `/ver-pelicula/`; verificado en vivo para películas. **PelisJuanita** (`pelisjuanita.org`): API pública de catálogo (`/api/rest/v1`) y reproductor Videoapp/Vimeos; HLS verificado en vivo para películas y un episodio exacto. Se puede desactivar con `ENABLE_PELISJUANITA=0`.
 14. **LaMovie** (`lamovie.org`): el frontend carga su catálogo por JavaScript y consulta `/wp-api/v1` en su propio dominio. Usa el mismo cliente JSON que Cuevana3 con configuración independiente (`LAMOVIE_BASE_URL` y, opcionalmente, `LAMOVIE_API_URL`), con respaldo HTML si hace falta. No consulta el worker LaMovieBot de SpinFlix.
 
 > Los proveedores nuevos comparten `src/utils/embeds.js` (detección de iframes/hosts, filtrado de anuncios y descargas, puntuación de título y resolución de página). Los documentales se limitan a tipo `movie` y audio `CAST`.
@@ -164,7 +164,7 @@ Fuentes torrent reales reproducidas por el **motor P2P de Stremio** (sin debrid 
 | `HTTP_GLOBAL_CONCURRENCY` | `32` | Peticiones HTTP simultáneas globales |
 | `HTTP_HOST_CONCURRENCY` | `6` | Peticiones HTTP simultáneas por host |
 | `LOG_REQUESTS` | `1` | Log de una línea por cada resolución |
-| `ENABLE_*` | `1` | Activa/desactiva cada proveedor (`ENABLE_FLIXLATAM`, `ENABLE_CUEVANA3`, `ENABLE_FANPELIS`, `ENABLE_PELISFORTE`, `ENABLE_AREADOCUMENTAL`, `ENABLE_DOCUMANIATV`, `ENABLE_CINECALIDAD`, `ENABLE_LAMOVIE`, …; excepción: `ENABLE_PELISJUANITA=0` por defecto) |
+| `ENABLE_*` | `1` | Activa/desactiva cada proveedor (`ENABLE_FLIXLATAM`, `ENABLE_CUEVANA3`, `ENABLE_FANPELIS`, `ENABLE_PELISFORTE`, `ENABLE_AREADOCUMENTAL`, `ENABLE_DOCUMANIATV`, `ENABLE_CINECALIDAD`, `ENABLE_PELISJUANITA`, `ENABLE_LAMOVIE`, …) |
 | `*_BASE_URL` / `*_API_URL` | dominios oficiales | Sobrescribe el dominio de cada proveedor si cambia (`FANPELIS_BASE_URL`, `PELISFORTE_BASE_URL`, `AREADOCUMENTAL_BASE_URL`, `DOCUMANIATV_BASE_URL`, `MOVIEMASTER_BASE_URL`, …) |
 
 ## Desarrollo local y pruebas
