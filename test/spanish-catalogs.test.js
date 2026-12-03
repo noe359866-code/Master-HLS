@@ -29,9 +29,9 @@ test('CineCalidad selects the right movie by year and resolves a lazy iframe', a
   const { origin, requests } = await fixture(t, (url, headers) => {
     if (url.pathname === '/' && url.searchParams.get('s') === 'La señal') return `
       <a href="/serie/la-senal/">La señal (2024)</a>
-      <article><a href="/pelicula/la-senal-2014/">La señal (2014)</a></article>
-      <article><a href="/pelicula/la-senal-2024/"><h3>La señal</h3></a><span class="year">2024</span></article>`;
-    if (url.pathname === '/pelicula/la-senal-2024/') return '<iframe src="about:blank" data-src="/player/cc"></iframe>';
+      <article><a href="/ver-pelicula/la-senal-2014/">La señal (2014)</a></article>
+      <article><a href="/ver-pelicula/la-senal-2024/"><h3>La señal</h3></a><span class="year">2024</span></article>`;
+    if (url.pathname === '/ver-pelicula/la-senal-2024/') return '<iframe src="about:blank" data-src="/player/cc"></iframe>';
     if (url.pathname === '/player/cc') {
       referer = headers.referer;
       return '<video src="https://media.fixture.test/cc/master.m3u8"></video>';
@@ -41,8 +41,8 @@ test('CineCalidad selects the right movie by year and resolves a lazy iframe', a
   assert.deepEqual(streams.map(({ provider, format, url }) => ({ provider, format, url })), [
     { provider: 'CineCalidad', format: 'hls', url: 'https://media.fixture.test/cc/master.m3u8' },
   ]);
-  assert.deepEqual(requests, ['/', '/pelicula/la-senal-2024/', '/player/cc']);
-  assert.equal(referer, `${origin}/pelicula/la-senal-2024/`);
+  assert.deepEqual(requests, ['/', '/ver-pelicula/la-senal-2024/', '/player/cc']);
+  assert.equal(referer, `${origin}/ver-pelicula/la-senal-2024/`);
 });
 
 test('PelisJuanita opens the exact episode with title-search fallback', async (t) => {

@@ -16,16 +16,16 @@ function catalogLink(page, raw) {
   return url;
 }
 
-function pickDetail(html, pageUrl, media) {
+function pickDetail(html, pageUrl, media, detailPath) {
   const page = new URL(pageUrl);
   const $ = cheerio.load(html);
   let best = null;
   $('a[href]').each((_, el) => {
     const anchor = $(el);
     const url = catalogLink(page, anchor.attr('href'));
-    const path = url?.pathname.match(DETAIL_PATH);
+    const path = url?.pathname.match(detailPath);
     if (!path) return;
-    const type = /^(?:pelicula|movie)/i.test(path[1]) ? 'movie' : 'series';
+    const type = /^(?:ver-)?(?:pelicula|movie)/i.test(path[1]) ? 'movie' : 'series';
     if (type !== media.type) return;
 
     const card = anchor.closest('article, .item, .result-item, .search-result, li');
@@ -72,7 +72,7 @@ function pickEpisode(html, pageUrl, { season, episode }) {
   return best?.url || null;
 }
 
-function catalogResolver(provider, baseKey, defaultBase) {
+function catalogResolver(provider, baseKey, defaultBase, { detailPath = DETAIL_PATH } = {}) {
   return async (media, config = {}, { observe } = {}) => {
     if (!media || !['movie', 'series'].includes(media.type)) return [];
     if (media.type === 'series' && (!Number.isInteger(media.season) || media.season < 0 ||
@@ -93,7 +93,7 @@ function catalogResolver(provider, baseKey, defaultBase) {
       for (const query of queries) {
         const url = `${base}${path}${encodeURIComponent(query)}`;
         const result = await load(url, `${base}/`, 3500);
-        const detail = result.ok && result.text ? pickDetail(result.text, result.url || url, media) : null;
+        const detail = result.ok && result.text ? pickDetail(result.text, result.url || url, media, detailPath) : null;
         observe?.({ stage: 'search', requestedUrl: url, response: result, matched: Boolean(detail) });
         if (detail && (!best || detail.score > best.score)) best = detail;
         if (best?.score >= (media.year ? 120 : 100)) break;
@@ -130,6 +130,8 @@ function catalogResolver(provider, baseKey, defaultBase) {
   };
 }
 
-export const resolveCineCalidadStreams = catalogResolver('CineCalidad', 'cinecalidadBaseUrl', 'https://www.cinecalidad.am');
+export const resolveCineCalidadStreams = catalogResolver('CineCalidad', 'cinecalidadBaseUrl', 'https://www.cinecalidad.am', {
+  detailPath: /^\/(ver-pelicula|peliculas?|movies?|series?)\/([^/]+)\/?$/i,
+});
 export const resolvePelisJuanitaStreams = catalogResolver('PelisJuanita', 'pelisjuanitaBaseUrl', 'https://pelisjuanita.org');
 export const resolveLaMovieHtmlStreams = catalogResolver('LaMovie', 'lamovieBaseUrl', 'https://lamovie.org');

@@ -31,6 +31,7 @@ function inspect(html, pageUrl) {
   return { matches, shape: `enlaces=${$('a[href]').length}; fichas=${paths.join(',') || '-'}; tarjetas=${[...cardShapes].slice(0, 5).join(',') || '-'}; iframes=${$('iframe').length}; hosts=${frameHosts.slice(0, 5).join(',') || '-'}; atributos=${playerAttrs.slice(0, 10).join(',') || '-'}; video=${$('video,source').length}; options=${$('.dooplay_player_option, .player-option, #playeroptions').length}; scripts=${$('script[src]').length}` };
 }
 
+let cineDetail;
 for (const query of ['Interstellar', 'Interestelar']) {
   const url = `https://www.cinecalidad.am/?s=${query}`;
   const search = await fetchText(url, { timeoutMs: 7500, retries: 0 });
@@ -38,6 +39,7 @@ for (const query of ['Interstellar', 'Interestelar']) {
   report(`CineCalidad HTTP: ${query} ${search.status}; ${observation.shape}`);
   const first = [...observation.matches.values()].slice(0, 2);
   for (const detail of first) {
+    if (!cineDetail && /\/ver-pelicula\//.test(new URL(detail).pathname)) cineDetail = detail;
     const page = await fetchText(detail, { timeoutMs: 6500, retries: 0 });
     report(`CineCalidad ficha HTTP ${page.status} ${new URL(detail).pathname.split('/').filter(Boolean).map(safe).join('/')}; ${inspect(page.text, page.url || detail).shape}`);
   }
@@ -46,36 +48,55 @@ for (const query of ['Interstellar', 'Interestelar']) {
 
 const require = createRequire(join(process.env.RUNNER_TEMP, 'lamovie-browser', 'package.json'));
 const { chromium } = require('playwright-core');
-const origin = 'https://pelisjuanita.org';
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
-const context = await browser.newContext({ serviceWorkers: 'block' });
-const page = await context.newPage();
 const observed = new Set();
-await context.route('**/*', (route) => {
-  const request = route.request();
-  const url = new URL(request.url());
-  if (['fetch', 'xhr'].includes(request.resourceType()) && observed.size < 22) {
-    const path = url.origin === origin ? url.pathname.split('/').slice(0, 5).map((part) => part ? safe(part) : '').join('/') : '';
-    const keys = url.origin === origin ? [...url.searchParams.keys()].slice(0, 6).map(safe).join(',') : '';
-    observed.add(`${request.method()} ${url.host}${path}; claves=${keys || '-'}`);
-  }
-  return url.origin === origin && ['GET', 'HEAD'].includes(request.method()) && !['image', 'media', 'font'].includes(request.resourceType()) ? route.continue() : route.abort();
-});
-try {
-  for (const path of ['/', '/buscar?q=Interstellar', '/buscar?q=Interestelar']) {
-    const res = await page.goto(origin + path, { waitUntil: 'domcontentloaded', timeout: 9500 }).catch(() => null);
-    await page.waitForLoadState('networkidle', { timeout: 3500 }).catch(() => {});
-    const info = inspect(await page.content(), page.url());
-    report(`PelisJuanita Chromium ${path === '/' ? 'portada' : path.includes('Interstellar') ? 'Interstellar' : 'Interestelar'} HTTP ${res?.status() ?? '-'}: ${info.shape}`);
-    const detail = [...info.matches.values()].find((url) => new URL(url).pathname !== '/buscar');
-    if (detail) {
-      const response = await page.goto(detail, { waitUntil: 'domcontentloaded', timeout: 9500 }).catch(() => null);
-      await page.waitForLoadState('networkidle', { timeout: 3500 }).catch(() => {});
-      report(`PelisJuanita ficha HTTP ${response?.status() ?? '-'}: ${inspect(await page.content(), page.url()).shape}`);
-      break;
+let context;
+async function open(origin, provider) {
+  await context?.close();
+  observed.clear();
+  context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await context.route('**/*', (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if ((['fetch', 'xhr', 'script', 'document'].includes(request.resourceType())) && observed.size < 28) {
+      const path = url.origin === origin ? url.pathname.split('/').slice(0, 5).map((part) => part ? safe(part) : '').join('/') : '';
+      const keys = url.origin === origin ? [...url.searchParams.keys()].slice(0, 6).map(safe).join(',') : '';
+      observed.add(`${provider} ${request.resourceType()} ${request.method()} ${url.host}${path}; claves=${keys || '-'}`);
     }
+    return url.origin === origin && ['GET', 'HEAD'].includes(request.method()) && !['image', 'media', 'font'].includes(request.resourceType()) ? route.continue() : route.abort();
+  });
+  return page;
+}
+async function visit(page, url) {
+  const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 9500 }).catch(() => null);
+  await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
+  return res?.status() ?? '-';
+}
+try {
+  if (cineDetail) {
+    const origin = new URL(cineDetail).origin;
+    const page = await open(origin, 'CineCalidad Chromium');
+    await visit(page, cineDetail);
+    const option = page.locator('.dooplay_player_option[data-option], .player-option[data-option], #playeroptions [data-option]').filter({ visible: true }).first();
+    if (await option.count()) {
+      await option.click({ timeout: 4000 }).catch(() => {});
+      await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
+    }
+    report(`CineCalidad Chromium después de seleccionar reproductor: ${inspect(await page.content(), page.url()).shape}`);
+    for (const request of observed) report(request);
   }
-  for (const request of observed) report(`PelisJuanita Chromium: ${request}`);
+  const origin = 'https://pelisjuanita.org';
+  const page = await open(origin, 'PelisJuanita Chromium');
+  const url = `${origin}/buscar?q=Interestelar`;
+  const status = await visit(page, url);
+  const content = await page.content();
+  const info = inspect(content, page.url());
+  const startup = ['__NEXT_DATA__', 'self.__next_f', '__NUXT__', 'id="root"', 'id="app"', 'data-page='].filter((marker) => content.includes(marker));
+  report(`PelisJuanita Chromium búsqueda HTTP ${status}: ${info.shape}; inicio=${startup.join(',') || '-'}; texto=${(await page.locator('body').innerText()).trim().length}`);
+  page.on('pageerror', (error) => report(`PelisJuanita Chromium error de frontend: ${error.name}`));
+  await visit(page, `${origin}/`);
+  for (const request of observed) report(request);
 } finally {
   await browser.close();
 }
