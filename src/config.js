@@ -78,6 +78,7 @@ export function getBaseConfig(env = process.env) {
     cuevana3BaseUrl: normalizeOrigin(env.CUEVANA3_BASE_URL, 'https://cuevanas3.pro'),
     cuevana3ApiUrl: normalizeOrigin(env.CUEVANA3_API_URL, 'https://cuevanas3.pro/wp-api/v1'),
     fanpelisBaseUrl: normalizeOrigin(env.FANPELIS_BASE_URL, 'https://fanpelis.to'),
+    fanpelisApiUrl: normalizeOrigin(env.FANPELIS_API_URL, ''),
     pelisforteBaseUrl: normalizeOrigin(env.PELISFORTE_BASE_URL, 'https://www2.pelisforte.se'),
     areadocumentalBaseUrl: normalizeOrigin(env.AREADOCUMENTAL_BASE_URL, 'https://www.area-documental.com'),
     documaniatvBaseUrl: normalizeOrigin(env.DOCUMANIATV_BASE_URL, 'https://www.documaniatv.com'),

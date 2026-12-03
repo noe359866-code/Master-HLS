@@ -163,16 +163,79 @@ function buildVidurlCandidates(baseUrl, meta) {
   return urls;
 }
 
+const PLAYER_IFRAME_SKIP_RE = /^(?:about:|javascript:|data:|mailto:|#)|(?:youtube\.com|youtu\.be|vimeo\.com|google\.com\/recaptcha|googletagmanager\.com|facebook\.com|twitter\.com)/i;
+const EMBED_CONTAINER_RE = /\/vidurl\/|embed69\.(?:org|moe|com|net)|xupalace\.(?:org|com)|embed\.php\?customid=/i;
+const UNSUPPORTED_SERVER_RE = /mega\.nz|mediafire\.com|1fichier|uptobox|\bdownload\b/i;
+
+function inferHostFromUrl(rawUrl) {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, '').split('.')[0] || 'Direct';
+  } catch {
+    return 'Direct';
+  }
+}
+
+function scoreFlixLatamServer(server) {
+  const key = `${server?.host || ''} ${server?.url || ''}`.toLowerCase();
+  if (/\b(?:voe|vox)\b/.test(key)) return 100;
+  if (/vimeos|lamovie/.test(key)) return 95;
+  if (/filemoon|byse/.test(key)) return 90;
+  if (/streamwish|embedwish|hglink|cybervynx|dumbalag|wishfast/.test(key)) return 85;
+  if (/vidhide|morencius|mivalyo|dinisglows|ryderjet|peytonepre/.test(key)) return 82;
+  if (/lulustream|luluvdo|lulu\.st/.test(key)) return 75;
+  if (/vidguard|listeamed|bembed/.test(key)) return 70;
+  if (/dood|do7go|ds2play/.test(key)) return 65;
+  if (/mixdrop/.test(key)) return 60;
+  if (/streamtape|strtape/.test(key)) return 55;
+  if (/uqload|yourupload|ok\.ru|okru|mp4upload/.test(key)) return 50;
+  if (/waaw|netu|hqq/.test(key)) return 10;
+  return 40;
+}
+
 export function extractFlixLatamPlayerIframes(html, pageUrl) {
   const $ = cheerio.load(String(html || ''));
   const out = [];
   const seen = new Set();
 
+  const pushRaw = (raw) => {
+    const clean = String(raw || '').trim();
+    if (!clean || PLAYER_IFRAME_SKIP_RE.test(clean)) return;
+    const normalized = normalizeFlixLatamPlayerUrl(clean, pageUrl);
+    if (!normalized || PLAYER_IFRAME_SKIP_RE.test(normalized) || seen.has(normalized)) return;
+    seen.add(normalized);
+    out.push(normalized);
+  };
+
+  // 1. Primary DooPlay / FlixLatam player frames (`div.pframe iframe`, e.g. Embed69 + Moe tabs)
+  $(
+    'div.pframe iframe[src], div.pframe iframe[data-src], .dooplay_player iframe[src], .dooplay_player iframe[data-src], #playcontainer iframe[src], #playcontainer iframe[data-src]',
+  ).each((_, el) => {
+    pushRaw($(el).attr('src') || $(el).attr('data-src') || '');
+  });
+
+  // 2. Any other known Embed69 / Xupalace / /vidurl/ iframe outside related-titles blocks
   $('iframe[src], iframe[data-src]').each((_, el) => {
+    if ($(el).closest('#single_relacionados, .srelacionados').length > 0) return;
     const raw = $(el).attr('src') || $(el).attr('data-src') || '';
-    if (!/\/vidurl\/|embed69\.org|xupalace\.org|embed\.php\?customid=/i.test(raw)) return;
-    const normalized = normalizeFlixLatamPlayerUrl(raw, pageUrl);
-    if (!normalized || seen.has(normalized)) return;
+    if (!EMBED_CONTAINER_RE.test(raw)) return;
+    pushRaw(raw);
+  });
+
+  return out;
+}
+
+function extractDirectChildIframes(html, iframePageUrl) {
+  const $ = cheerio.load(String(html || ''));
+  const out = [];
+  const seen = new Set();
+
+  $('iframe[src], iframe[data-src]').each((_, el) => {
+    const raw = String($(el).attr('src') || $(el).attr('data-src') || '').trim();
+    if (!raw || PLAYER_IFRAME_SKIP_RE.test(raw)) return;
+    const normalized = normalizeFlixLatamPlayerUrl(raw, iframePageUrl);
+    if (!normalized || normalized === iframePageUrl || PLAYER_IFRAME_SKIP_RE.test(normalized) || seen.has(normalized)) {
+      return;
+    }
     seen.add(normalized);
     out.push(normalized);
   });
@@ -180,21 +243,63 @@ export function extractFlixLatamPlayerIframes(html, pageUrl) {
   return out;
 }
 
-async function resolveFromPlayerHtml(html, pageUrl, timeoutMs) {
-  const servers = resolveEmbed69Html(html);
+async function resolveFromPlayerHtml(html, pageUrl, timeoutMs, { skipUrls = new Set() } = {}) {
+  const servers = [];
+  const seenServers = new Set();
+  const pushServers = (list) => {
+    for (const s of list) {
+      if (!s?.url || seenServers.has(s.url)) continue;
+      seenServers.add(s.url);
+      servers.push(s);
+    }
+  };
 
-  // Check if page embeds an embed69 / xupalace / vidurl iframe
+  pushServers(resolveEmbed69Html(html, pageUrl));
+
+  // Check player iframes (`div.pframe iframe`, Embed69, Moe, Xupalace, /vidurl/)
   if (servers.length === 0) {
-    for (const iframeUrl of extractFlixLatamPlayerIframes(html, pageUrl).slice(0, 2)) {
-      if (iframeUrl === pageUrl) continue;
-      const sub = await fetchEmbed69Page(iframeUrl, {
-        referer: pageUrl,
-        timeoutMs: Math.min(timeoutMs, 8000),
-      });
-      if (sub.ok && sub.text) {
-        servers.push(...resolveEmbed69Html(sub.text));
-        if (servers.length > 0) break;
-      }
+    const iframeUrls = extractFlixLatamPlayerIframes(html, pageUrl)
+      .filter((u) => u !== pageUrl && !skipUrls.has(u))
+      .slice(0, 3);
+
+    const iframeResults = await Promise.allSettled(
+      iframeUrls.map(async (iframeUrl) => {
+        const sub = await fetchEmbed69Page(iframeUrl, {
+          referer: pageUrl,
+          timeoutMs: Math.min(timeoutMs, 8000),
+        });
+        if (!sub.ok || !sub.text) return [];
+
+        const subUrl = sub.url || iframeUrl;
+        const parsed = resolveEmbed69Html(sub.text, subUrl);
+        if (parsed.length > 0) return parsed;
+
+        // Case 3 (StreamFlix FlixLatamProvider): Direct child <iframe> inside intermediate player
+        const childIframes = extractDirectChildIframes(sub.text, subUrl).slice(0, 3);
+        const childServers = [];
+        for (const childUrl of childIframes) {
+          if (EMBED_CONTAINER_RE.test(childUrl) && childUrl !== subUrl && !skipUrls.has(childUrl)) {
+            const nested = await fetchEmbed69Page(childUrl, {
+              referer: subUrl,
+              timeoutMs: Math.min(timeoutMs, 6500),
+            });
+            if (nested.ok && nested.text) {
+              childServers.push(...resolveEmbed69Html(nested.text, nested.url || childUrl));
+              continue;
+            }
+          }
+          childServers.push({
+            url: childUrl,
+            host: inferHostFromUrl(childUrl),
+            language: 'LAT',
+          });
+        }
+        return childServers;
+      }),
+    );
+
+    for (const res of iframeResults) {
+      if (res.status === 'fulfilled') pushServers(res.value);
     }
   }
 
@@ -216,9 +321,10 @@ async function resolveFromPlayerHtml(html, pageUrl, timeoutMs) {
     return [];
   }
 
-  // Filter out unsupported hosts like mega.nz before making network calls
+  // Filter out unsupported download hosts and prioritize fast HLS-capable servers
   const candidateServers = servers
-    .filter((s) => !/mega\.nz|mediafire\.com|1fichier|uptobox/i.test(`${s.host} ${s.url}`))
+    .filter((s) => !UNSUPPORTED_SERVER_RE.test(`${s.host} ${s.url}`))
+    .sort((a, b) => scoreFlixLatamServer(b) - scoreFlixLatamServer(a))
     .slice(0, 12);
 
   const extracted = await Promise.allSettled(
@@ -250,7 +356,7 @@ async function resolveFromPlayerHtml(html, pageUrl, timeoutMs) {
 
 export function parseFlixLatamSearch(html, baseUrl, type = 'movie') {
   const $ = cheerio.load(String(html || ''));
-  const targetPrefixes = type === 'series' ? ['/serie/', '/anime/'] : ['/pelicula/'];
+  const targetPrefixes = type === 'series' ? ['/serie/', '/series/', '/anime/'] : ['/pelicula/', '/peliculas/'];
   const items = [];
   const seen = new Set();
 
@@ -281,8 +387,8 @@ export function parseFlixLatamSearch(html, baseUrl, type = 'movie') {
     const card = $(el).closest('article, .item, li');
     const scope = card.length ? card : $(el).parent();
     const heading =
-      $(el).find('h2, h3').first().text().trim() ||
-      scope.find('h2 a, h3 a, h2, h3').first().text().trim();
+      $(el).find('h2, h3, .title').first().text().trim() ||
+      scope.find('h2 a, h3 a, .title a, h2, h3, .title').first().text().trim();
     const imgAlt = ($(el).find('img').attr('alt') || scope.find('img').attr('alt') || '')
       .replace(/^Ver\s+|\s+online$/gi, '')
       .replace(/\s+T\d+E\d+$/i, '')
@@ -301,6 +407,86 @@ export function parseFlixLatamSearch(html, baseUrl, type = 'movie') {
   });
 
   return items;
+}
+
+/**
+ * Extract dedicated episode URL from DooPlay `#seasons .se-c ul.episodios li`
+ * when the link points to a distinct episode page (ignoring `#s1-e1` self-anchors).
+ */
+export function extractFlixLatamEpisodeUrl(html, seriesUrl, season, episode) {
+  const $ = cheerio.load(String(html || ''));
+  let seriesPath = '';
+  try {
+    seriesPath = new URL(seriesUrl).pathname.replace(/\/+$/, '');
+  } catch {
+    seriesPath = '';
+  }
+
+  let matchedHref = null;
+
+  const checkEpisodeItem = (liEl, fallbackSeason = null) => {
+    const $li = $(liEl);
+    const numerando = $li.find('.numerando').first().text().trim();
+    let sNum = fallbackSeason;
+    let eNum = null;
+
+    const numMatch = numerando.match(/(\d+)\s*[-x×]\s*(\d+)/i);
+    if (numMatch) {
+      sNum = Number(numMatch[1]);
+      eNum = Number(numMatch[2]);
+    } else if (numerando) {
+      const epOnly = numerando.match(/(\d+)/);
+      if (epOnly) eNum = Number(epOnly[1]);
+    }
+
+    const rawHref =
+      $li.find('.episodiotitle a[href]').first().attr('href') ||
+      $li.find('a[href]').first().attr('href') ||
+      '';
+    if (!rawHref || rawHref.startsWith('#')) return null;
+
+    if (sNum === null || eNum === null) {
+      const hrefNums = rawHref.match(/(?:temporada\/(\d+)\/capitulo\/(\d+)|-(\d+)x0*(\d+)(?:\/|$))/i);
+      if (hrefNums) {
+        sNum = Number(hrefNums[1] ?? hrefNums[3]);
+        eNum = Number(hrefNums[2] ?? hrefNums[4]);
+      }
+    }
+
+    if (sNum !== Number(season) || eNum !== Number(episode)) return null;
+
+    const abs = resolveUrl(seriesUrl, rawHref);
+    if (!abs) return null;
+    try {
+      const parsed = new URL(abs);
+      parsed.hash = '';
+      if (seriesPath && parsed.pathname.replace(/\/+$/, '') === seriesPath) return null;
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  };
+
+  $('#seasons .se-c').each((_, secEl) => {
+    if (matchedHref) return;
+    const seasonText = $(secEl).find('.se-q span.se-t, .se-q .se-t').first().text().trim();
+    const fallbackSeason = /^\d+$/.test(seasonText) ? Number(seasonText) : null;
+    $(secEl)
+      .find('.se-a ul.episodios li, ul.episodios li')
+      .each((__, liEl) => {
+        if (matchedHref) return;
+        matchedHref = checkEpisodeItem(liEl, fallbackSeason);
+      });
+  });
+
+  if (!matchedHref) {
+    $('ul.episodios li').each((_, liEl) => {
+      if (matchedHref) return;
+      matchedHref = checkEpisodeItem(liEl, null);
+    });
+  }
+
+  return matchedHref;
 }
 
 async function searchFlixLatamSlugUrl(baseUrl, meta, timeoutMs) {
@@ -380,7 +566,7 @@ function findMatchingVidPath(html, media) {
       }
       return `${path}/`;
     }
-    if (/embed69\.org\/f\/|xupalace\.org|embed\.php\?customid=/i.test(src)) {
+    if (/embed69\.(?:org|moe|com|net)\/f\/|xupalace\.(?:org|com)|embed\.php\?customid=/i.test(src)) {
       return src;
     }
   }
@@ -397,6 +583,28 @@ function findMatchingVidPath(html, media) {
     return `${path}/`;
   }
   return null;
+}
+
+async function resolveDetailPageStreams(html, finalPage, meta, timeoutMs) {
+  const skipUrls = new Set();
+  // A detail page can contain links to other episodes or related titles.
+  const vidPath = findMatchingVidPath(html, meta);
+  if (vidPath) {
+    const vidUrl = normalizeFlixLatamPlayerUrl(vidPath, finalPage);
+    if (vidUrl) {
+      skipUrls.add(vidUrl);
+      const vidRes = await fetchEmbed69Page(vidUrl, {
+        referer: finalPage,
+        timeoutMs: Math.min(timeoutMs, 8000),
+      });
+      if (vidRes.ok && vidRes.text) {
+        const streams = await resolveFromPlayerHtml(vidRes.text, vidRes.url || vidUrl, timeoutMs);
+        if (streams.length > 0) return streams;
+      }
+    }
+  }
+
+  return resolveFromPlayerHtml(html, finalPage, timeoutMs, { skipUrls });
 }
 
 export async function resolveFlixLatamStreams(meta, config = {}) {
@@ -437,24 +645,49 @@ export async function resolveFlixLatamStreams(meta, config = {}) {
     headers: buildBrowserHeaders({ Referer: pageUrl }),
     timeoutMs: Math.min(timeoutMs, 8000),
   });
-  if (!pageRes.ok || !pageRes.text) return [];
+  if (pageRes.ok && pageRes.text) {
+    const finalPage = pageRes.url || targetPageUrl;
+    const streams = await resolveDetailPageStreams(pageRes.text, finalPage, meta, timeoutMs);
+    if (streams.length > 0) return streams;
+  }
 
-  const finalPage = pageRes.url || targetPageUrl;
-  // A detail page can contain links to other episodes or related titles.
-  const vidPath = findMatchingVidPath(pageRes.text, meta);
-  if (vidPath) {
-    const vidUrl = normalizeFlixLatamPlayerUrl(vidPath, finalPage);
-    if (vidUrl) {
-      const vidRes = await fetchEmbed69Page(vidUrl, {
-        referer: finalPage,
+  // 3. DooPlay series fallback: inspect `#seasons .se-c ul.episodios li` on series page
+  // when episodes live under a custom slug (e.g. /episodio/...) instead of /temporada/S/capitulo/E
+  if (meta.type === 'series') {
+    const seriesRes = await fetchText(pageUrl, {
+      headers: buildBrowserHeaders({ Referer: `${baseUrl}/` }),
+      timeoutMs: Math.min(timeoutMs, 7500),
+    });
+    if (!seriesRes.ok || !seriesRes.text) return [];
+
+    const seriesFinalUrl = seriesRes.url || pageUrl;
+    const customEpUrl = extractFlixLatamEpisodeUrl(seriesRes.text, seriesFinalUrl, meta.season, meta.episode);
+    if (customEpUrl && customEpUrl !== targetPageUrl && customEpUrl !== seriesFinalUrl) {
+      const epRes = await fetchText(customEpUrl, {
+        headers: buildBrowserHeaders({ Referer: seriesFinalUrl }),
         timeoutMs: Math.min(timeoutMs, 8000),
       });
-      if (vidRes.ok && vidRes.text) {
-        const streams = await resolveFromPlayerHtml(vidRes.text, vidRes.url || vidUrl, timeoutMs);
+      if (epRes.ok && epRes.text) {
+        const streams = await resolveDetailPageStreams(epRes.text, epRes.url || customEpUrl, meta, timeoutMs);
         if (streams.length > 0) return streams;
+      }
+    }
+
+    // Last resort: check if the series page itself embeds an exact `/vidurl/tt...-SxE/` link
+    const inlineVidPath = findMatchingVidPath(seriesRes.text, meta);
+    if (inlineVidPath && /-(\d+)x(\d+)/i.test(inlineVidPath)) {
+      const inlineVidUrl = normalizeFlixLatamPlayerUrl(inlineVidPath, seriesFinalUrl);
+      if (inlineVidUrl) {
+        const vidRes = await fetchEmbed69Page(inlineVidUrl, {
+          referer: seriesFinalUrl,
+          timeoutMs: Math.min(timeoutMs, 8000),
+        });
+        if (vidRes.ok && vidRes.text) {
+          return resolveFromPlayerHtml(vidRes.text, vidRes.url || inlineVidUrl, timeoutMs);
+        }
       }
     }
   }
 
-  return resolveFromPlayerHtml(pageRes.text, finalPage, timeoutMs);
+  return [];
 }

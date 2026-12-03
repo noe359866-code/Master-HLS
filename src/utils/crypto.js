@@ -272,14 +272,55 @@ export function extractAnubisChallenge(html) {
   }
 }
 
+function resolveEmbedCandidateUrl(rawUrl, baseUrl = '', allowRelative = false) {
+  const clean = String(rawUrl || '').replace(/`/g, '').trim();
+  if (!clean || /^(?:javascript:|about:|data:|mailto:|#)/i.test(clean)) return null;
+  if (/^https?:\/\//i.test(clean)) return clean;
+  if (clean.startsWith('//')) {
+    try {
+      return new URL(clean, baseUrl || 'https://embed69.org/').href;
+    } catch {
+      return `https:${clean}`;
+    }
+  }
+  if (!allowRelative || !baseUrl) return null;
+  try {
+    const resolved = new URL(clean, baseUrl).href;
+    return /^https?:\/\//i.test(resolved) ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
+function inferOdLanguage(prefixHtml, tagAttrs = '', extraArgs = '') {
+  const attrLang = tagAttrs.match(/\bdata-lang(?:uage)?\s*=\s*['"]([^'"]+)['"]/i)?.[1] || '';
+  const hint = `${attrLang} ${extraArgs}`;
+  if (/sub|vose|ingl/i.test(hint)) return 'SUB';
+  if (/cast|esp|spa/i.test(hint)) return 'ESP';
+  if (/lat|mex/i.test(hint)) return 'LAT';
+
+  const windowHtml = String(prefixHtml || '').slice(-2000);
+  const odMatches = [...windowHtml.matchAll(/\bOD_(LAT|ESP|CAST|SUB|1|2|3)\b/gi)];
+  if (odMatches.length > 0) {
+    const last = odMatches[odMatches.length - 1][1].toUpperCase();
+    if (last === 'SUB' || last === '3') return 'SUB';
+    if (last === 'ESP' || last === 'CAST' || last === '2') return 'ESP';
+    if (last === 'LAT' || last === '1') return 'LAT';
+  }
+  return 'LAT';
+}
+
+const SKIP_EMBED_SERVER_RE = /^(?:download|descargar|1fichier|mega|mediafire|uptobox)$/i;
+
 /**
- * Parse Embed69 / FlixLatam player HTML and decrypt all embed server URLs.
+ * Parse Embed69 / Xupalace / FlixLatam player HTML and extract all embed server URLs.
  * Supports:
  *   1) Current Embed69 key derivation: SHA-256(LINK_CHALLENGE + LINK_SALT)
  *   2) Legacy PoW key derivation: SHA-256(POW_CHALLENGE + nonce + POW_SALT)
  *   3) Dot-base64 JWT-like payloads (a.<base64>.c)
+ *   4) .ODDIV / onclick="go_to_playerVast('...')" & "go_to_player('...')" server lists
  */
-export function resolveEmbed69Html(html) {
+export function resolveEmbed69Html(html, baseUrl = '') {
   const input = String(html || '');
 
   const aesKeys = [];
@@ -315,38 +356,79 @@ export function resolveEmbed69Html(html) {
   }
 
   const servers = [];
+  const seen = new Set();
+  const pushServer = (url, host, language) => {
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    servers.push({
+      url,
+      host: host || 'Unknown',
+      language: language || 'LAT',
+    });
+  };
+
+  // Case 1: `dataLink` array (AES-CBC / dot-base64 / direct URL)
   for (const item of dataLink) {
     const lang = String(item?.video_language || '').toUpperCase();
     const embeds = Array.isArray(item?.sortedEmbeds) ? item.sortedEmbeds : [];
     for (const embed of embeds) {
       const link = String(embed?.link || '').trim();
       const servername = String(embed?.servername || 'Unknown').trim();
-      if (!link || servername.toLowerCase() === 'download') continue;
+      if (!link || SKIP_EMBED_SERVER_RE.test(servername)) continue;
 
-      let resolved = null;
-      if (/^https?:\/\//i.test(link)) {
-        resolved = link;
-      } else if (link.split('.').length === 3) {
-        resolved = decodeDotBase64Link(link);
-      } else {
+      let resolved = resolveEmbedCandidateUrl(link, baseUrl, false);
+      if (!resolved && link.split('.').length === 3) {
+        resolved = resolveEmbedCandidateUrl(decodeDotBase64Link(link), baseUrl, false);
+      }
+      if (!resolved) {
         for (const key of aesKeys) {
           const plain = decryptAesCbc(link, key);
           if (plain) {
-            resolved = plain.replace(/`/g, '').trim();
-            if (/^https?:\/\//i.test(resolved)) break;
+            const candidate = resolveEmbedCandidateUrl(plain, baseUrl, false);
+            if (candidate) {
+              resolved = candidate;
+              break;
+            }
           }
         }
       }
 
-      if (resolved && /^https?:\/\//i.test(resolved)) {
-        servers.push({
-          url: resolved.replace(/`/g, '').trim(),
-          host: servername,
-          language: lang,
-        });
+      if (resolved) {
+        pushServer(resolved, servername, lang);
       }
     }
   }
+
+  // Case 2: `.ODDIV` / `onclick="go_to_playerVast('...')"` or `go_to_player('...')`
+  const onclickTagRe = /<([a-z0-9]+)\b([^>]*?\bonclick\s*=\s*(["'])([\s\S]*?)\3[^>]*)>([\s\S]*?)<\/\1>/gi;
+  let tagMatch;
+  while ((tagMatch = onclickTagRe.exec(input)) !== null) {
+    const [, , tagAttrs, , onclickCode, innerHtml] = tagMatch;
+    const fnMatch = onclickCode.match(/go_to_player(?:Vast)?\s*\(\s*['"]([^'"]+)['"]([^)]*)\)/i);
+    if (!fnMatch) continue;
+
+    const resolved = resolveEmbedCandidateUrl(fnMatch[1], baseUrl, true);
+    if (!resolved) continue;
+
+    const spanText = innerHtml
+      .match(/<span\b[^>]*>([\s\S]*?)<\/span>/i)?.[1]
+      ?.replace(/<[^>]+>/g, '')
+      .trim();
+    const attrServer = tagAttrs.match(/\bdata-(?:server|name)\s*=\s*['"]([^'"]+)['"]/i)?.[1]?.trim();
+    let servername = spanText || attrServer || '';
+    if (!servername) {
+      try {
+        servername = new URL(resolved).hostname.replace(/^www\./i, '').split('.')[0] || 'Unknown';
+      } catch {
+        servername = 'Unknown';
+      }
+    }
+    if (SKIP_EMBED_SERVER_RE.test(servername)) continue;
+
+    const lang = inferOdLanguage(input.slice(0, tagMatch.index), tagAttrs, fnMatch[2] || '');
+    pushServer(resolved, servername, lang);
+  }
+
   return servers;
 }
 

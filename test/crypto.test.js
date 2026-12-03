@@ -171,3 +171,40 @@ test('decodeCineHDVidPayload decodes base64 + rot13 intermediary vid payload', (
   assert.equal(decodeCineHDVidPayload(encoded), target);
   assert.equal(decodeCineHDVidPayload('not-valid-url'), null);
 });
+
+test('resolveEmbed69Html extracts .ODDIV go_to_playerVast / go_to_player links and skips 1fichier/download', () => {
+  const html = `
+    <div class="ODDIV">
+      <div class="OD_1 OD_LAT">
+        <li onclick="go_to_playerVast('//streamwish.to/e/lat123', 1)">
+          <span>streamwish</span><p>Stream Multicalidad</p>
+        </li>
+        <li onclick="go_to_player('/embed/vox-mirror')">
+          <span>vox</span><p>Stream HD</p>
+        </li>
+        <li onclick="go_to_playerVast('https://1fichier.com/?xyz', 1)">
+          <span>1fichier</span><p>Descarga Directa</p>
+        </li>
+      </div>
+      <div class="OD_2 OD_ESP">
+        <li onclick="go_to_playerVast('https://mivalyo.com/embed/esp456', 2)">
+          <span>vidhide</span>
+        </li>
+      </div>
+      <div class="OD_3 OD_SUB">
+        <li onclick="go_to_playerVast('https://filemoon.sx/e/sub789', 3)">
+          <span>filemoon</span>
+        </li>
+      </div>
+    </div>
+  `;
+
+  const servers = resolveEmbed69Html(html, 'https://embed69.moe/f/tt0903747-1x01/');
+  assert.deepEqual(servers, [
+    { url: 'https://streamwish.to/e/lat123', host: 'streamwish', language: 'LAT' },
+    { url: 'https://embed69.moe/embed/vox-mirror', host: 'vox', language: 'LAT' },
+    { url: 'https://mivalyo.com/embed/esp456', host: 'vidhide', language: 'ESP' },
+    { url: 'https://filemoon.sx/e/sub789', host: 'filemoon', language: 'SUB' },
+  ]);
+});
+

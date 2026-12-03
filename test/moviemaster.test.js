@@ -3,10 +3,12 @@ import http from 'node:http';
 import test from 'node:test';
 import {
   cleanCardTitle,
+  extractMovieMasterPageData,
   extractPmUiToken,
   findMovieMasterEpisode,
   movieMasterEpisodeUrl,
   parseMovieMasterSearch,
+  parseMovieMasterSuggest,
   resolveMovieMasterStreams,
   scoreSearchCandidate,
   searchMovieMasterCatalog,
@@ -371,3 +373,320 @@ test('resolveMovieMasterStreams resolves window.PM_UI -> /servers -> /video hand
   );
   assert.deepEqual(invalidIdStreams, []);
 });
+
+test('MovieMaster v0.9.55: /api/suggest JSON, ES/EN cognates, #watch CTA dedupe and localized URL words', async (t) => {
+  // ES/EN cognates and compound titles ("Interstellar" <-> "Interestelar", "Spider-Man" <-> "Spiderman")
+  assert.ok(titleSimilarity('Interstellar', 'Interestelar') >= 70);
+  assert.ok(titleSimilarity('Gladiator', 'Gladiador') >= 65);
+  assert.ok(titleSimilarity('Spider-Man', 'Spiderman') >= 95);
+
+  // Suggest JSON parser
+  const suggested = parseMovieMasterSuggest(
+    {
+      titles: [
+        {
+          title: 'Interestelar',
+          url: '/movie/interestelar-2014#watch',
+          year: 2014,
+          type: 'movie',
+          rating: 8.5,
+        },
+      ],
+    },
+    'https://demo.moviemaster.lat',
+  );
+  assert.equal(suggested.length, 1);
+  assert.equal(suggested[0].url, 'https://demo.moviemaster.lat/movie/interestelar-2014');
+  assert.equal(suggested[0].title, 'Interestelar');
+  assert.equal(suggested[0].year, 2014);
+
+  // Search parser deduplicates #watch CTA links and upgrades to the real card title, plus localized paths
+  const searchHtml = `
+    <a href="/movie/interestelar-2014#watch" class="btn">Reproducir</a>
+    <a href="/movie/interestelar-2014"><img src="p.jpg">Interestelar<strong>85%</strong> 20142h 49m</a>
+    <a href="/serie/ataque-a-los-titanes"><img src="s.jpg">SerieAtaque a los Titanes<strong>87%</strong> 20134 temporadas</a>
+    <a href="/serie/ataque-a-los-titanes/temporada/1/capitulo/1">cap 1</a>`;
+  const parsed = parseMovieMasterSearch(searchHtml, 'https://demo.moviemaster.lat');
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].url, 'https://demo.moviemaster.lat/movie/interestelar-2014');
+  assert.equal(parsed[0].title, 'Interestelar');
+  assert.equal(parsed[1].url, 'https://demo.moviemaster.lat/serie/ataque-a-los-titanes');
+  assert.equal(parsed[1].type, 'series');
+
+  // Localized episode finder (/temporada/1/capitulo/2-key) without matching episode 20
+  const epHtml = `
+    <a href="/serie/ataque-a-los-titanes/temporada/1/capitulo/20-final">20</a>
+    <a href="/serie/ataque-a-los-titanes/temporada/1/capitulo/2-aquel-dia#watch">2</a>`;
+  assert.equal(
+    findMovieMasterEpisode(epHtml, 'https://demo.moviemaster.lat', 1, 2),
+    'https://demo.moviemaster.lat/serie/ataque-a-los-titanes/temporada/1/capitulo/2-aquel-dia',
+  );
+  assert.equal(
+    movieMasterEpisodeUrl('https://demo.moviemaster.lat/serie/ataque-a-los-titanes', 1, 3),
+    'https://demo.moviemaster.lat/serie/ataque-a-los-titanes/temporada/1/capitulo/3',
+  );
+
+  // Fast /api/suggest short-circuits HTML /search?q= when a confident match is returned
+  let htmlSearchHit = false;
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/api/suggest?q=')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          titles: [{ title: 'Interestelar', url: '/movie/interestelar-2014', year: 2014, type: 'movie' }],
+          people: [],
+          genres: [],
+        }),
+      );
+      return;
+    }
+    if (req.url.startsWith('/search?q=')) {
+      htmlSearchHit = true;
+    }
+    res.writeHead(404).end();
+  });
+  await listen(server);
+  t.after(() => server.close());
+  const base = origin(server);
+
+  const hits = await searchMovieMasterCatalog(
+    { type: 'movie', title: 'Interstellar', year: 2014 },
+    { catalogBaseUrl: base, timeoutMs: 4000 },
+  );
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].url, `${base}/movie/interestelar-2014`);
+  assert.equal(htmlSearchHit, false, '/api/suggest hit should avoid downloading /search HTML');
+});
+
+test('MovieMaster v0.9.55 + Money Player 2.9: resolves site-signed data-pass, renew=1 and pendiente polling', async (t) => {
+  let catalogBase = '';
+  let apiBase = '';
+  let passCalls = 0;
+  let serversCalls = 0;
+
+  const catalogServer = http.createServer((req, res) => {
+    const u = new URL(req.url, catalogBase);
+    if (u.pathname === '/api/suggest') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          titles: [
+            { title: 'Interestelar (Corto)', url: '/movie/interestelar-corto-2014', year: 2014, type: 'movie' },
+            { title: 'Interestelar', url: '/movie/interestelar-2014', year: 2014, type: 'movie' },
+          ],
+        }),
+      );
+      return;
+    }
+    // Wrong-TMDB remake/short: must be skipped when media.tmdbId === '157336'
+    if (u.pathname === '/movie/interestelar-corto-2014') {
+      res.writeHead(200, HTML);
+      res.end(`
+        <div id="watch">
+          <div class="player" data-player>
+            <div class="facade" data-embed="&lt;iframe src=&quot;${apiBase}/embed/movie/999999?lang=LAT&quot; data-pass=&quot;/api/pass/99&quot;&gt;&lt;/iframe&gt;"></div>
+          </div>
+        </div>`);
+      return;
+    }
+    if (u.pathname === '/movie/interestelar-2014') {
+      res.writeHead(200, HTML);
+      res.end(`
+        <script type="application/json" id="mp-config">${JSON.stringify({
+          papi: apiBase,
+          api: '/api/money-player/resolve/',
+          hosts: ['streamwish.com'],
+        })}</script>
+        <div id="watch">
+          <div class="player" data-player>
+            <div class="pl-bar">
+              <button type="button" class="dd-o lng" data-panel="pl-lat" aria-pressed="true"><span class="lng-c">LAT</span> Latino</button>
+              <button type="button" class="dd-o lng" data-panel="pl-esp" aria-pressed="false"><span class="lng-c">ESP</span> Castellano</button>
+              <button type="button" class="dd-o lng" data-panel="pl-sub" aria-pressed="false"><span class="lng-c">SUB</span> Subtitulado</button>
+              <details class="dd dd-s" id="pl-lat">
+                <button type="button" class="dd-o srv" data-source="0" data-kind="api"
+                  data-embed="&lt;iframe src=&quot;${apiBase}/embed/movie/157336?lang=LAT&quot; data-pass=&quot;/api/pass/42&quot;&gt;&lt;/iframe&gt;">1 Automático</button>
+              </details>
+              <details class="dd dd-s" id="pl-esp">
+                <button type="button" class="dd-o srv" data-source="0" data-kind="api"
+                  data-embed="&lt;iframe src=&quot;${apiBase}/embed/movie/157336?lang=ESP&quot; data-pass=&quot;/api/pass/42&quot;&gt;&lt;/iframe&gt;">1 Automático</button>
+              </details>
+              <details class="dd dd-s" id="pl-sub">
+                <button type="button" class="dd-o srv" data-source="0" data-kind="api"
+                  data-embed="&lt;iframe src=&quot;${apiBase}/embed/movie/157336?lang=SUB&quot; data-pass=&quot;/api/pass/42&quot;&gt;&lt;/iframe&gt;">1 Automático</button>
+              </details>
+            </div>
+            <div class="facade" data-source="0" data-kind="api"
+              data-embed="&lt;iframe src=&quot;${apiBase}/embed/movie/157336?lang=LAT&quot; data-pass=&quot;/api/pass/42&quot;&gt;&lt;/iframe&gt;"></div>
+          </div>
+        </div>`);
+      return;
+    }
+    if (u.pathname === '/api/pass/42') {
+      passCalls++;
+      const isRenew = u.searchParams.get('renew') === '1';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ pass: isRenew ? 'fresh_signed_pass' : 'stale_pass', ttl: 300 }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  const apiServer = http.createServer((req, res) => {
+    const u = new URL(req.url, apiBase);
+    // Unauthenticated direct /e/movie/157336 without pass returns 403 (real production behavior)
+    if (u.pathname === '/e/movie/157336' && !u.searchParams.get('pass')) {
+      res.writeHead(403).end('Forbidden: missing site pass');
+      return;
+    }
+    if (u.pathname === '/servers' && u.searchParams.get('tmdb') === '157336') {
+      serversCalls++;
+      const pass = u.searchParams.get('pass');
+      if (pass !== 'fresh_signed_pass') {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'expired_pass' }));
+        return;
+      }
+      // First call with valid pass simulates cold cache (`pendiente: true`)
+      if (serversCalls === 2) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ pendiente: true, servers: [] }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          pendiente: false,
+          servers: [
+            { id: 'mm_lat_proxy', k: 'k1', lang: 'LAT', type: 'hls', mode: 'proxy' },
+            { id: 'mm_lat_fast', k: 'k2', lang: 'LAT', type: 'hls' },
+            { id: 'mm_esp_fast', k: 'k3', lang: 'ESP', type: 'hls' },
+            { id: 'mm_sub_fast', k: 'k4', lang: 'SUB', type: 'mp4' },
+          ],
+        }),
+      );
+      return;
+    }
+    if (u.pathname === '/video' && u.searchParams.get('tmdb') === '157336') {
+      const id = u.searchParams.get('embed');
+      const map = {
+        mm_lat_fast: { type: 'hls', url: 'https://cdn.mm.example/157336/lat-fast-1080p.m3u8' },
+        mm_lat_proxy: { type: 'hls', url: 'https://cdn.mm.example/157336/lat-proxy-720p.m3u8' },
+        mm_esp_fast: { type: 'hls', url: 'https://cdn.mm.example/157336/esp-1080p.m3u8' },
+        mm_sub_fast: { type: 'mp4', url: 'https://cdn.mm.example/157336/sub-1080p.mp4' },
+      };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(map[id] || {}));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  await listen(catalogServer);
+  await listen(apiServer);
+  t.after(() => {
+    catalogServer.close();
+    apiServer.close();
+  });
+  catalogBase = origin(catalogServer);
+  apiBase = origin(apiServer);
+
+  const streams = await resolveMovieMasterStreams(
+    { type: 'movie', tmdbId: '157336', title: 'Interstellar', year: 2014 },
+    { moviemasterBaseUrl: catalogBase, moviemasterApiUrl: apiBase, providerTimeoutMs: 8000 },
+  );
+
+  assert.equal(passCalls, 2, 'should request initial pass and renew=1 once after 401');
+  assert.equal(serversCalls, 3, '1 rejected + 1 pendiente + 1 ready (not 3x per language tab)');
+  assert.equal(streams.length, 4);
+  // Direct fast LAT option must sort ahead of proxy LAT option
+  assert.equal(streams[0].url, 'https://cdn.mm.example/157336/lat-fast-1080p.m3u8');
+  assert.equal(streams[0].language, 'Latino');
+  assert.equal(streams[1].url, 'https://cdn.mm.example/157336/lat-proxy-720p.m3u8');
+  assert.equal(streams[2].language, 'Castellano');
+  assert.equal(streams[3].language, 'Subtitulado');
+  assert.equal(streams[3].format, 'mp4');
+});
+
+test('MovieMaster resolves local Money Player cfg.api sources and direct <video> facade embeds with panel languages', async (t) => {
+  let base = '';
+  const watchHtml = () => `
+    <script type="application/json" id="mp-config">${JSON.stringify({
+      api: '/api/money-player/source/',
+      hosts: ['mycdn.example'],
+    })}</script>
+    <div id="watch">
+      <div class="player" data-player>
+        <button type="button" class="dd-o lng" data-panel="p-lat" aria-pressed="true"><span class="lng-c">LAT</span> Latino</button>
+        <button type="button" class="dd-o lng" data-panel="p-esp"><span class="lng-c">ESP</span> Castellano</button>
+        <button type="button" class="dd-o lng" data-panel="p-sub"><span class="lng-c">SUB</span> Subtitulado</button>
+        <div class="dd-s" id="p-lat">
+          <button type="button" class="srv" data-source="101" data-kind="hls" data-host="mycdn.example"
+            data-embed="&lt;iframe src=&quot;https://mycdn.example/e/abc&quot;&gt;&lt;/iframe&gt;">1 Opción 1</button>
+        </div>
+        <div class="dd-s" id="p-esp">
+          <button type="button" class="srv" data-source="102" data-kind="mp4" data-host=""
+            data-embed="">1 Opción 1</button>
+        </div>
+        <div class="dd-s" id="p-sub">
+          <button type="button" class="srv" data-source="" data-kind="direct"
+            data-embed="&lt;video controls src=&quot;https://direct.mm.example/dune/sub-1080p.mp4&quot;&gt;&lt;/video&gt;">1 Directo</button>
+        </div>
+        <div class="facade" data-source="101" data-kind="hls" data-host="mycdn.example"
+          data-embed="&lt;iframe src=&quot;https://mycdn.example/e/abc&quot;&gt;&lt;/iframe&gt;"></div>
+      </div>
+    </div>`;
+
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/api/suggest')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ titles: [{ title: 'Duna', url: '/movie/duna-2021', year: 2021, type: 'movie' }] }));
+      return;
+    }
+    if (req.url === '/movie/duna-2021') {
+      res.writeHead(200, HTML);
+      res.end(watchHtml());
+      return;
+    }
+    if (req.url === '/api/money-player/source/101') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, hls: 'https://cdn.mm.example/dune/lat-master.m3u8' }));
+      return;
+    }
+    if (req.url === '/api/money-player/source/102') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          mp4: {
+            '720p': 'https://cdn.mm.example/dune/esp-720p.mp4',
+            '1080p': 'https://cdn.mm.example/dune/esp-1080p.mp4',
+          },
+        }),
+      );
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  await listen(server);
+  t.after(() => server.close());
+  base = origin(server);
+
+  const pageData = extractMovieMasterPageData(watchHtml(), `${base}/movie/duna-2021`, base);
+  assert.equal(pageData.moneyPlayerSources.length, 2);
+  assert.equal(pageData.directStreams.length, 1);
+  assert.equal(pageData.directStreams[0].language, 'Subtitulado');
+
+  const streams = await resolveMovieMasterStreams(
+    { type: 'movie', title: 'Duna', originalTitle: 'Dune', year: 2021 },
+    { moviemasterBaseUrl: base, moviemasterApiUrl: base, providerTimeoutMs: 5000 },
+  );
+
+  assert.equal(streams.length, 4);
+  assert.ok(streams.some((s) => s.url === 'https://cdn.mm.example/dune/lat-master.m3u8' && s.language === 'Latino'));
+  assert.ok(streams.some((s) => s.url === 'https://cdn.mm.example/dune/esp-1080p.mp4' && s.language === 'Castellano' && s.quality === '1080p'));
+  assert.ok(streams.some((s) => s.url === 'https://cdn.mm.example/dune/esp-720p.mp4' && s.language === 'Castellano' && s.quality === '720p'));
+  assert.ok(streams.some((s) => s.url === 'https://direct.mm.example/dune/sub-1080p.mp4' && s.language === 'Subtitulado'));
+});
+
