@@ -41,13 +41,13 @@ await Promise.all(targets.map(async (url) => {
       if (src.origin === frontendOrigin && !src.username && !src.password) frontendScripts.add(src.href);
     } catch { /* skip bad asset links */ }
   });
-  report(`PelisJuanita HTTP ${pathShape(new URL(url))} ${first.status}: ${inspect(first.text)}`);
+  console.log(`PelisJuanita HTTP ${pathShape(new URL(url))} ${first.status}: ${inspect(first.text)}`);
 }));
 
 for (const asset of [...frontendScripts].slice(0, 2)) {
   const result = await fetchText(asset, { headers: { Origin: origin }, timeoutMs: 7000, retries: 0, maxBytes: 2_000_000, redirect: 'error' });
   const routes = [...new Set(result.text.match(/\/api\/v1\/[a-z0-9_-]+(?:\/[a-z0-9_-]+){0,3}/gi) || [])];
-  report(`PelisJuanita módulo público HTTP ${result.status}; tipo=${result.contentType?.split(';')[0] || '-'}; bytes=${result.text.length}; rutas=${routes.slice(0, 30).join(',') || '-'}`);
+  console.log(`PelisJuanita módulo público HTTP ${result.status}; tipo=${result.contentType?.split(';')[0] || '-'}; bytes=${result.text.length}; rutas=${routes.slice(0, 30).join(',') || '-'}`);
 }
 
 const require = createRequire(join(process.env.RUNNER_TEMP, 'lamovie-browser', 'package.json'));
@@ -84,7 +84,26 @@ page.on('response', (response) => {
   const request = response.request();
   if (url.origin === origin && url.pathname.startsWith('/api/rest/v1/') && jsonReports.length < 8 && !/\/(cast|home|listing)$/.test(url.pathname)) {
     const query = [...url.searchParams].map(([key, value]) => `${safe(key)}${/^(?:q|s|slug|type|kind|page|limit|season|episode|season_number|episode_number|id|tmdb_id)$/i.test(key) && /^[a-z0-9 -]{1,55}$/i.test(value) ? `=${value}` : ''}`).join(',');
-    const task = response.json().then((data) => `PelisJuanita API ${pathShape(url)} HTTP ${response.status()} claves=${query || '-'} ${jsonShape(data)}`).catch(() => `PelisJuanita API ${pathShape(url)} HTTP ${response.status()} claves=${query || '-'} sin JSON`);
+    const task = response.json().then((data) => {
+      const summary = [];
+      function linkShape(value) {
+        if (typeof value !== 'string' || !value) return typeof value;
+        try {
+          const link = new URL(value, origin);
+          const first = link.pathname.split('/').filter(Boolean).slice(0, 4).map((part) => /^(api|rest|v1|watch|embed|play|player|reproducir|ver|episodes|episode-seasons|pelicula|serie|e|v|f)$/i.test(part) ? part : '_');
+          return `${link.host}/${first.join('/')}; claves=${[...link.searchParams.keys()].map(safe).join(',') || '-'}; extensión=${/\.(m3u8|mp4)$/i.exec(link.pathname)?.[1] || '-'}`;
+        } catch { return 'sin URL'; }
+      }
+      for (const [label, value] of Object.entries({
+        'item.player_url': data.item?.player_url,
+        'episode_loader.episodes_url': data.episode_loader?.episodes_url,
+        'episode_loader.seasons_url': data.episode_loader?.seasons_url,
+        'episode.player_url': (data.items?.[0] || data.episodes?.[0])?.player_url,
+      })) if (value !== undefined) summary.push(`${label}=${linkShape(value)}`);
+      if (data.features?.player !== undefined) summary.push(`player=${typeof data.features.player === 'boolean' ? data.features.player : jsonShape(data.features.player) || typeof data.features.player}`);
+      const route = url.pathname.replace(/\/content\/(movie|serie)\/.+$/, '/content/$1/{slug}');
+      return `PelisJuanita API ${route} HTTP ${response.status()} claves=${query || '-'} ${summary.join(' | ')} ${jsonShape(data).slice(0, 950)}`;
+    }).catch(() => `PelisJuanita API ${pathShape(url)} HTTP ${response.status()} claves=${query || '-'} sin JSON`);
     jsonReports.push(task);
   }
   if (['fetch', 'xhr', 'script'].includes(request.resourceType()) && observed.size < 24) {
@@ -128,11 +147,14 @@ try {
       if (await button.isVisible().catch(() => false)) {
         await button.click({ timeout: 2500 }).catch(() => {});
         await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
-        report(`PelisJuanita acción ${path}: ${await readShape()}`);
+        console.log(`PelisJuanita acción ${path}: ${await readShape()}`);
       }
     }
-    for (const message of await Promise.all(jsonReports)) report(message);
-    report(`PelisJuanita navegador ${path} HTTP ${response?.status() || 0}: ${shape}; red=${[...observed].slice(0, 12).join(' | ') || '-'}`);
+    for (const message of await Promise.all(jsonReports)) {
+      if (message.includes(' POST omitido ')) console.log(message);
+      else report(message);
+    }
+    console.log(`PelisJuanita navegador ${path} HTTP ${response?.status() || 0}: ${shape}; red=${[...observed].slice(0, 12).join(' | ') || '-'}`);
   }
 } finally {
   await browser.close();
