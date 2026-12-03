@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: master-hls-stremio-addon
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: RESOLVER_API_URL
+        sync: false
+      - key: RESOLVER_API_TOKEN
+        sync: false

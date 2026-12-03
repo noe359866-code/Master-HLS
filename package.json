@@ -1,0 +1,14 @@
+{
+  "name": "master-hls-stremio-addon",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Stream-only Stremio addon for authorized direct HLS and MP4 resolution.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  }
+}
