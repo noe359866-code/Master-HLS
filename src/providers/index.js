@@ -20,8 +20,9 @@ import { resolveMovienerdsStreams } from './movienerds.js';
 import { resolvePelis182Streams } from './pelis182.js';
 import { resolvePelisForteStreams } from './pelisforte.js';
 import { resolveP2PStreams } from './p2p.js';
+import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
 import { resolveLaMovieStreams } from './lamovie.js';
-import { resolveCineCalidadStreams, resolvePelisJuanitaStreams } from './spanish-catalogs.js';
+import { resolveCineCalidadStreams } from './spanish-catalogs.js';
 import { resolveSpinFlixStreams } from './spinflix.js';
 import { resolveUnLimPlayStreams } from './unlimplay.js';
 

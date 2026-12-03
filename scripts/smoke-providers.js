@@ -2,9 +2,8 @@ import { appendFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import * as cheerio from 'cheerio';
 import { getBaseConfig } from '../src/config.js';
-import {
-  resolveCineCalidadStreams, resolvePelisJuanitaStreams,
-} from '../src/providers/spanish-catalogs.js';
+import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
+import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';

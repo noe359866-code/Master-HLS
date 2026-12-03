@@ -138,5 +138,4 @@ export const resolveCineCalidadStreams = catalogResolver('CineCalidad', 'cinecal
   detailPath: /^\/(ver-pelicula|peliculas?|movies?|series?)\/([^/]+)\/?$/i,
   matchSlug: true,
 });
-export const resolvePelisJuanitaStreams = catalogResolver('PelisJuanita', 'pelisjuanitaBaseUrl', 'https://pelisjuanita.org');
 export const resolveLaMovieHtmlStreams = catalogResolver('LaMovie', 'lamovieBaseUrl', 'https://lamovie.org');

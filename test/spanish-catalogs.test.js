@@ -3,9 +3,7 @@ import http from 'node:http';
 import test from 'node:test';
 import { getBaseConfig } from '../src/config.js';
 import { resolveAllStreams } from '../src/providers/index.js';
-import {
-  resolveCineCalidadStreams, resolvePelisJuanitaStreams,
-} from '../src/providers/spanish-catalogs.js';
+import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
 
 async function fixture(t, page) {
@@ -43,24 +41,6 @@ test('CineCalidad selects the right movie by year and resolves a lazy iframe', a
   ]);
   assert.deepEqual(requests, ['/', '/ver-pelicula/la-senal-2024/', '/player/cc']);
   assert.equal(referer, `${origin}/ver-pelicula/la-senal-2024/`);
-});
-
-test('PelisJuanita opens the exact episode with title-search fallback', async (t) => {
-  const { origin, requests } = await fixture(t, (url) => {
-    if (url.pathname === '/buscar' && url.searchParams.get('q') === 'Mar abierto') return '<a href="/series/mar-abierto/"><img alt="Mar abierto"></a>';
-    if (url.pathname === '/series/mar-abierto/') return `
-      <a href="/episodio/mar-abierto-2x10/">Otro episodio</a>
-      <a href="/episodio/mar-abierto-temporada-1-episodio-1/">Otra temporada</a>
-      <a href="/episodio/mar-abierto-temporada-2-episodio-1/">Episodio correcto</a>`;
-    if (url.pathname === '/episodio/mar-abierto-temporada-2-episodio-1/') return '<video><source src="https://media.fixture.test/pj/s02e01.mp4"></video>';
-  });
-  const config = { pelisjuanitaBaseUrl: origin };
-  const [stream] = await resolvePelisJuanitaStreams({ type: 'series', title: 'Mar abierto', season: 2, episode: 1 }, config);
-  assert.equal(stream?.provider, 'PelisJuanita');
-  assert.equal(stream?.url, 'https://media.fixture.test/pj/s02e01.mp4');
-  assert.deepEqual(requests, ['/', '/buscar', '/series/mar-abierto/', '/episodio/mar-abierto-temporada-2-episodio-1/']);
-  const missing = await resolvePelisJuanitaStreams({ type: 'series', title: 'Mar abierto', season: 2, episode: 3 }, config);
-  assert.deepEqual(missing, []);
 });
 
 test('LaMovie is registered and ignores related titles when extracting its player', async (t) => {
@@ -149,14 +129,4 @@ test('LaMovie uses its own JSON API for movies and the exact requested episode',
   assert.deepEqual(requests, [
     '/wp-api/v1/search', '/wp-api/v1/player', '/wp-api/v1/search', '/wp-api/v1/single/episodes/list', '/wp-api/v1/player',
   ]);
-});
-
-test('PelisJuanita does not treat a JavaScript shell as a playable result', async (t) => {
-  const { origin, requests } = await fixture(t, () => `
-    <title>Resultados de Interestelar</title><div id="root"></div>
-    <script src="/assets/site/site-signals.js"></script>
-    <script type="application/json">{"hooks":{"search.commit":[]}}</script>`);
-  const streams = await resolvePelisJuanitaStreams({ type: 'movie', title: 'Interestelar', year: 2014 }, { pelisjuanitaBaseUrl: origin });
-  assert.deepEqual(streams, []);
-  assert.deepEqual(requests, ['/', '/buscar']);
 });

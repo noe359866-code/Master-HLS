@@ -10,6 +10,7 @@ on:
       - 'scripts/trace-lamovie-browser.js'
       - 'scripts/trace-pelisjuanita.js'
       - 'src/providers/spanish-catalogs.js'
+      - 'src/providers/pelisjuanita.js'
       - 'src/providers/cuevana3.js'
       - 'src/providers/lamovie.js'
       - 'src/utils/embeds.js'
