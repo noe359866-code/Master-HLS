@@ -113,8 +113,10 @@ function cleanTitle(value) {
  */
 export function pickMovieboxSubject(items, media) {
   if (!Array.isArray(items) || items.length === 0) return null;
-  const want = cleanTitle(media?.title || media?.originalTitle);
-  if (!want) return null;
+  // Match against BOTH the original (usually English) and localized titles: MovieBox
+  // lists English titles, while the addon's media.title is localized (es-MX).
+  const wants = [...new Set([cleanTitle(media?.originalTitle), cleanTitle(media?.title)].filter(Boolean))];
+  if (wants.length === 0) return null;
   let best = null;
   let bestScore = -1;
   for (const item of items) {
@@ -122,10 +124,13 @@ export function pickMovieboxSubject(items, media) {
     if (!subjectId) continue;
     const rawTitle = String(item?.title || item?.name || '');
     const t = cleanTitle(rawTitle);
-    let score = 0;
-    if (t === want) score += 6;
-    else if (t.includes(want) || want.includes(t)) score += 3;
-    else continue;
+    let titleScore = 0;
+    for (const want of wants) {
+      if (t === want) titleScore = Math.max(titleScore, 6);
+      else if (t.includes(want) || want.includes(t)) titleScore = Math.max(titleScore, 3);
+    }
+    if (!titleScore) continue;
+    let score = titleScore;
     // Prefer the original version (no "[Hindi]"-style dub suffix).
     if (!/\[[^\]]+\]/.test(rawTitle)) score += 2;
     if (media?.year && String(item?.releaseDate || '').startsWith(String(media.year))) score += 2;
@@ -205,16 +210,22 @@ export async function resolveMovieboxStreams(media, config = {}) {
   const token = await fetchToken(h5Api, timeoutMs);
   const domain = await discoverDomain(h5Api, timeoutMs);
 
-  // 1. Search by title (MovieBox has no TMDB lookup).
-  const searchRes = await fetchJson(`${h5Api}/wefeed-h5api-bff/subject/search`, {
-    method: 'POST',
-    body: JSON.stringify({ keyword: title, page: 1, perPage: 24, subjectType: isSeries ? 2 : 1 }),
-    headers: { ...baseHeaders(token), 'Content-Type': 'application/json' },
-    timeoutMs,
-    retries: 0,
-  });
-  if (!searchRes.ok) return [];
-  const match = pickMovieboxSubject(unwrap(searchRes.data).items, media);
+  // 1. Search by title (MovieBox has no TMDB lookup). MovieBox lists English titles,
+  // so try the original title first, then the localized one, until a match is found.
+  const keywords = [...new Set([media.originalTitle, title].filter(Boolean))];
+  let match = null;
+  for (const keyword of keywords) {
+    const searchRes = await fetchJson(`${h5Api}/wefeed-h5api-bff/subject/search`, {
+      method: 'POST',
+      body: JSON.stringify({ keyword, page: 1, perPage: 24, subjectType: isSeries ? 2 : 1 }),
+      headers: { ...baseHeaders(token), 'Content-Type': 'application/json' },
+      timeoutMs,
+      retries: 0,
+    });
+    if (!searchRes.ok) continue;
+    match = pickMovieboxSubject(unwrap(searchRes.data).items, media);
+    if (match) break;
+  }
   if (!match) return [];
 
   // 2. detailPath (required by the play/download endpoints).

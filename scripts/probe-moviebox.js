@@ -19,12 +19,14 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const CLIENT_INFO = '{"timezone":"America/Managua"}';
 
+// Production-realistic metadata: the addon resolves TMDB es-MX titles (Spanish) plus
+// the original (English) title. MovieBox lists English titles, so the provider must
+// search originalTitle first — these samples exercise that path.
 const samples = [
-  { type: 'movie', title: 'Inception', year: 2010 },
-  { type: 'movie', title: 'Avatar The Way of Water', year: 2022 },
-  { type: 'movie', title: 'John Wick Chapter 4', year: 2023 },
-  { type: 'movie', title: 'Oppenheimer', year: 2023 },
-  { type: 'series', title: 'Breaking Bad', year: 2008, season: 1, episode: 2 },
+  { type: 'movie', title: 'Origen', originalTitle: 'Inception', year: 2010 },
+  { type: 'movie', title: 'John Wick 4', originalTitle: 'John Wick: Chapter 4', year: 2023 },
+  { type: 'movie', title: 'Oppenheimer', originalTitle: 'Oppenheimer', year: 2023 },
+  { type: 'series', title: 'Breaking Bad', originalTitle: 'Breaking Bad', year: 2008, season: 1, episode: 2 },
 ];
 
 function hostOf(url) {
@@ -101,26 +103,29 @@ function baseHeaders(token) {
 }
 
 async function searchSubject(media, token) {
-  const r = await request(`${H5_API}/wefeed-h5api-bff/subject/search`, {
-    method: 'POST',
-    payload: { keyword: media.title, page: 1, perPage: 24, subjectType: media.type === 'series' ? 2 : 1 },
-    headers: baseHeaders(token),
-  });
-  if (!r.ok) return { error: r };
-  const items = unwrap(r.body).items || [];
-  if (!items.length) return { error: { verdict: 'sin-resultados', status: r.status, ms: r.ms } };
-  // Use the SAME matcher as the integrated provider so the raw probe cannot report a
-  // false positive (e.g. matching "Rebel Moon Part Two" for a "Dune Part Two" query).
-  const match = pickMovieboxSubject(items, media);
-  if (!match) return { error: { verdict: 'sin-coincidencia-titulo', status: r.status, ms: r.ms } };
-  return {
-    status: r.status,
-    ms: r.ms,
-    subjectId: match.subjectId,
-    matchedTitle: match.title,
-    lang: match.lang,
-    resultCount: items.length,
-  };
+  // Mirror the provider: try the original (English) title first, then the localized one.
+  const keywords = [...new Set([media.originalTitle, media.title].filter(Boolean))];
+  let last = null;
+  for (const keyword of keywords) {
+    const r = await request(`${H5_API}/wefeed-h5api-bff/subject/search`, {
+      method: 'POST',
+      payload: { keyword, page: 1, perPage: 24, subjectType: media.type === 'series' ? 2 : 1 },
+      headers: baseHeaders(token),
+    });
+    if (!r.ok) {
+      last = { error: r };
+      continue;
+    }
+    const items = unwrap(r.body).items || [];
+    // Use the SAME matcher as the integrated provider so the raw probe cannot report a
+    // false positive (e.g. matching "Rebel Moon Part Two" for a "Dune Part Two" query).
+    const match = pickMovieboxSubject(items, media);
+    if (match) {
+      return { status: r.status, ms: r.ms, subjectId: match.subjectId, matchedTitle: match.title, lang: match.lang, resultCount: items.length };
+    }
+    last = { error: { verdict: items.length ? 'sin-coincidencia-titulo' : 'sin-resultados', status: r.status, ms: r.ms } };
+  }
+  return last || { error: { verdict: 'sin-resultados' } };
 }
 
 async function fetchDetailPath(subjectId, token) {
@@ -218,7 +223,7 @@ async function debugProviderFlow(media, token, domain) {
   const log = (msg) => annotate('notice', `DEBUG ${label(media)}: ${msg}`);
   const search = await request(`${H5_API}/wefeed-h5api-bff/subject/search`, {
     method: 'POST',
-    payload: { keyword: media.title, page: 1, perPage: 24, subjectType: media.type === 'series' ? 2 : 1 },
+    payload: { keyword: media.originalTitle || media.title, page: 1, perPage: 24, subjectType: media.type === 'series' ? 2 : 1 },
     headers: { ...baseHeaders(token), 'Content-Type': 'application/json' },
   });
   if (!search.ok) return log(`search failed HTTP ${search.status} ${search.snippet || ''}`);
@@ -273,7 +278,7 @@ async function main() {
       try {
         clearMovieboxCache();
         resolved = await resolveMovieboxStreams(
-          { type: media.type, title: media.title, year: media.year, season: media.season, episode: media.episode },
+          { type: media.type, title: media.title, originalTitle: media.originalTitle, year: media.year, season: media.season, episode: media.episode },
           { movieboxH5ApiUrl: H5_API, providerTimeoutMs: 25_000 },
         );
       } catch {

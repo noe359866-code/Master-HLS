@@ -30,6 +30,13 @@ test('pickMovieboxSubject prefers an exact original title and matches year', () 
   assert.equal(match.lang, 'Original');
 });
 
+test('pickMovieboxSubject matches the original English title when the localized title differs', () => {
+  const items = [{ subjectId: 'orig', title: 'Inception', releaseDate: '2010-07-16' }];
+  // Addon passes a Spanish (es-MX) title + the English original title.
+  const match = pickMovieboxSubject(items, { title: 'Origen', originalTitle: 'Inception', year: 2010 });
+  assert.equal(match.subjectId, 'orig');
+});
+
 test('pickMovieboxSubject falls back to a partial match and returns null when nothing fits', () => {
   const items = [{ id: 'x', title: 'Dune: Part Two', releaseDate: '2024-03-01', lanName: 'English' }];
   const match = pickMovieboxSubject(items, { title: 'Dune Part Two', year: 2024 });
@@ -89,6 +96,7 @@ test('mapMovieboxStreams returns [] for empty/invalid data and skips non-media U
 function makeMovieboxServer({ token = 'test-token', items, downloads = [], streams = [], captions = [], failSearch = false } = {}) {
   let base = '';
   let sawSearch = null;
+  const searches = [];
   let sawPlayQuery = null;
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, base);
@@ -109,6 +117,7 @@ function makeMovieboxServer({ token = 'test-token', items, downloads = [], strea
       req.on('data', (c) => (body += c));
       req.on('end', () => {
         sawSearch = { body: JSON.parse(body || '{}'), auth: req.headers.authorization || '' };
+        searches.push(sawSearch.body.keyword);
         if (failSearch) {
           res.writeHead(403, JSON_HEADER);
           res.end(JSON.stringify({ code: 1, message: 'forbidden' }));
@@ -137,6 +146,7 @@ function makeMovieboxServer({ token = 'test-token', items, downloads = [], strea
     server,
     setBase: (b) => (base = b),
     getSearch: () => sawSearch,
+    getSearches: () => searches,
     getPlayQuery: () => sawPlayQuery,
   };
 }
@@ -173,6 +183,26 @@ test('resolveMovieboxStreams runs the full flow and surfaces a 4K SUB stream', a
   assert.equal(streams[0].provider, 'MovieBox');
   assert.equal(streams[0].subtitles.length, 1);
   assert.equal(streams[1].quality, '1080p');
+});
+
+test('resolveMovieboxStreams searches the original English title first for a localized title', async (t) => {
+  clearMovieboxCache();
+  const mock = makeMovieboxServer({
+    items: [{ subjectId: '999', title: 'Inception', releaseDate: '2010-07-16' }],
+    downloads: [{ url: 'https://cdn.example/inception/2160.mp4', resolution: 2160, format: 'mp4' }],
+  });
+  await listen(mock.server);
+  t.after(() => mock.server.close());
+  const base = origin(mock.server);
+  mock.setBase(base);
+
+  const streams = await resolveMovieboxStreams(
+    { type: 'movie', title: 'Origen', originalTitle: 'Inception', year: 2010 },
+    { movieboxH5ApiUrl: base, movieboxDetailApiUrl: base, providerTimeoutMs: 5000 },
+  );
+  assert.equal(mock.getSearches()[0], 'Inception'); // original title tried first
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].quality, '4K');
 });
 
 test('resolveMovieboxStreams handles series (se/ep) and returns [] on no match / failure', async (t) => {
