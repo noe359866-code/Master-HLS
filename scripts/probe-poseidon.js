@@ -85,7 +85,16 @@ async function probeMovie(m) {
     players.push(`${lang}:${p.verdict}→${hostOf(p.realUrl || first.result)}${first.cyberlocker ? `(${first.cyberlocker})` : ''}`);
     if (p.realUrl) {
       const langCode = /latino/.test(lang) ? 'LAT' : /spanish|castellano|espan/.test(lang) ? 'CAST' : 'SUB';
-      const streams = await extractStreamsFromEmbed(p.realUrl, { referer: `${BASE}/`, language: langCode, timeoutMs: 12_000 }).catch(() => []);
+      // Direct fetch of the real embed to see if it is reachable / challenged.
+      const direct = await get(p.realUrl);
+      const markers = /sources|\.m3u8|\.mp4|hls|video|eval|function\(p,a,c,k,e,d\)/i.test(direct.body);
+      let streams = [];
+      let err = '';
+      try {
+        streams = await extractStreamsFromEmbed(p.realUrl, { referer: `${BASE}/`, language: langCode, timeoutMs: 12_000 });
+      } catch (e) { err = (e?.message || String(e)).slice(0, 60); }
+      const dbg = `embed[${hostOf(p.realUrl)} HTTP ${direct.status} chal=${direct.challenge} ${direct.body.length}B markers=${markers}${err ? ` err=${err}` : ''}]`;
+      players.push(dbg);
       if (streams.length) extracted.push(`${langCode}:${streams.length}×${streams[0].format || '?'}@${streams[0].quality || 'auto'}(${hostOf(streams[0].url)})`);
     }
   }
