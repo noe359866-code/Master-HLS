@@ -65,6 +65,22 @@ async function probeVidlink(media) {
     } else {
       out.verdict = 'sin-stream';
     }
+    // Verify the top-quality file actually serves video from a datacenter (range probe).
+    const qkeys = Object.keys(stream.qualities || {});
+    const topKey = qkeys.find((k) => /2160|4k/i.test(k)) || qkeys.sort((a, b) => (Number(b) || 0) - (Number(a) || 0))[0];
+    const topFile = topKey ? stream.qualities[topKey] : null;
+    const topUrl = typeof topFile === 'string' ? topFile : topFile?.url;
+    if (topUrl) {
+      const vr = await fetchText(topUrl, {
+        headers: buildBrowserHeaders({ ...(stream.headers || {}), Referer: 'https://vidlink.pro/', Range: 'bytes=0-1023' }),
+        timeoutMs: 10000, retries: 0, maxBytes: 4096,
+      });
+      out.detail += ` | video[${topKey}] HTTP ${vr.status || 'sin-conexion'} bytes=${vr.text ? vr.text.length : 0}`;
+      out.videoOk = Boolean(vr.ok);
+    }
+    const langs = (stream.captions || []).map((c) => c.language).filter(Boolean);
+    out.detail += ` | subsLangs=[${[...new Set(langs)].join(',') || '-'}]`;
+    out.spanishSubs = langs.some((l) => /span|spa|es\b|es-|latino|castell/i.test(l));
   } catch (e) {
     out.verdict = `error-${String(e?.message || e).slice(0, 40)}`;
   }
