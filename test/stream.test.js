@@ -318,3 +318,38 @@ test('torrent hashes, magnets and torrent files are neither verified nor exposed
   }
   assert.equal(outbound.mock.callCount(), 0);
 });
+
+test('toStremioStream formats title icons, subtitle badges, and playback status cleanly', () => {
+  const movie = toStremioStream(
+    {
+      url: 'https://cdn.example/video.m3u8',
+      format: 'hls',
+      quality: '1080p',
+      detectedHeight: 1080,
+      language: 'LAT',
+      verified: true,
+      subtitles: [
+        { url: 'https://cdn.example/es.vtt', lang: 'spa' },
+        { url: 'https://cdn.example/en.vtt', lang: 'eng' },
+      ],
+    },
+    { titleLabel: 'Dune: Part Two (2024)' },
+  );
+  assert.match(movie.title, /^🎬 Dune: Part Two \(2024\)\n/);
+  assert.match(movie.title, /💬 Sub ES\/EN/);
+  assert.match(movie.title, /✓ Directo/);
+
+  const episode = toStremioStream(
+    {
+      url: 'https://cdn.example/ep.mpd',
+      format: 'dash',
+      quality: '720p',
+      detectedHeight: 720,
+      language: 'CAS',
+      dashOnly: true,
+    },
+    { titleLabel: 'Breaking Bad · S01E01 — Pilot' },
+  );
+  assert.match(episode.title, /^📺 Breaking Bad · S01E01 — Pilot\n/);
+  assert.match(episode.title, /⚠ DASH/);
+});

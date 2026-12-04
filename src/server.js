@@ -93,7 +93,7 @@ function renderLandingPage(req, config) {
   const stremioUrl = manifestUrl.replace(/^https?:\/\//i, 'stremio://');
   const hasTmdb = Boolean(config.tmdbApiKey);
   const tiles = PLATFORM_TILES.map(
-    (pl) => `<a class="tile ${pl.cls}" href="/configure">${escapeHtml(pl.name)}</a>`,
+    (pl) => `<a class="tile ${pl.cls}" href="/configure">${escapeHtml(pl.name)}<small>Catálogo</small></a>`,
   ).join('\n        ');
 
   return `<!doctype html>
@@ -110,19 +110,20 @@ function renderLandingPage(req, config) {
 
   <header class="hero">
     <div class="hero-inner">
-      <div class="eyebrow">Stremio · Addon</div>
+      <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Stremio · Addon · HLS / MP4 / DASH</div>
       <h1>Todo tu cine y series.<br>Un solo addon.</h1>
-      <p class="lead">Catálogos con posters al estilo de tus plataformas favoritas, streams directos HLS y MP4 en latino, castellano y audio original. Sin nombres de proveedores y sin proxy.</p>
+      <p class="lead">Catálogos con posters al estilo de tus plataformas favoritas, streams directos verificados en latino, castellano y audio original. Etiquetas limpias, sin nombres de proveedores ni proxy.</p>
       <div class="row">
         <a class="btn btn-primary" href="/configure">Configurar mi addon</a>
         <a class="btn btn-glass" href="${escapeHtml(stremioUrl)}">▶ Instalar por defecto</a>
         <button class="btn btn-glass" type="button" onclick="copyManifest(this)">Copiar URL</button>
       </div>
-      <div id="manifestBox" class="urlbox" style="margin-top: 18px;">${escapeHtml(manifestUrl)}</div>
+      <div id="manifestBox" class="urlbox" style="margin-top: 20px;">${escapeHtml(manifestUrl)}</div>
       <div class="chips">
         <span class="chip ${hasTmdb ? '' : 'warn'}">${hasTmdb ? '✓ TMDB activo' : '⚠ Configura tu TMDB API Key'}</span>
         <span class="chip">✓ Catálogos TMDB</span>
         <span class="chip">✓ HLS · MP4 directos</span>
+        <span class="chip">✓ Subtítulos integrados</span>
         <span class="chip">🇲🇽 Latino · 🇪🇸 Castellano · 📝 Original</span>
       </div>
     </div>
@@ -130,8 +131,12 @@ function renderLandingPage(req, config) {
 
   <div class="wrap">
     <section>
-      <h2>Tus plataformas, en filas</h2>
-      <p class="section-sub">Una fila por plataforma en Stremio, con posters y fichas completas. Elige las tuyas en el configurador.</p>
+      <div class="section-head">
+        <div>
+          <h2>Tus plataformas, en filas</h2>
+          <p class="section-sub">Una fila por plataforma en Stremio, con posters y fichas completas. Elige las tuyas en el configurador.</p>
+        </div>
+      </div>
       <div class="row-scroll">
         ${tiles}
       </div>
@@ -139,7 +144,7 @@ function renderLandingPage(req, config) {
 
     <section id="calidad">
       <h2>Calidad de video, a la vista</h2>
-      <p class="section-sub">Desde 4K Ultra HD hasta SD para móvil. Cada enlace muestra su resolución, tier y formato con etiquetas claras — en celular, PC y laptop.</p>
+      <p class="section-sub">Desde 4K Ultra HD hasta SD para móvil. Cada enlace muestra resolución, tier, formato, idioma, subtítulos y peso real en celular, PC, laptop y TV.</p>
       ${renderQualityShowcase()}
     </section>
 
@@ -150,29 +155,37 @@ function renderLandingPage(req, config) {
     </section>
 
     <div class="grid2">
-      <div class="card">
+      <div class="card feature-card">
+        <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
         <h2>Catálogos TMDB</h2>
-        <p>27 catálogos con posters y fichas completas (episodios de series incluidos): <strong>Estrenos, En cines, Tendencia, Populares, Acción, Drama</strong> y una fila por plataforma — Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+ y Crunchyroll — para películas y series.</p>
-        <p>Texto en español latino y disponibilidad de la región US por defecto; cada usuario elige idioma, región y filas en <a href="/configure">Configurar</a>.</p>
+        <p>27 catálogos con posters y fichas completas (episodios incluidos): <strong>Estrenos, En cines, Tendencia, Populares, Acción, Drama</strong> y una fila por plataforma — Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+ y Crunchyroll.</p>
+        <p>Español latino y región US por defecto; personaliza idioma, región y filas en <a href="/configure">Configurar</a>.</p>
       </div>
-      <div class="card">
+      <div class="card feature-card">
+        <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="9"/></svg></div>
         <h2>Resultados a tu medida</h2>
-        <p>Elige cuántos enlaces quieres ver por película o episodio, en total y por fuente, desde <a href="/configure">Configurar</a>.</p>
+        <p>Elige exactamente cuántos enlaces ver por película o episodio, en total y por fuente, desde <a href="/configure">Configurar</a>.</p>
+        <p>Orden inteligente por idioma (Latino &gt; Dual &gt; Castellano &gt; Subtitulado) y resolución medida real.</p>
       </div>
-      <div class="card">
+      <div class="card feature-card">
+        <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg></div>
         <h2>Streams directos, sin proxy</h2>
-        <p>HLS (.m3u8) y MP4 (.mp4) verificados antes de entregarse: playlists con <code>#EXTM3U</code>, MP4 con 200/206, fuera HTML y paywalls. El addon nunca retransmite: Stremio reproduce la URL final.</p>
+        <p>HLS (<code>.m3u8</code>), MP4 y DASH verificados antes de entregarse: playlists con <code>#EXTM3U</code>, MP4 con 200/206, fuera HTML y paywalls.</p>
+        <p>El addon nunca retransmite ni consume tu ancho de banda: Stremio reproduce la URL final directamente.</p>
       </div>
-      <div class="card">
+      <div class="card feature-card">
+        <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg></div>
         <h2>Etiquetas diseñadas</h2>
-        <p>Sin nombres de proveedores ni hosts, excepto en 4K (muestra su fuente): <code>🟣 4K · UHD · HLS</code>. Nombre: <code>🔵 1080p · FHD · HLS</code>. Detalle: <code>🇲🇽 Latino · 💾 ≈ 1.40 GB</code> más el título. <code>~</code> = calidad estimada; <code>≈</code> = peso aproximado. Orden por idioma y calidad, con topes por proveedor para no inundar la lista.</p>
+        <p>Sin nombres de proveedores ni hosts, excepto en 4K (<code>🟣 4K · UHD · HLS</code>). Izquierda: <code>🔵 1080p · FHD · HLS</code>.</p>
+        <p>Derecha: título con icono + <code>🇲🇽 Latino · 💬 Sub ES · 💾 ≈ 1.40 GB · ✓ Directo</code>. <code>~</code> = calidad estimada; <code>≈</code> = peso aproximado.</p>
       </div>
     </div>
 
     <section id="estado">
       <div class="card">
         <h2>Estado de los scrapers</h2>
-        <p>Métricas en vivo desde <code>/health</code>: aciertos, vacíos, errores y timeouts por proveedor.</p>
+        <p>Métricas en vivo desde <code>/health</code>: aciertos, vacíos, errores, timeouts y tráfico HTTP por proveedor.</p>
+        <div id="statusKpis" class="kpi-bar" hidden></div>
         <pre id="providerStatus">Cargando métricas…</pre>
       </div>
     </section>
@@ -180,6 +193,7 @@ function renderLandingPage(req, config) {
     <section>
       <div class="card">
         <h2>Probar resolución de streams</h2>
+        <p>Inspecciona en vivo qué enlaces, calidades y diagnósticos devuelve <code>/debug</code> para cualquier película o episodio.</p>
         <div class="form-grid">
           <div>
             <label class="field" for="testType">Tipo</label>
@@ -215,11 +229,23 @@ function renderLandingPage(req, config) {
     }
     async function loadStatus() {
       const out = document.getElementById('providerStatus');
+      const kpis = document.getElementById('statusKpis');
       try {
         const res = await fetch('/health');
         const data = await res.json();
         const metrics = data.metrics || {};
         const names = Object.keys(metrics);
+        const activeCount = Object.values(data.providers || {}).filter(Boolean).length;
+        const http = data.http || {};
+        if (kpis) {
+          kpis.innerHTML = [
+            '<div class="kpi-pill"><span>Fuentes activas</span><strong>' + activeCount + '</strong></div>',
+            '<div class="kpi-pill"><span>Con tráfico</span><strong>' + names.length + '</strong></div>',
+            '<div class="kpi-pill"><span>Peticiones HTTP</span><strong>' + (http.requests || 0) + '</strong></div>',
+            '<div class="kpi-pill"><span>Deduplicadas</span><strong>' + (http.deduped || 0) + '</strong></div>',
+          ].join('');
+          kpis.hidden = false;
+        }
         if (names.length === 0) {
           out.textContent = 'Sin tráfico todavía. Las métricas aparecen tras la primera resolución (prueba /debug abajo).';
           return;
@@ -227,7 +253,7 @@ function renderLandingPage(req, config) {
         const rows = names.map((name) => {
           const m = metrics[name];
           return [
-            name.padEnd(14),
+            name.padEnd(16),
             ('ok:' + m.ok).padEnd(7),
             ('vacío:' + m.empty).padEnd(10),
             ('err:' + m.errors).padEnd(7),
@@ -236,7 +262,6 @@ function renderLandingPage(req, config) {
             m.lastError ? ('último: ' + m.lastError) : '',
           ].join(' ');
         });
-        const http = data.http || {};
         out.textContent = rows.join('\\n') + '\\n\\nHTTP: ' + (http.requests || 0) + ' peticiones, ' +
           (http.deduped || 0) + ' deduplicadas, ' + (http.retries || 0) + ' reintentos, ' +
           (http.aborted || 0) + ' canceladas por presupuesto.';

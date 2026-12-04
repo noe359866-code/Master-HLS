@@ -521,6 +521,18 @@ export function qualityTier(quality = '') {
   return ''; // Auto / CAM / non-standard heights carry no marketing tier.
 }
 
+function formatSubtitleBadge(subtitles) {
+  if (!Array.isArray(subtitles) || subtitles.length === 0) return '';
+  const map = { spa: 'ES', es: 'ES', eng: 'EN', en: 'EN', por: 'PT', pt: 'PT' };
+  const langs = [];
+  for (const s of subtitles) {
+    const raw = String(s?.lang || 'spa').trim().toLowerCase();
+    const code = map[raw] || raw.toUpperCase().slice(0, 3) || 'ES';
+    if (!langs.includes(code)) langs.push(code);
+  }
+  return langs.length ? `💬 Sub ${langs.slice(0, 3).join('/')}` : '';
+}
+
 export function toStremioStream(candidate, { titleLabel = '' } = {}) {
   const targetUrl = candidate?.finalUrl || candidate?.url;
   const format = classifyMediaUrl(targetUrl, candidate?.format || candidate?.declaredType);
@@ -545,13 +557,34 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
   const uhdSource = quality === '4K' && providerName ? ` · ${providerName}` : '';
   const name = `${qualityBadge(quality)} ${qualityLabel}${tier ? ` · ${tier}` : ''} · ${formatTag}${uhdSource}`;
 
+  const validSubtitles = Array.isArray(candidate.subtitles)
+    ? candidate.subtitles
+        .filter((s) => s?.url && !isBlacklistedUrl(s.url))
+        .map((s, idx) => ({
+          id: `sub-${idx + 1}`,
+          url: s.url,
+          lang: s.lang || 'spa',
+        }))
+    : [];
+
   // Weight: exact for MP4 (Content-Length), approximate for HLS (bitrate x
   // duration) — the latter is prefixed "≈" so the user knows it is an estimate.
   const sizeLabel = formatBytes(candidate.videoSize);
   const sizePrefix = candidate.videoSizeEstimated ? '≈ ' : '';
+  const subBadge = formatSubtitleBadge(validSubtitles);
+  const statusBadge = candidate.dashOnly ? '⚠ DASH' : candidate.verified ? '✓ Directo' : '⚡ Directo';
+
   const infoParts = [lang.label];
+  if (subBadge) infoParts.push(subBadge);
   if (sizeLabel) infoParts.push(`💾 ${sizePrefix}${sizeLabel}`);
-  const title = `${infoParts.join('  ·  ')}${titleLabel ? `\n${titleLabel}` : ''}`;
+  infoParts.push(statusBadge);
+
+  const cleanTitle = String(titleLabel || '').trim();
+  const titlePrefix = /·\s*S\d{2}E\d{2}\b/.test(cleanTitle) ? '📺' : '🎬';
+  const titleLines = [];
+  if (cleanTitle) titleLines.push(`${titlePrefix} ${cleanTitle}`);
+  titleLines.push(infoParts.join('  ·  '));
+  const title = titleLines.join('\n');
 
   const streamObj = {
     name,
@@ -578,14 +611,8 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
     };
   }
 
-  if (Array.isArray(candidate.subtitles) && candidate.subtitles.length > 0) {
-    streamObj.subtitles = candidate.subtitles
-      .filter((s) => s?.url && !isBlacklistedUrl(s.url))
-      .map((s, idx) => ({
-        id: `sub-${idx + 1}`,
-        url: s.url,
-        lang: s.lang || 'spa',
-      }));
+  if (validSubtitles.length > 0) {
+    streamObj.subtitles = validSubtitles;
   }
 
   return streamObj;

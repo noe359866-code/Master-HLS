@@ -50,6 +50,10 @@ export function getBaseConfig(env = process.env) {
     // Extra media hosts for the playback allowlist (`host[:role|role]`, comma
     // separated). Only HLS/MP4 (and DASH downgraded to HLS/MP4) ever pass.
     mediaHostAllowlist: String(env.MEDIA_HOST_ALLOWLIST || '').trim(),
+    // When true, drop streams whose final CDN host is not in MEDIA_HOST_RULES /
+    // MEDIA_HOST_ALLOWLIST. Disabled by default so rotating CDNs used by
+    // SpinFlix, Cuevana3, MovieMaster, Pelis182 and embed extractors work.
+    strictMediaHostAllowlist: envBool(env.STRICT_MEDIA_HOST_ALLOWLIST, false),
     enablePelis182: envBool(env.ENABLE_PELIS182, true),
     enableMovieMaster: envBool(env.ENABLE_MOVIEMASTER, true),
     enableSpinFlix: envBool(env.ENABLE_SPINFLIX, true),
