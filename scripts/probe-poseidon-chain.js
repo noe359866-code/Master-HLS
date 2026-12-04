@@ -52,6 +52,14 @@ async function main() {
     const post = await get(`https://fs.poseidonhd2.co/r.php`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/x-www-form-urlencoded' }, body: `h=${hid}` });
     log(`fs.r.php POST HTTP ${post.status} ${post.body.length}B :: ${post.body.replace(/\s+/g, ' ').slice(0, 160)}`);
   }
+  // Decisive: fetch the real embed with the CORRECT referer (the player page) and dump it.
+  if (first && /^https?:/.test(first)) {
+    for (const ref of [player.finalUrl, `${BASE}/`]) {
+      const e = await get(first, { headers: { ...H, Referer: ref } });
+      const media = (e.body.match(/https?:\/\/[^'"\s]+\.m3u8[^'"\s]*|https?:\/\/[^'"\s]+\.mp4[^'"\s]*|eval\(function\(p,a,c,k,e,d\)/gi) || []).length;
+      log(`embed ref=${trunc(ref)} HTTP ${e.status} ${e.body.length}B final=${trunc(e.finalUrl)} media=${media} :: ${e.body.replace(/\s+/g, ' ').slice(0, 220)}`);
+    }
+  }
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `### Poseidon chain\n\n${out.join('\n')}\n`);
 }
 await main();
