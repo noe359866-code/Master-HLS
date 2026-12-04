@@ -1,5 +1,5 @@
 import { TtlCache } from './cache.js';
-import { DEFAULT_USER_AGENT, fetchText, fetchWithTimeout, readBodyCapped, withHttpResponse } from './http.js';
+import { DEFAULT_USER_AGENT, fetchText, fetchWithTimeout, readBodyCapped, resolveUrl, withHttpResponse } from './http.js';
 
 const BLACKLIST_PATTERNS = [
   /test-videos\.co\.uk/i,
@@ -100,6 +100,12 @@ const QUALITY_ALIASES = [
 ];
 
 export function detectQuality(url = '', label = '', detectedHeight = 0) {
+  const combined = `${label} ${url}`;
+  // Cam/telecine rips are flagged first: a poor source trumps any resolution
+  // claim, so they always sort below a real HD/WEB source.
+  if (/\b(?:cam(?:rip)?|hdcam|telesync|hdts|ts-scr|screener)\b/i.test(combined)) return 'CAM';
+  // A height measured from the playlist RESOLUTION is authoritative and beats
+  // whatever the provider wrote in the label or URL.
   if (Number.isFinite(detectedHeight) && detectedHeight > 0) {
     if (detectedHeight >= 2000) return '4K';
     if (detectedHeight >= 1400) return '1440p';
@@ -109,13 +115,23 @@ export function detectQuality(url = '', label = '', detectedHeight = 0) {
     if (detectedHeight >= 460) return '480p';
     return `${detectedHeight}p`;
   }
-  const combined = `${label} ${url}`;
-  // Cam/telecine rips are flagged so they sort below any real HD source.
-  if (/\b(?:cam(?:rip)?|hdcam|telesync|hdts|ts-scr|screener)\b/i.test(combined)) return 'CAM';
   for (const [re, value] of QUALITY_ALIASES) {
     if (re.test(combined)) return value;
   }
-  return 'HD';
+  // No measured height and no recognizable token: don't invent an "HD" claim.
+  return 'Auto';
+}
+
+/**
+ * Resolve a candidate's quality and whether it was actually measured.
+ * `measured` is true only when the height came from the playlist (RESOLUTION),
+ * not from a provider's text claim — so the UI can flag estimates with "~".
+ */
+export function qualityEvidence(candidate = {}) {
+  const height = Number(candidate.detectedHeight) || 0;
+  const quality = detectQuality(candidate.url, candidate.quality, height);
+  const measured = height > 0 && quality !== 'CAM';
+  return { quality, measured };
 }
 
 export function qualityScore(quality = '') {
@@ -143,6 +159,52 @@ function parseMaxHeightFromM3u8(text) {
     if (Number.isFinite(h) && h > maxH) maxH = h;
   }
   return maxH;
+}
+
+/** Parse #EXT-X-STREAM-INF variants (bandwidth, height, uri) from a master playlist. */
+function parseHlsVariants(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const variants = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+    const attrs = line.slice('#EXT-X-STREAM-INF:'.length);
+    const bandwidth = Number(attrs.match(/BANDWIDTH=(\d+)/i)?.[1]) || 0;
+    const height = Number(attrs.match(/RESOLUTION=\d+x(\d+)/i)?.[1]) || 0;
+    let uri = '';
+    for (let j = i + 1; j < lines.length; j++) {
+      const next = lines[j].trim();
+      if (!next || next.startsWith('#')) continue;
+      uri = next;
+      break;
+    }
+    if (bandwidth > 0 || height > 0) variants.push({ bandwidth, height, uri });
+  }
+  return variants;
+}
+
+/** Sum #EXTINF segment durations and tell VOD (has ENDLIST) from live. */
+function parseHlsDuration(text) {
+  const body = String(text || '');
+  let seconds = 0;
+  const re = /#EXTINF:([\d.]+)/gi;
+  let m;
+  while ((m = re.exec(body)) !== null) seconds += Number(m[1]) || 0;
+  return { seconds, live: !/#EXT-X-ENDLIST/i.test(body) };
+}
+
+/** Rough bitrate (bits/s) by resolution, used only when a playlist omits BANDWIDTH. */
+function bitrateForHeight(height) {
+  const h = Number(height) || 0;
+  if (h >= 2000) return 15_000_000;
+  if (h >= 1400) return 9_000_000;
+  if (h >= 1000) return 5_000_000;
+  if (h >= 700) return 2_500_000;
+  if (h >= 560) return 1_500_000;
+  if (h >= 460) return 1_200_000;
+  if (h >= 360) return 800_000;
+  if (h > 0) return 500_000;
+  return 2_500_000;
 }
 
 export function formatBytes(bytes) {
@@ -202,14 +264,43 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
 
   try {
     if (kind === 'hls') {
-      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 8192 });
+      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000 });
       if (!res.ok) return res.status === 0 ? null : markDead();
       if (!/^#EXTM3U(?:\r?\n|$)/.test(res.text)) return markDead();
 
-      const maxH = parseMaxHeightFromM3u8(res.text);
+      const playlistUrl = res.url || candidate.url;
+      const variants = parseHlsVariants(res.text);
+      let detectedHeight = parseMaxHeightFromM3u8(res.text) || candidate.detectedHeight || 0;
+      let videoSize = 0;
+
+      if (variants.length > 0) {
+        // Master playlist: the best variant gives the real height and bitrate.
+        const best = variants.slice().sort((a, b) => (b.height - a.height) || (b.bandwidth - a.bandwidth))[0];
+        detectedHeight = best.height || detectedHeight;
+        // Fetch that variant's media playlist to learn the total duration, then
+        // estimate the weight as bitrate x duration (HLS has no single file size).
+        const variantUrl = resolveUrl(playlistUrl, best.uri);
+        if (variantUrl && best.bandwidth > 0) {
+          const vres = await fetchText(variantUrl, { headers, timeoutMs: Math.min(timeoutMs, 4000), retries: 0, maxBytes: 1_000_000 });
+          if (vres.ok && /^#EXTM3U/.test(vres.text)) {
+            const { seconds, live } = parseHlsDuration(vres.text);
+            if (!live && seconds > 0) videoSize = Math.round((best.bandwidth / 8) * seconds);
+          }
+        }
+      } else {
+        // Media playlist: sum the segment durations directly and estimate the
+        // bitrate from the resolution when the playlist omits BANDWIDTH.
+        const { seconds, live } = parseHlsDuration(res.text);
+        if (!live && seconds > 0) {
+          const bw = bitrateForHeight(detectedHeight || qualityScore(candidate.quality));
+          videoSize = Math.round((bw / 8) * seconds);
+        }
+      }
+
       const facts = {
-        finalUrl: res.url || candidate.url,
-        detectedHeight: maxH || candidate.detectedHeight || 0,
+        finalUrl: playlistUrl,
+        detectedHeight,
+        ...(videoSize > 0 ? { videoSize, videoSizeEstimated: true } : {}),
       };
       verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
       return { ...candidate, ...facts, format: 'hls', verified: true };
@@ -305,18 +396,25 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
   const format = classifyMediaUrl(targetUrl, candidate?.format || candidate?.declaredType);
   if (!format) return null;
   const formatTag = format.toUpperCase();
-  const quality = detectQuality(candidate.url, candidate.quality, candidate.detectedHeight);
+  const { quality, measured } = qualityEvidence(candidate);
   const lang = normalizeLanguage(candidate.language);
 
   const referer = candidate.headers?.Referer || candidate.headers?.referer || '';
   const origin = candidate.headers?.Origin || candidate.headers?.origin || '';
 
-  // Clean, provider-free labels: a quality dot + resolution + container on the
-  // name line; language, size and the title on the description line.
+  // Clean, provider-free labels. A resolution we only got from the provider's
+  // text (not measured from the playlist) is prefixed "~" so it reads as an
+  // estimate, never a guaranteed quality. Measured resolutions stay clean.
+  const estimatedQuality = !measured && quality !== 'Auto' && quality !== 'CAM';
+  const qualityLabel = estimatedQuality ? `~${quality}` : quality;
+  const name = `${qualityBadge(quality)} ${qualityLabel} · ${formatTag}`;
+
+  // Weight: exact for MP4 (Content-Length), approximate for HLS (bitrate x
+  // duration) — the latter is prefixed "≈" so the user knows it is an estimate.
   const sizeLabel = formatBytes(candidate.videoSize);
-  const name = `${qualityBadge(quality)} ${quality} · ${formatTag}`;
+  const sizePrefix = candidate.videoSizeEstimated ? '≈ ' : '';
   const infoParts = [lang.label];
-  if (sizeLabel) infoParts.push(`💾 ${sizeLabel}`);
+  if (sizeLabel) infoParts.push(`💾 ${sizePrefix}${sizeLabel}`);
   const title = `${infoParts.join('  ·  ')}${titleLabel ? `\n${titleLabel}` : ''}`;
 
   const streamObj = {
