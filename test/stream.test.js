@@ -6,6 +6,7 @@ import {
   clearVerifyCache,
   detectQuality,
   formatBytes,
+  qualityEvidence,
   qualityScore,
   toStremioStream,
   verifyCandidateStream,
@@ -23,11 +24,46 @@ test('detectQuality understands 1440p/4K aliases, numeric heights and CAM rips',
   assert.equal(detectQuality('https://cdn.example.com/v.mp4?h=720'), '720p');
   assert.equal(detectQuality('', '', 1440), '1440p');
   assert.equal(detectQuality('', 'HDCAM'), 'CAM');
-  assert.equal(detectQuality('', ''), 'HD');
+  // Strict: no evidence => "Auto", never an invented "HD" claim.
+  assert.equal(detectQuality('', ''), 'Auto');
+  // A measured height beats an inflated text claim (provider says 4K, real 720).
+  assert.equal(detectQuality('', '4K', 720), '720p');
+  // CAM source trumps even a measured/claimed resolution.
+  assert.equal(detectQuality('', 'HDCAM', 1080), 'CAM');
 
   assert.ok(qualityScore('4K') > qualityScore('1440p'));
   assert.ok(qualityScore('1440p') > qualityScore('1080p'));
   assert.ok(qualityScore('240p') > qualityScore('CAM'));
+});
+
+test('qualityEvidence flags measured vs text-claimed resolutions', () => {
+  // Measured from the playlist height => trustworthy, no estimate marker.
+  assert.deepEqual(qualityEvidence({ url: 'x.m3u8', quality: '1080p', detectedHeight: 1080 }), { quality: '1080p', measured: true });
+  // Only a provider text claim => not measured.
+  assert.deepEqual(qualityEvidence({ url: 'x.mp4', quality: '1080p' }), { quality: '1080p', measured: false });
+  // Measured height overrides an inflated claim.
+  assert.deepEqual(qualityEvidence({ url: 'x.m3u8', quality: '4K', detectedHeight: 720 }), { quality: '720p', measured: true });
+  // No evidence at all => Auto, not measured.
+  assert.deepEqual(qualityEvidence({ url: 'x.m3u8', quality: '' }), { quality: 'Auto', measured: false });
+});
+
+test('toStremioStream marks estimated quality (~) and estimated weight (≈)', () => {
+  // MP4 with only a text-claimed resolution and an exact Content-Length size.
+  const mp4 = toStremioStream({ url: 'https://c.test/m.mp4', format: 'mp4', quality: '1080p', language: 'LAT', videoSize: 1_500_000_000 });
+  assert.match(mp4.name, /~1080p · MP4/);
+  assert.match(mp4.title, /💾 1\.40 GB/);
+  assert.ok(!mp4.title.includes('≈'), 'exact MP4 size must not be marked approximate');
+
+  // HLS with a measured height (clean quality) and an estimated weight.
+  const hls = toStremioStream({ url: 'https://c.test/m.m3u8', format: 'hls', quality: '1080p', detectedHeight: 1080, language: 'LAT', videoSize: 1_400_000_000, videoSizeEstimated: true });
+  assert.match(hls.name, /1080p · HLS/);
+  assert.ok(!hls.name.includes('~'), 'measured HLS quality must not carry the estimate marker');
+  assert.match(hls.title, /💾 ≈ 1\.30 GB/);
+
+  // No quality evidence => Auto, no estimate marker, no invented size.
+  const auto = toStremioStream({ url: 'https://c.test/m.m3u8', format: 'hls', quality: '', language: 'SUB' });
+  assert.match(auto.name, /Auto · HLS/);
+  assert.ok(!auto.title.includes('💾'), 'no size is invented when unknown');
 });
 
 test('formatBytes renders human readable sizes', () => {
@@ -37,13 +73,23 @@ test('formatBytes renders human readable sizes', () => {
   assert.equal(formatBytes(undefined), '');
 });
 
-test('verifyCandidateStream reads HLS master playlist height and caches the result', async (t) => {
+test('verifyCandidateStream reads HLS master height, estimates weight from the variant and caches', async (t) => {
   clearVerifyCache();
-  let hits = 0;
+  let masterHits = 0;
+  let variantHits = 0;
+  // 20 segments x 6 s = 120 s of VOD; 5 Mbps => 75,000,000 bytes.
+  const media = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n'
+    + Array.from({ length: 20 }, (_, i) => `#EXTINF:6.0,\nseg${i}.ts`).join('\n')
+    + '\n#EXT-X-ENDLIST\n';
   const server = http.createServer((req, res) => {
-    hits++;
     res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
-    res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\n1080.m3u8\n');
+    if (req.url === '/master.m3u8') {
+      masterHits++;
+      res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\n1080.m3u8\n');
+    } else {
+      variantHits++;
+      res.end(media);
+    }
   });
   const port = await listen(server);
   t.after(() => server.close());
@@ -53,14 +99,64 @@ test('verifyCandidateStream reads HLS master playlist height and caches the resu
   assert.ok(first);
   assert.equal(first.detectedHeight, 1080);
   assert.equal(first.verified, true);
+  assert.equal(first.videoSize, 75_000_000);
+  assert.equal(first.videoSizeEstimated, true);
+  assert.equal(masterHits, 1);
+  assert.equal(variantHits, 1);
 
   const second = await verifyCandidateStream(candidate, 3000);
   assert.ok(second);
-  assert.equal(hits, 1, 'second verification must be served from cache');
+  assert.equal(second.videoSize, 75_000_000);
+  assert.equal(masterHits, 1, 'second verification must be served from cache');
+  assert.equal(variantHits, 1, 'cached verification must not refetch the variant');
 
   const bypass = await verifyCandidateStream(candidate, 3000, { bypassCache: true });
   assert.ok(bypass);
-  assert.equal(hits, 2);
+  assert.equal(masterHits, 2);
+  assert.equal(variantHits, 2);
+});
+
+test('verifyCandidateStream estimates weight for a direct HLS media playlist', async (t) => {
+  clearVerifyCache();
+  // A single-quality media playlist (no master): 10 segments x 6 s = 60 s.
+  const media = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n'
+    + Array.from({ length: 10 }, (_, i) => `#EXTINF:6.0,\nseg${i}.ts`).join('\n')
+    + '\n#EXT-X-ENDLIST\n';
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+    res.end(media);
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  // No BANDWIDTH/RESOLUTION: bitrate is estimated from the claimed 720p quality.
+  const verified = await verifyCandidateStream(
+    { url: `http://127.0.0.1:${port}/index.m3u8`, format: 'hls', quality: '720p' },
+    3000,
+  );
+  assert.ok(verified);
+  // 2.5 Mbps (720p heuristic) x 60 s / 8 = 18,750,000 bytes.
+  assert.equal(verified.videoSize, 18_750_000);
+  assert.equal(verified.videoSizeEstimated, true);
+});
+
+test('verifyCandidateStream does not invent a weight for live HLS (no ENDLIST)', async (t) => {
+  clearVerifyCache();
+  const live = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg0.ts\n#EXTINF:6.0,\nseg1.ts\n';
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+    res.end(live);
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  const verified = await verifyCandidateStream(
+    { url: `http://127.0.0.1:${port}/live.m3u8`, format: 'hls', quality: '1080p' },
+    3000,
+  );
+  assert.ok(verified);
+  assert.equal(verified.videoSize, undefined, 'live streams have no fixed total size');
+  assert.ok(!verified.videoSizeEstimated);
 });
 
 test('verifyCandidateStream captures MP4 size from HEAD content-length', async (t) => {
@@ -153,11 +249,16 @@ test('limitCandidates caps per provider and total while keeping sort order', () 
 });
 
 test('verifyCandidateStream times out on stalled playlists without poisoning the verification cache', { timeout: 4000 }, async (t) => {
-  let hits = 0;
+  let masterHits = 0;
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
-    if (++hits === 1) res.write('#EXTM3U\n');
-    else res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\n1080.m3u8\n');
+    if (req.url === '/stall.m3u8') {
+      masterHits++;
+      if (masterHits === 1) { res.write('#EXTM3U\n'); return; } // stall: never ends
+      res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\n1080.m3u8\n');
+    } else {
+      res.end('#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg0.ts\n#EXT-X-ENDLIST\n');
+    }
   });
   const port = await listen(server);
   t.after(() => { server.close(); server.closeAllConnections(); });
@@ -166,7 +267,7 @@ test('verifyCandidateStream times out on stalled playlists without poisoning the
   assert.equal(await verifyCandidateStream(candidate, 150), null);
   const verified = await verifyCandidateStream(candidate, 1500);
   assert.equal(verified.detectedHeight, 1080);
-  assert.equal(hits, 2);
+  assert.equal(masterHits, 2, 'the stalled first read must not be cached; the master is refetched once');
 });
 
 test('torrent hashes, magnets and torrent files are neither verified nor exposed', async (t) => {
