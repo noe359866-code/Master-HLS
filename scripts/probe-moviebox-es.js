@@ -42,7 +42,8 @@ function hostOf(url) {
 function spanishKind(dub) {
   const code = String(dub.lanCode || '').toLowerCase();
   const name = String(dub.lanName || '').toLowerCase();
-  if (/latino|latam|es-419|es-mx|hispanoam[eé]rica/.test(name) || /^es-419|^es-mx|^es-us/.test(code)) return 'LAT';
+  // "esla" = Español LatinoAmericano (MovieBox's LAT dub label).
+  if (/latino|latam|esla|es-419|es-mx|hispanoam[eé]rica/.test(name) || /^es-419|^es-mx|^es-us|^esla/.test(code)) return 'LAT';
   if (/spanish|espa[ñn]ol|castellano|castilian/.test(name) || /^es($|-)/.test(code)) return 'CAST';
   return null;
 }
@@ -160,8 +161,9 @@ async function probeSample(media, token, domain) {
   const resolved = [];
   for (const { d, kind } of spanish) {
     const streams = await variantStreams(domain, String(d.subjectId || match.subjectId), d.detailPath, media, token);
-    const maxRes = Math.max(0, ...streams.map((s) => s.res));
-    resolved.push({ kind, lanName: d.lanName, lanCode: d.lanCode, count: streams.length, maxRes, has4K: maxRes >= 2160, host: streams[0] ? hostOf(streams[0].url) : null });
+    const resolutions = [...new Set(streams.map((s) => s.res).filter(Boolean))].sort((a, b) => b - a);
+    const maxRes = Math.max(0, ...resolutions);
+    resolved.push({ kind, lanName: d.lanName, lanCode: d.lanCode, count: streams.length, resolutions, maxRes, has4K: maxRes >= 2160, host: streams[0] ? hostOf(streams[0].url) : null });
   }
   return { verdict: 'ok', matchedTitle: match.title, dubCount: dubs.length, allLangs, spanish: resolved };
 }
@@ -188,7 +190,7 @@ async function main() {
       continue;
     }
     const esSummary = r.spanish.length
-      ? r.spanish.map((s) => `${s.kind} [${s.lanName}]: ${s.count} streams, ${s.maxRes}p${s.has4K ? ' ✅4K' : ''}`).join('; ')
+      ? r.spanish.map((s) => `${s.kind} [${s.lanName}/${s.lanCode}]: ${s.count} streams (${s.resolutions.join('/') || '-'})${s.has4K ? ' ✅4K' : ''}`).join('; ')
       : 'sin doblaje español';
     if (r.spanish.some((s) => s.count > 0)) anySpanish = true;
     if (r.spanish.some((s) => s.has4K && s.count > 0)) anySpanish4K = true;
