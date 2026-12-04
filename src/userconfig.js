@@ -24,7 +24,12 @@ export function parseUserConfig(raw) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
 
   const out = {};
-  if (typeof obj.tmdb === 'string' && obj.tmdb.trim() && obj.tmdb.trim().length <= 200) {
+  // Accept both TMDB credentials: the v3 API key (32 hex chars) AND the v4 Read
+  // Access Token (a JWT that typically runs ~250-350 chars). The old 200-char cap
+  // silently dropped v4 tokens — the credential TMDB recommends — so catalogs came
+  // back empty for anyone pasting their Read Access Token. 1000 is comfortably above
+  // any real TMDB token while still bounded by the 4000-char segment limit below.
+  if (typeof obj.tmdb === 'string' && obj.tmdb.trim() && obj.tmdb.trim().length <= 1000) {
     out.tmdb = obj.tmdb.trim();
   }
   if (CONFIG_LANGS.includes(obj.lang)) out.lang = obj.lang;

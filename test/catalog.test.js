@@ -11,6 +11,7 @@ import {
 } from '../src/catalog.js';
 import { getBaseConfig } from '../src/config.js';
 import { createApp } from '../src/server.js';
+import { encodeUserConfig } from '../src/userconfig.js';
 
 beforeEach(() => clearCatalogCaches());
 
@@ -19,7 +20,7 @@ async function startTmdb(t, router) {
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://tmdb.local');
     const params = Object.fromEntries(u.searchParams.entries());
-    requests.push({ path: u.pathname, params });
+    requests.push({ path: u.pathname, params, authorization: req.headers.authorization || '' });
     const data = router(u.pathname, params) ?? { results: [] };
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(data));
@@ -242,4 +243,39 @@ test('server hides catalog/meta resources without a TMDB key', async (t) => {
   const manifest = await (await fetch(`${url}/manifest.json`)).json();
   assert.deepEqual(manifest.resources, ['stream']);
   assert.deepEqual(manifest.catalogs, []);
+});
+
+test('user-supplied TMDB v4 Read Access Token (long JWT) flows through config and resolves catalogs', async (t) => {
+  // Regression: parseUserConfig used to cap the key at 200 chars, silently dropping
+  // TMDB's recommended v4 Read Access Token (~300 chars) -> empty catalogs.
+  const { base, requests } = await startTmdb(t, (path) => {
+    if (path === '/discover/movie') return { results: [MOVIE_ITEM] };
+    return null;
+  });
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const v4 =
+    b64({ alg: 'HS256' }) + '.' +
+    b64({ aud: 'a'.repeat(32), sub: '640000000000000000000000', scopes: ['api_read'], version: 1, iat: 1680000000, exp: 1999999999, jti: '1234567' }) +
+    '.' + 's'.repeat(43);
+  assert.ok(v4.length > 200, 'fixture token must exceed the old 200-char cap');
+
+  // No server key: the user brings their own v4 token via the install URL.
+  const baseConfig = { ...getBaseConfig({}), tmdbApiKey: '', tmdbApiBase: base, enableCatalogs: true, logRequests: false };
+  const app = createApp({ baseConfig });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const cfg = encodeUserConfig({ tmdb: v4 });
+
+  const manifest = await (await fetch(`${url}/${cfg}/manifest.json`)).json();
+  assert.ok(manifest.resources.includes('catalog'), 'manifest must expose catalogs with a v4 token');
+  assert.ok(manifest.catalogs.length > 0);
+
+  const cat = await (await fetch(`${url}/${cfg}/catalog/movie/mh-netflix.json`)).json();
+  assert.equal(cat.metas[0].id, 'tmdb:550');
+  // The v4 token must reach TMDB as a Bearer header (not dropped, not an api_key param).
+  const discover = requests.find((r) => r.path === '/discover/movie');
+  assert.equal(discover.authorization, `Bearer ${v4}`);
+  assert.equal(discover.params.api_key, undefined);
 });
