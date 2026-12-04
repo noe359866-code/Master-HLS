@@ -12,7 +12,7 @@
 // Reports bounded diagnostics only (status, resolutions, formats, counts, hosts) —
 // never full stream URLs, cookies, or tokens.
 import { appendFile } from 'node:fs/promises';
-import { clearMovieboxCache, resolveMovieboxStreams } from '../src/providers/moviebox.js';
+import { clearMovieboxCache, mapMovieboxStreams, pickMovieboxSubject, resolveMovieboxStreams } from '../src/providers/moviebox.js';
 
 const H5_API = process.env.MOVIEBOX_H5_API || 'https://h5-api.aoneroom.com';
 const UA =
@@ -222,6 +222,41 @@ async function probeSample(media, token, domain) {
   };
 }
 
+// Verbose replication of the provider flow to diagnose why a sample that the raw
+// API resolves (e.g. Dune 4K) might surface 0 streams through the integrated provider.
+async function debugProviderFlow(media, token, domain) {
+  const log = (msg) => annotate('notice', `DEBUG ${label(media)}: ${msg}`);
+  const search = await request(`${H5_API}/wefeed-h5api-bff/subject/search`, {
+    method: 'POST',
+    payload: { keyword: media.title, page: 1, perPage: 24, subjectType: media.type === 'series' ? 2 : 1 },
+    headers: { ...baseHeaders(token), 'Content-Type': 'application/json' },
+  });
+  if (!search.ok) return log(`search failed HTTP ${search.status} ${search.snippet || ''}`);
+  const items = unwrap(search.body).items || [];
+  log(`search ${items.length} items: ${items.slice(0, 6).map((it) => `[${it.subjectId || it.id}] "${it.title}" (${String(it.releaseDate || '').slice(0, 4)})`).join(' | ')}`);
+  const pick = pickMovieboxSubject(items, media);
+  if (!pick) return log('pickMovieboxSubject -> null (no title match)');
+  log(`provider picked subjectId=${pick.subjectId} title="${pick.title}" lang=${pick.lang}`);
+
+  const detail = await request(`https://h5.aoneroom.com/wefeed-h5-bff/web/post/list/subject?id=${pick.subjectId}`, { headers: baseHeaders(token) });
+  const detailPath = detail.ok ? unwrap(detail.body).items?.[0]?.subject?.detailPath || '' : '';
+  log(`detailPath="${detailPath}" (HTTP ${detail.status})`);
+
+  const params = `subjectId=${pick.subjectId}` + (media.type === 'series' ? `&se=${media.season}&ep=${media.episode}` : '') + (detailPath ? `&detailPath=${encodeURIComponent(detailPath)}` : '');
+  const playHeaders = { ...baseHeaders(token), Referer: `${domain}/spa/videoPlayPage/movies/${detailPath}?id=${pick.subjectId}&type=/movie/detail`, Origin: domain, cookie: 'uuid=7f1c2a94-5b3e-4d6f-9a21-0c8e5f4b7d12' };
+  for (const endpoint of ['download', 'play']) {
+    const r = await request(`${domain}/wefeed-h5api-bff/subject/${endpoint}?${params}`, { headers: playHeaders });
+    if (!r.ok) {
+      log(`${endpoint} HTTP ${r.status} ${r.snippet || ''}`);
+      continue;
+    }
+    const data = unwrap(r.body);
+    const list = data.downloads || data.streams || [];
+    log(`${endpoint} HTTP ${r.status}: ${list.length} entries, resolutions=${list.map((d) => d.resolution || d.resolutions).join('/')}, hasResource=${data.hasResource}, vipLocked=${list.filter((d) => d.vipLocked).length}`);
+  }
+  log(`using domain=${domain}`);
+}
+
 async function main() {
   const { token, error: tokenError } = await fetchToken();
   const domain = await discoverDomain();
@@ -256,6 +291,11 @@ async function main() {
       }
     }
     const resolved4K = resolved.filter((s) => s.quality === '4K').length;
+
+    // Diagnose any sample where the raw API found streams but the provider surfaced none.
+    if (r.streamCount > 0 && resolved.length === 0) {
+      await debugProviderFlow(media, token, domain);
+    }
 
     lines.push(
       `| ${label(media)}${r.matchedTitle ? ` → ${r.matchedTitle}` : ''} | ${r.status ?? '-'} | ${r.verdict}${r.snippet ? ` (${r.snippet})` : ''} | ${r.streamCount ?? 0} | ${(r.resolutions || []).join(', ') || '-'} | ${(r.formats || []).join(', ') || '-'} | ${r.has4K ? '✅' : '—'} | ${(r.subtitleLangs || []).join(', ') || '-'} | ${r.ms ?? '-'} |`,
