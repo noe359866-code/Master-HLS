@@ -15,7 +15,6 @@ on:
       - 'src/providers/cuevana3.js'
       - 'src/providers/lamovie.js'
       - 'src/providers/videoapp.js'
-      - 'src/providers/frikiserie.js'
       - 'src/extractors/hosts.js'
       - 'src/utils/embeds.js'
       - 'src/utils/http.js'
@@ -32,7 +31,7 @@ permissions:
 
 jobs:
   smoke:
-    name: CineCalidad, PelisJuanita, LaMovie, VideoApp y FrikiSeries
+    name: CineCalidad, PelisJuanita, LaMovie y VideoApp
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -60,8 +59,6 @@ jobs:
         run: |
           export CHROME_PATH="$(command -v google-chrome)"
           node scripts/trace-pelisjuanita.js
-      - name: Verificar capítulos exactos de FrikiSeries
-        run: node scripts/smoke-providers.js --frikiserie
       - name: Verificar otros proveedores sin credenciales
         if: success() || failure()
         run: node scripts/smoke-providers.js --general

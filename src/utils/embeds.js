@@ -6,8 +6,8 @@ import { classifyMediaUrl } from './stream.js';
 
 /* ------------------------------------------------------------------ *
  * Shared helpers for the WordPress / custom-CMS providers (FanPelis,
- * PelisForte, Area-Documental, DocumaniaTV): pull player embeds out of a
- * detail/player page and resolve them to direct HLS/MP4.
+ * PelisForte, …): pull player embeds out of a detail/player page and
+ * resolve them to direct HLS/MP4.
  * ------------------------------------------------------------------ */
 
 const AD_HOST_RE =

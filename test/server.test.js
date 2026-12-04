@@ -112,9 +112,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   const baseConfig = {
     ...getBaseConfig({}),
     tmdbApiKey: '',
-    enableFlixLatam: false,
     enablePelis182: false,
-    enableCineHDPlus: false,
     enableMovieMaster: false,
     enableSpinFlix: false,
     enableCuevana3: false,
@@ -123,10 +121,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
     enablePelisJuanita: false,
     enableLaMovie: false,
     enableVideoApp: false,
-    enableFrikiSerie: false,
     enablePelisForte: false,
-    enableAreaDocumental: false,
-    enableDocumaniaTV: false,
     enableMovienerds: false,
     logRequests: false,
   };
@@ -142,8 +137,6 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.equal(health.version, version);
   assert.equal(health.providers.fanpelis, false);
   assert.equal(health.providers.pelisforte, false);
-  assert.equal(health.providers.areadocumental, false);
-  assert.equal(health.providers.documaniatv, false);
   assert.ok(health.limits);
   assert.equal(health.limits.maxStreams, 15);
   assert.equal(health.limits.maxStreamsPerProvider, 5);
@@ -158,7 +151,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /Catálogos TMDB/);
   assert.match(landing, /Netflix/);
   // Provider names are no longer advertised on the landing hero.
-  assert.ok(!landing.includes('✓ FlixLatam'));
+  assert.ok(!landing.includes('✓ Cuevana3'));
   // Apple TV+ × Prime Video design system.
   assert.match(landing, /00a8e1/i);
   assert.match(landing, /Tus plataformas, en filas/);
@@ -166,23 +159,15 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig lists 25 direct sources and disables dead/download-only defaults cleanly', async (t) => {
+test('getBaseConfig lists 15 direct sources and disables dead/download-only defaults cleanly', async (t) => {
   const defaults = getBaseConfig({});
   for (const flag of [
-    'enablePoseidon',
     'enableFanPelis',
-    'enableAreaDocumental',
-    'enableDocumaniaTV',
-    'enableMoviebox',
     'enableCineCalidad',
     'enableLaMovie',
     'enableVideoApp',
-    'enableFrikiSerie',
     'enableAnimeAV1',
     'enableHenaojara',
-    'enableTioAnime',
-    'enableLatanime',
-    'enablePorygonSubs',
   ]) {
     assert.equal(defaults[flag], true, `${flag} should default to true`);
   }
@@ -193,9 +178,6 @@ test('getBaseConfig lists 25 direct sources and disables dead/download-only defa
   // Youplex's backend WAF-blocks datacenter clients (verified via GitHub Actions) -> off default.
   assert.equal(defaults.enableYouplex, false);
   assert.equal(getBaseConfig({ ENABLE_YOUPLEX: '1' }).enableYouplex, true);
-  // MovieBox resolves 4K from datacenter (verified via GitHub Actions) -> on default.
-  assert.equal(defaults.enableMoviebox, true);
-  assert.equal(getBaseConfig({ ENABLE_MOVIEBOX: '0' }).enableMoviebox, false);
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '1' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ANIMEFLV_BASE_URL: 'https://mirror.example' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '1' }).enablePelisForte, true);
@@ -203,21 +185,12 @@ test('getBaseConfig lists 25 direct sources and disables dead/download-only defa
   assert.equal(getBaseConfig({ MOVIENERDS_BASE_URL: 'https://mirror.example' }).enableMovienerds, true);
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
   assert.equal(defaults.pelisforteBaseUrl, 'https://www2.pelisforte.se');
-  assert.equal(defaults.areadocumentalBaseUrl, 'https://www.area-documental.com');
-  assert.equal(defaults.documaniatvBaseUrl, 'https://www.documaniatv.com');
   assert.equal(defaults.movienerdsBaseUrl, 'https://movienerds.site');
   assert.equal(defaults.youplexBaseUrl, 'https://www.youplex.site');
   assert.equal(defaults.youplexApiUrl, 'https://api.youplex.site');
-  assert.equal(defaults.movieboxH5ApiUrl, 'https://h5-api.aoneroom.com');
-  assert.equal(defaults.movieboxDetailApiUrl, 'https://h5.aoneroom.com');
   assert.equal(defaults.cinecalidadBaseUrl, 'https://www.cinecalidad.am');
   assert.equal(defaults.pelisjuanitaBaseUrl, 'https://pelisjuanita.org');
   assert.equal(defaults.lamovieBaseUrl, 'https://lamovie.org');
-  // PoseidonHD (Next.js, Latino/CAST/SUB, TMDB-id matching) -> on default.
-  assert.equal(defaults.enablePoseidon, true);
-  assert.equal(defaults.poseidonBaseUrl, 'https://www.poseidonhd2.co');
-  assert.equal(getBaseConfig({ ENABLE_POSEIDON: '0' }).enablePoseidon, false);
-  assert.equal(getBaseConfig({ POSEIDON_BASE_URL: 'https://mirror.example' }).poseidonBaseUrl, 'https://mirror.example');
 
   const app = createApp({ baseConfig: { ...defaults, tmdbApiKey: '', logRequests: false } });
   const server = app.listen(0, '127.0.0.1');
@@ -228,51 +201,24 @@ test('getBaseConfig lists 25 direct sources and disables dead/download-only defa
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   // Provider names must NOT leak into the user-facing manifest description.
   for (const name of [
-    'FanPelis',
-    'PelisForte',
-    'AreaDocumental',
-    'DocumaniaTV',
-    'Movienerds',
-    'Youplex',
-    'MovieBox',
-    'FlixLatam',
-    'Cuevana3',
-    'PoseidonHD',
-    'CineCalidad',
-    'PelisJuanita',
-    'LaMovie',
-    'VideoApp',
-    'FrikiSeries',
-    'AnimeFLV',
-    'AnimeAV1',
-    'Henaojara',
-    'TioAnime',
-    'Latanime',
-    'PorygonSubs',
+    'FanPelis', 'PelisForte', 'Movienerds', 'Youplex', 'Cuevana3', 'CineCalidad',
+    'PelisJuanita', 'LaMovie', 'VideoApp', 'AnimeFLV', 'AnimeAV1', 'Henaojara',
   ]) {
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(Object.keys(health.providers).length, 25);
-  assert.equal(health.providers.poseidon, true);
-  assert.equal(health.providers.moviebox, true);
+  assert.equal(Object.keys(health.providers).length, 15);
   assert.equal(health.providers.animeflv, false);
   assert.equal(health.providers.pelisforte, false);
   assert.equal(health.providers.animeav1, true);
   assert.equal(health.providers.henaojara, true);
-  assert.equal(health.providers.tioanime, true);
-  assert.equal(health.providers.latanime, true);
-  assert.equal(health.providers.porygonsubs, true);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
   assert.equal(health.providers.cinecalidad, true);
   assert.equal(health.providers.lamovie, true);
   assert.equal(health.providers.videoapp, true);
-  assert.equal(health.providers.frikiserie, true);
-  assert.equal(defaults.frikiserieBaseUrl, 'https://www.frikiserie.com');
   assert.equal(defaults.animeflvBaseUrl, 'https://www4.animeflv.net');
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
-  assert.equal(getBaseConfig({ ENABLE_FRIKISERIE: '0' }).enableFrikiSerie, false);
   assert.equal(defaults.videoappBaseUrl, 'https://videoapp.mov');
   assert.equal(getBaseConfig({ ENABLE_VIDEOAPP: '0' }).enableVideoApp, false);
   assert.equal(health.providers.pelisjuanita, true);

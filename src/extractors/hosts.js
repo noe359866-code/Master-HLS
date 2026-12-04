@@ -240,7 +240,7 @@ export async function extractPaulinito(embedUrl, { referer = 'https://pelis182.n
   return out.filter(Boolean);
 }
 
-export async function extractVidHide(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+export async function extractVidHide(embedUrl, { referer = '', language = '', timeoutMs = 10_000 } = {}) {
   const res = await fetchText(embedUrl, {
     headers: buildBrowserHeaders({ Referer: referer }),
     timeoutMs,
@@ -287,7 +287,7 @@ export async function extractVidHide(embedUrl, { referer = 'https://flixlatam.co
     .filter(Boolean);
 }
 
-export async function extractStreamWish(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+export async function extractStreamWish(embedUrl, { referer = '', language = '', timeoutMs = 10_000 } = {}) {
   const res = await fetchText(embedUrl, {
     headers: buildBrowserHeaders({ Referer: referer }),
     timeoutMs,
@@ -313,7 +313,7 @@ export async function extractStreamWish(embedUrl, { referer = 'https://flixlatam
     .filter(Boolean);
 }
 
-export async function extractVoe(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+export async function extractVoe(embedUrl, { referer = '', language = '', timeoutMs = 10_000 } = {}) {
   let currentUrl = embedUrl;
   let html = '';
 
@@ -448,7 +448,7 @@ export async function extractVoe(embedUrl, { referer = 'https://flixlatam.com/',
   return out.filter(Boolean);
 }
 
-export async function extractFilemoonByse(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+export async function extractFilemoonByse(embedUrl, { referer = '', language = '', timeoutMs = 10_000 } = {}) {
   const origin = getOrigin(embedUrl);
   const codeMatch = String(embedUrl).match(/\/(?:e|d|embed|v)\/([A-Za-z0-9_-]+)/);
   const code = codeMatch ? codeMatch[1] : null;
@@ -515,7 +515,7 @@ export async function extractFilemoonByse(embedUrl, { referer = 'https://flixlat
     .filter(Boolean);
 }
 
-export async function extractMixDrop(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+export async function extractMixDrop(embedUrl, { referer = '', language = '', timeoutMs = 10_000 } = {}) {
   const res = await fetchText(embedUrl, {
     headers: buildBrowserHeaders({ Referer: referer }),
     timeoutMs,
@@ -559,7 +559,7 @@ export async function extractMixDrop(embedUrl, { referer = 'https://flixlatam.co
     .filter(Boolean);
 }
 
-export async function extractMp4Upload(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+export async function extractMp4Upload(embedUrl, { referer = '', language = '', timeoutMs = 10_000 } = {}) {
   const res = await fetchText(embedUrl, {
     headers: buildBrowserHeaders({ Referer: referer }),
     timeoutMs,
@@ -601,7 +601,7 @@ export async function extractMp4Upload(embedUrl, { referer = 'https://flixlatam.
     .filter(Boolean);
 }
 
-export async function extractDoodstream(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+export async function extractDoodstream(embedUrl, { referer = '', language = '', timeoutMs = 10_000 } = {}) {
   const res = await fetchText(embedUrl, {
     headers: buildBrowserHeaders({ Referer: referer }),
     timeoutMs,
@@ -650,7 +650,7 @@ export async function extractDoodstream(embedUrl, { referer = 'https://flixlatam
     .filter(Boolean);
 }
 
-export async function extractStreamtape(embedUrl, { referer = 'https://flixlatam.com/', language = '', timeoutMs = 10_000 } = {}) {
+export async function extractStreamtape(embedUrl, { referer = '', language = '', timeoutMs = 10_000 } = {}) {
   const res = await fetchText(embedUrl, {
     headers: buildBrowserHeaders({ Referer: referer }),
     timeoutMs,

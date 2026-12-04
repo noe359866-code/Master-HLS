@@ -9,31 +9,21 @@ import {
   toStremioStream,
   verifyCandidatesParallel,
 } from '../utils/stream.js';
-import { resolveAreaDocumentalStreams } from './areadocumental.js';
 import { resolveAnimeAV1Streams } from './animeav1.js';
 import { resolveAnimeFLVStreams } from './animeflv.js';
-import { resolveCineHDPlusStreams } from './cinehdplus.js';
 import { resolveCuevana3Streams } from './cuevana3.js';
-import { resolveDocumaniaTVStreams } from './documaniatv.js';
 import { resolveFanPelisStreams } from './fanpelis.js';
-import { resolveFlixLatamStreams } from './flixlatam.js';
-import { resolveFrikiSerieStreams } from './frikiserie.js';
 import { resolveHenaojaraStreams } from './henaojara.js';
-import { resolveLatanimeStreams } from './latanime.js';
 import { resolveMovieMasterStreams } from './moviemaster.js';
 import { resolveMovienerdsStreams } from './movienerds.js';
 import { resolvePelis182Streams } from './pelis182.js';
 import { resolvePelisForteStreams } from './pelisforte.js';
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
-import { resolvePorygonSubsStreams } from './porygonsubs.js';
-import { resolvePoseidonStreams } from './poseidon.js';
 import { resolveLaMovieStreams } from './lamovie.js';
 import { resolveCineCalidadStreams } from './spanish-catalogs.js';
 import { resolveSpinFlixStreams } from './spinflix.js';
-import { resolveTioAnimeStreams } from './tioanime.js';
 import { resolveVideoAppStreams } from './videoapp.js';
 import { resolveYouplexStreams } from './youplex.js';
-import { resolveMovieboxStreams } from './moviebox.js';
 
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
 
@@ -171,31 +161,21 @@ export function clearStreamCache() {
 }
 
 const PROVIDER_RESOLVERS = [
-  ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
   ['Pelis182', 'enablePelis182', resolvePelis182Streams],
-  ['CineHDPlus', 'enableCineHDPlus', resolveCineHDPlusStreams],
   ['MovieMaster', 'enableMovieMaster', resolveMovieMasterStreams],
   ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams],
   ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],
-  ['PoseidonHD', 'enablePoseidon', resolvePoseidonStreams],
   ['FanPelis', 'enableFanPelis', resolveFanPelisStreams],
   ['PelisForte', 'enablePelisForte', resolvePelisForteStreams],
-  ['AreaDocumental', 'enableAreaDocumental', resolveAreaDocumentalStreams],
-  ['DocumaniaTV', 'enableDocumaniaTV', resolveDocumaniaTVStreams],
   ['Movienerds', 'enableMovienerds', resolveMovienerdsStreams],
   ['Youplex', 'enableYouplex', resolveYouplexStreams],
-  ['MovieBox', 'enableMoviebox', resolveMovieboxStreams],
   ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
   ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
   ['VideoApp', 'enableVideoApp', resolveVideoAppStreams],
-  ['FrikiSeries', 'enableFrikiSerie', resolveFrikiSerieStreams],
   ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams],
   ['AnimeAV1', 'enableAnimeAV1', resolveAnimeAV1Streams],
   ['Henaojara', 'enableHenaojara', resolveHenaojaraStreams],
-  ['TioAnime', 'enableTioAnime', resolveTioAnimeStreams],
-  ['Latanime', 'enableLatanime', resolveLatanimeStreams],
-  ['PorygonSubs', 'enablePorygonSubs', resolvePorygonSubsStreams],
 ];
 
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {

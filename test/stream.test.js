@@ -68,13 +68,13 @@ test('qualityTier maps resolutions to marketing tiers and labels include them', 
 
 test('only 4K streams reveal their provider; hosts never leak', () => {
   // 4K is the exception to the provider-free design: the source is shown.
-  const uhd = toStremioStream({ url: 'https://cdn.test/m.mp4', format: 'mp4', quality: '4K', detectedHeight: 2160, language: 'SUB', provider: 'MovieBox', host: 'SomeCDN' });
-  assert.match(uhd.name, /4K · UHD · MP4 · MovieBox/);
+  const uhd = toStremioStream({ url: 'https://cdn.test/m.mp4', format: 'mp4', quality: '4K', detectedHeight: 2160, language: 'SUB', provider: 'Youplex', host: 'SomeCDN' });
+  assert.match(uhd.name, /4K · UHD · MP4 · Youplex/);
   assert.ok(!uhd.name.includes('SomeCDN') && !uhd.title.includes('SomeCDN'), 'the host must never be exposed');
 
   // Every quality below 4K keeps its provider-free label.
-  const fhd = toStremioStream({ url: 'https://cdn.test/m.mp4', format: 'mp4', quality: '1080p', language: 'LAT', provider: 'FlixLatam', host: 'MixDrop' });
-  assert.ok(!fhd.name.includes('FlixLatam') && !fhd.title.includes('FlixLatam'));
+  const fhd = toStremioStream({ url: 'https://cdn.test/m.mp4', format: 'mp4', quality: '1080p', language: 'LAT', provider: 'Cuevana3', host: 'MixDrop' });
+  assert.ok(!fhd.name.includes('Cuevana3') && !fhd.title.includes('Cuevana3'));
   assert.ok(!fhd.name.includes('MixDrop') && !fhd.title.includes('MixDrop'));
 
   // A 4K stream with no provider field stays clean (no trailing separator).
@@ -242,12 +242,12 @@ test('toStremioStream exposes videoSize and size label, keeps direct URL + proxy
     {
       url: 'https://cdn.example.com/movie.mp4',
       format: 'mp4',
-      provider: 'FlixLatam',
+      provider: 'Cuevana3',
       host: 'MixDrop',
       language: 'LAT',
       quality: '1080p',
       videoSize: 1_500_000_000,
-      headers: { Referer: 'https://flixlatam.com/', Origin: 'https://flixlatam.com' },
+      headers: { Referer: 'https://cuevanas3.pro/', Origin: 'https://cuevanas3.pro' },
       subtitles: [{ url: 'https://cdn.example.com/es.srt', lang: 'spa' }],
     },
     { titleLabel: 'Fight Club (1999)' },
@@ -259,11 +259,11 @@ test('toStremioStream exposes videoSize and size label, keeps direct URL + proxy
   assert.match(stream.title, /Fight Club \(1999\)/);
   assert.match(stream.title, /Latino/);
   // Provider and host names must never appear in the user-facing labels.
-  assert.ok(!stream.name.includes('FlixLatam') && !stream.title.includes('FlixLatam'));
+  assert.ok(!stream.name.includes('Cuevana3') && !stream.title.includes('Cuevana3'));
   assert.ok(!stream.name.includes('MixDrop') && !stream.title.includes('MixDrop'));
   assert.equal(stream.behaviorHints.videoSize, 1_500_000_000);
   assert.equal(stream.behaviorHints.notWebReady, true);
-  assert.equal(stream.behaviorHints.proxyHeaders.request.Referer, 'https://flixlatam.com/');
+  assert.equal(stream.behaviorHints.proxyHeaders.request.Referer, 'https://cuevanas3.pro/');
   assert.equal(stream.subtitles.length, 1);
   assert.equal(stream.subtitles[0].lang, 'spa');
 });
