@@ -73,27 +73,22 @@ export function getBaseConfig(env = process.env) {
     enableVideoApp: envBool(env.ENABLE_VIDEOAPP, true),
     // VideoAPI (videoapi.la) serves a public TMDB-keyed player (`/e/movie/{tmdb}`,
     // `/e/tv/{tmdb}/{temporada}/{episodio}`). It is the same player contract as
-    // VideoApp (it even hands out `videoapp.zip` embeds), so it is a direct
-    // HLS/MP4 source with no scraping and no domain allowlist.
+    // VideoApp (it even hands out `videoapp.zip` embeds): it only resolves the
+    // stream for a TMDB id, nothing else.
     enableVideoAPI: envBool(env.ENABLE_VIDEOAPI, true),
     // VidRift (vidrift.net) exposes a keyless TMDB-keyed embed
     // (`embed.vidrift.net/embed/{movie|tv}/…`) that answers with its own
     // `/api/boot` + `/api/source` JSON. Enabled by default: it needs no key.
     enableVidRift: envBool(env.ENABLE_VIDRIFT, true),
-    // GanoVideo (ganovideo.com) is a Spanish WordPress catalog. Its player sits
-    // behind a `/play/...` hop and the catalog is keyword-search based, so the
-    // adapter ships OFF by default (opt in with ENABLE_GANOVIDEO=1 or a
-    // GANOVIDEO_BASE_URL override) like the other heuristic HTML scrapers.
-    enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, Boolean(env.GANOVIDEO_BASE_URL)),
-    // DramaFun (dah.dramafuntv.com) is a Turkish-drama (novelas) site keyed by
-    // "Capítulo N" instead of TMDB seasons/episodes. The mapping is heuristic, so
-    // it is OFF by default; opt in with ENABLE_DRAMAFUN=1 or a DRAMAFUN_BASE_URL.
-    enableDramaFun: envBool(env.ENABLE_DRAMAFUN, Boolean(env.DRAMAFUN_BASE_URL)),
-    // FlixHQ (flixhqz.com) auto-loads its servers from an `/ajax/*` endpoint whose
-    // path is not published and varies per mirror. The adapter reuses the classic
-    // FlixHQ ajax shapes plus a detail-page fallback, so it ships OFF by default;
-    // opt in with ENABLE_FLIXHQ=1 once the live mirror is confirmed.
-    enableFlixHQ: envBool(env.ENABLE_FLIXHQ, Boolean(env.FLIXHQ_BASE_URL)),
+    // GanoVideo (ganovideo.com), DramaFun (dah.dramafuntv.com) and FlixHQ
+    // (flixhqz.com) have no TMDB-keyed player: their only entry point is the
+    // site's own search/catalog, which this addon never lists (catalogs come from
+    // TMDB). They stay in the registry but OFF by default, so they only look up
+    // the player for a title TMDB already resolved; opt in with
+    // ENABLE_GANOVIDEO / ENABLE_DRAMAFUN / ENABLE_FLIXHQ=1.
+    enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, false),
+    enableDramaFun: envBool(env.ENABLE_DRAMAFUN, false),
+    enableFlixHQ: envBool(env.ENABLE_FLIXHQ, false),
     enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, Boolean(env.ANIMEFLV_BASE_URL)),
     enableAnimeAV1: envBool(env.ENABLE_ANIMEAV1, true),
     enableHenaojara: envBool(env.ENABLE_HENAOJARA, true),

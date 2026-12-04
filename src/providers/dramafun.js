@@ -12,6 +12,9 @@ import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
  *   - the watch page embeds the player (dailymotion/youtube previously, now a
  *     self-hosted player), which the shared embed resolver handles.
  *
+ * The addon never lists this site's catalog (catalogs come from TMDB): the
+ * index lookup only locates the chapter player for a title TMDB resolved.
+ *
  * Its numbering is "Capítulo N" — not TMDB seasons/episodes — so the mapping is
  * heuristic: title match first, then chapter number. That is why the provider
  * ships disabled by default (`ENABLE_DRAMAFUN=1` to turn it on).

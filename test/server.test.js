@@ -78,7 +78,10 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   assert.equal(manifest.name, 'Fanpelis');
   assert.equal(new URL(manifest.logo).pathname, '/assets/logo-small.png');
   assert.equal(new URL(manifest.background).pathname, '/assets/hero.jpg');
+  // Streams only: no site catalogs. With a TMDB key the addon serves TMDB
+  // catalogs (`mh-*`) and the matching `meta`, never a scraper's catalog.
   assert.deepEqual(manifest.resources, ['stream']);
+  assert.deepEqual(manifest.catalogs, []);
   assert.deepEqual(manifest.types, ['movie', 'series']);
   assert.equal(manifest.behaviorHints.configurable, true);
   assert.equal(manifest.behaviorHints.configurationRequired, false);
@@ -239,12 +242,17 @@ test('getBaseConfig lists 22 direct sources and disables dead/download-only defa
   assert.equal(health.providers.flixhq, false);
   assert.equal(health.providers.ganovideo, false);
   assert.equal(health.providers.dramafun, false);
+  // Search-only sites (no TMDB-keyed player) are opt-in even with a mirror URL:
+  // the websites only ever resolve streams, never list their catalog.
   assert.equal(getBaseConfig({ ENABLE_FLIXHQ: '1' }).enableFlixHQ, true);
-  assert.equal(getBaseConfig({ FLIXHQ_BASE_URL: 'https://mirror.example' }).enableFlixHQ, true);
+  assert.equal(getBaseConfig({ FLIXHQ_BASE_URL: 'https://mirror.example' }).enableFlixHQ, false);
   assert.equal(getBaseConfig({ ENABLE_GANOVIDEO: '1' }).enableGanoVideo, true);
-  assert.equal(getBaseConfig({ GANOVIDEO_BASE_URL: 'https://mirror.example' }).enableGanoVideo, true);
+  assert.equal(getBaseConfig({ GANOVIDEO_BASE_URL: 'https://mirror.example' }).enableGanoVideo, false);
   assert.equal(getBaseConfig({ ENABLE_DRAMAFUN: '1' }).enableDramaFun, true);
-  assert.equal(getBaseConfig({ DRAMAFUN_BASE_URL: 'https://mirror.example' }).enableDramaFun, true);
+  assert.equal(getBaseConfig({ DRAMAFUN_BASE_URL: 'https://mirror.example' }).enableDramaFun, false);
+  // The TMDB-keyed players stay on: they only answer with a stream.
+  assert.equal(getBaseConfig({}).enableVideoAPI, true);
+  assert.equal(getBaseConfig({}).enableVidRift, true);
   assert.equal(defaults.videoapiBaseUrl, 'https://videoapi.la');
   assert.equal(defaults.vidriftBaseUrl, 'https://embed.vidrift.net');
   assert.equal(defaults.flixhqBaseUrl, 'https://flixhqz.com');

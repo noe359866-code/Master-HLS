@@ -8,7 +8,9 @@ import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
  * Detail pages live at `/peliculas/<slug>-<year>/` and `/series/<slug>/`; the
  * movie page publishes its sources as a "Fuentes de vídeo" list whose entries
  * hop to `/play/...`, so the adapter follows those links and hands the player
- * page to the shared embed resolver. Search is the WordPress `?s=` route.
+ * page to the shared embed resolver. Search is the WordPress `?s=` route, used
+ * only to locate the player for a title TMDB already identified — the addon
+ * never publishes this site's catalog.
  *
  * The layout is a moving target (and Cloudflare fronts the site), so the
  * adapter ships disabled by default; enable it with ENABLE_GANOVIDEO=1 or set
