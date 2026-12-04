@@ -1,6 +1,6 @@
 # Fanpelis — Addon de Stremio
 
-Addon de Stremio para películas, series y anime: **catálogos TMDB** con posters, **streams directos HLS (`.m3u8`) y MP4 (`.mp4`)**. Configuración por usuario y diseño **Apple TV+ × Prime Video**, listo para desplegar en **Render.com**.
+Addon de Stremio para películas, series y anime: **catálogos TMDB** con posters, **streams directos HLS (`.m3u8`), MP4 (`.mp4`) y DASH (`.mpd`)**. Configuración por usuario y diseño **Apple TV+ × Prime Video**, listo para desplegar en **Render.com**.
 
 ## Marca
 
@@ -29,7 +29,7 @@ Addon de Stremio para películas, series y anime: **catálogos TMDB** con poster
 15. **DocumentalesOnline** (`www.documentales-online.com`): agregador WordPress con **+10.000 documentales** en español por categorías. Mismo flujo y fábrica compartida (`src/providers/documentaries.js`) que CiberDocumentales. Solo tipo `movie`, audio `CAST`. **Desactivado por defecto** por el mismo motivo (vídeos en YouTube, confirmado por el probe). `ENABLE_DOCUMENTALESONLINE=1` (`DOCUMENTALESONLINE_BASE_URL`).
 16. **Youplex** (`www.youplex.site` / `api.youplex.site`): fuente **4K con audio original (`SUB`)** basada en el proyecto open-source [steveyout/youplex](https://github.com/steveyout/youplex). Resuelve por TMDB ID contra su backend scraper `api.youplex.site/scrape` replicando la ruta del navegador: firma HMAC (`_ts`/`_sig`) y descifrado de la respuesta (`_enc=1`) con el secret público que viaja en el bundle cliente. Solo expone sources 4K (o masters HLS adaptativos que pueden llevar variante 2160p) con subtítulos, etiquetados `SUB`. **Deshabilitada por defecto**: el backend `api.youplex.site` está tras un WAF que devuelve **403 a clientes datacenter/no-navegador** incluso con firma válida y headers de navegador (confirmado con el workflow «Youplex en vivo» desde un runner de GitHub Actions); solo resuelve desde un egress residencial/navegador. Reactivable con `ENABLE_YOUPLEX=1` si se enruta por un proxy residencial/HTTPS; `YOUPLEX_BASE_URL` / `YOUPLEX_API_URL` cambian los dominios y `YOUPLEX_SCRAPER_SECRET` sobreescribe el secret. El sondeo en vivo vive en `scripts/probe-youplex.js`.
 
-17. **VideoAPI** (`videoapi.la`): reproductor público por **TMDB ID** (`/e/movie/{id}`, `/e/tv/{id}/{temporada}/{episodio}`, también `anime`/`novel`/`wwe`) con el mismo contrato de `<iframe>` que VideoApp (su generador público devuelve embeds `videoapp.zip`). El addon pide la página del reproductor con `Referer`/`Origin` de su propio dominio —la API valida ambos— y extrae el HLS/MP4 inline (JWPlayer/VideoJS, `packed` o base64) o sus iframes. No requiere clave ni allowlist. `ENABLE_VIDEOAPI=0` la desactiva; `VIDEOAPI_BASE_URL` cambia el dominio.
+17. **VideoAPI** (`videoapi.la`): reproductor público por **TMDB ID** (`/e/movie/{id}`, `/e/tv/{id}/{temporada}/{episodio}`, también `anime`/`novel`/`wwe`) con el mismo contrato de `<iframe>` que VideoApp (su generador público devuelve embeds `videoapp.zip`). El addon pide la página del reproductor con `Referer`/`Origin` de su propio dominio —la API valida ambos— y extrae el HLS/MP4 inline (JWPlayer/VideoJS, `packed` o base64) o sus iframes. No requiere clave propia: sus hosts están en el allowlist compartido. `ENABLE_VIDEOAPI=0` la desactiva; `VIDEOAPI_BASE_URL` cambia el dominio.
 18. **VidRift** (`vidrift.net` / `embed.vidrift.net`): embed público **sin clave ni registro** por TMDB ID (`/embed/movie/{id}`, `/embed/tv/{id}/{temporada}/{episodio}`). Lee `var embedMeta` de la página (manifiestos `orionStreams` precalentados con sus `rungs` de calidad y los espejos `evion/vexon/bigbang/selfhost`), recurre a `/api/boot/...` cuando la página no trae streams y, si hace falta, al endpoint con token `/api/source/...?token=…&provider=…`. Añade subtítulos desde `subtitleListUrl` y conserva la altura medida de cada rendición. `ENABLE_VIDRIFT=0` la desactiva; `VIDRIFT_BASE_URL` cambia el origen del player.
 19. **FlixHQ** (`flixhqz.com`): catálogo tipo FlixHQ con servidores externos. Flujo `?s=` → ficha `/movie/<slug>-<id>/` o `/tv/<slug>-<id>/` → `/ajax/movie/episodes/<id>` (película) o `/ajax/v2/tv/seasons/<id>` → `/ajax/v2/season/episodes/<season-id>` → `/ajax/v2/episode/servers/<episode-id>` → `/ajax/get_link/<server-id>` (o `/ajax/episode/sources/…`), y el embed se resuelve con los extractores compartidos (VidCloud/UpCloud/MegaCloud/MixDrop/StreamTape…). Los espejos reordenan las rutas `/ajax/*`, así que **está desactivado por defecto** (`ENABLE_FLIXHQ=1` o `FLIXHQ_BASE_URL` lo activan).
 20. **GanoVideo** (`ganovideo.com`): catálogo WordPress en español (`/peliculas/<slug>-<año>/`, `/series/<slug>/`) con hojas de *Fuentes de vídeo* que saltan a `/play/...`; el addon busca por `/?s=`, elige la ficha por título/año, resuelve el episodio `temporada N capitulo M` en series y entrega el reproductor a `src/utils/embeds.js`. **Desactivado por defecto** (Cloudflare intermitente y layout cambiante): `ENABLE_GANOVIDEO=1` o `GANOVIDEO_BASE_URL`.
@@ -41,12 +41,30 @@ Addon de Stremio para películas, series y anime: **catálogos TMDB** con poster
 
 ## Hosts de video soportados
 
-Los extractores convierten embeds de terceros en URLs directas `.m3u8`/`.mp4`:
+Los extractores convierten embeds de terceros en URLs directas `.m3u8`/`.mp4`/`.mpd` que además deben pasar el **allowlist de hosts** (ver más abajo):
 
 - **VidHide**, **StreamWish**, **VOE** (payload F7 + ALTCHA), **Filemoon/Byse** (AES-GCM), **MixDrop**, **MP4Upload**, **Doodstream**, **Streamtape**, **Paulinito** (JuicyCodes), **Vimeos**.
 - **Uqload**, **Vidmoly**, **LuluStream**, **Vidguard**, **Ok.ru** y **YourUpload** (AnimeFLV).
 - Extractor genérico para players empaquetados (Dean Edwards / base64 / JuicyCodes), etiquetas `<video>`/`<source>` y páginas "jump" con un nivel de iframe.
 - **Subtítulos** `.srt`/`.vtt` extraídos de JWPlayer `tracks`, Playerjs y `<track>` en todos los hosts compatibles (se descartan thumbnails/sprites).
+
+### Allowlist de hosts y formatos entregados
+
+El addon hace scraping de los catálogos, pero **solo entrega `hls` (`.m3u8`), `mp4` (`.mp4`) y `dash` (`.mpd`)**. Cada candidato extraído pasa dos filtros antes de verificarse (`src/utils/allowlist.js` y `src/utils/allowlist-media.js`):
+
+1. **Formato**: la extensión final de la ruta debe estar en `m3u8|mp4|mpd|m4v|mov|webm|m4a|aac`. Se descarta todo lo demás (`.mkv`, `.avi`, `.flv`, `.ts`, `.m4s`, imágenes, JSON de `/ajax`, páginas HTML/embed, descargas). En la verificación también se rechazan respuestas `text/html`, `application/json` o con `Content-Disposition: attachment` disfrazadas de vídeo, y las respuestas sin `Content-Type` de vídeo/playlist.
+2. **Host**: el origen debe figurar en el allowlist con el rol adecuado — `catalog` (búsqueda y fichas), `player` (embed), `api` (JSON) o `video` (sirve el medio). Los subdominios se aceptan donde el sitio rota hosts (`dah.dramafuntv.com`, `embed.vidrift.net`, `cdn.vidrift.net`). Un host desconocido se descarta aunque la URL termine en `.mp4`; el motivo queda en las métricas del proveedor (`rejectedByAllowlist`, `rejectedHosts`).
+
+Hosts incluidos por defecto: `videoapi.la`/`videoapp.zip`/`videoapp.mov` (VideoAPI), `vidrift.net`/`vidrift.in` y sus relays (`milkyway.cymru`, `hscow.com`, `wetki450sit.com`, `hakunaymatata.com`, Orion), `flixhqz.com` (+ espejos `flixhq.to`/`.ru`/`.click`), `ganovideo.com`/`ganoapp.com` y `dah.dramafuntv.com`. La lista efectiva se publica en `GET /health` (`mediaAllowlist`) junto con `mediaFormats`.
+
+Para añadir tu propio CDN o espejo, usa `MEDIA_HOST_ALLOWLIST` (solo suma hosts; nunca quita los oficiales):
+
+```bash
+# host:roles separados por comas; los subdominios se aceptan siempre
+MEDIA_HOST_ALLOWLIST=cdn.midominio.tv:video,.mirror.midominio.tv:catalog|player
+```
+
+Los manifiestos **DASH** se aceptan, pero si el `.mpd` declara una rendición HLS/MP4 (`.m3u8`/`.mp4` en sus `BaseURL`) se entrega esa y el addon la verifica como HLS; si el manifiesto es DASH puro se mantiene el `.mpd` (etiqueta `DASH`) marcado como `dashOnly`, ya que no todos los reproductores de Stremio lo soportan.
 
 ## Características principales
 
@@ -54,8 +72,8 @@ Los extractores convierten embeds de terceros en URLs directas `.m3u8`/`.mp4`:
 - **Diseño Apple TV+ × Prime Video**: web con lienzo negro cinematográfico, superficies de vidrio esmerilado (glassmorphism), azul Prime `#00A8E1`, tipografía estilo SF, nav superior difuminada, filas horizontales de plataformas tipo canales y una fila de **posters reales de Estrenos** (solo aparece si tu catálogo TMDB devuelve datos; sin contenido de relleno).
 - **Configuración por usuario** (`/configure`): cada usuario elige catálogos, idioma, región y límites de resultados, y obtiene su propia URL de instalación `/{config}/manifest.json`. Sin cuentas y sin datos guardados en el servidor.
 - **Etiquetas limpias y diseñadas**: los streams se muestran sin nombres de proveedores ni hosts. Nombre = punto de calidad + resolución + nivel + formato (`🔵 1080p · FHD · HLS`); detalle = idioma con bandera + peso + título (`🇲🇽 Latino · 💾 ≈ 1.40 GB`). Solo el 4K añade el nombre de su fuente.
-- **Directos solo HLS y MP4**: descarta páginas HTML/iframe sin resolver, enlaces de Mega, MKV, etc. Verifica que los playlists respondan con `#EXTM3U` (detectando la resolución máxima del master) y los MP4 con `200/206`, rechazando páginas HTML/paywalls disfrazados de vídeo.
-- **Sin proxy ni retransmisión**: entrega directamente las URLs finales `.m3u8` / `.mp4` a Stremio (con `behaviorHints.proxyHeaders` cuando algún servidor requiere `Referer`/`Origin`), evitando consumo de ancho de banda en Render. Muestra el **tamaño del vídeo** (`videoSize`) cuando el servidor lo informa.
+- **Directos solo HLS, MP4 y DASH (con allowlist de hosts)**: descarta hosts no listados, páginas HTML/iframe sin resolver, enlaces de Mega, MKV, etc. Verifica que los playlists respondan con `#EXTM3U` (detectando la resolución máxima del master) y los MP4 con `200/206`, rechazando páginas HTML/paywalls disfrazados de vídeo.
+- **Sin proxy ni retransmisión**: entrega directamente las URLs finales `.m3u8` / `.mp4` (o `.mpd` si el servidor solo ofrece DASH) a Stremio (con `behaviorHints.proxyHeaders` cuando algún servidor requiere `Referer`/`Origin`), evitando consumo de ancho de banda en Render. Muestra el **tamaño del vídeo** (`videoSize`) cuando el servidor lo informa.
 - **Cancelación real por presupuesto**: cada proveedor corre con su propio `AbortSignal`; si agota su tiempo, las peticiones en vuelo se cancelan (sin trabajo "zombie"). La búsqueda de metadatos y la verificación también tienen presupuesto propio.
 - **HTTP endurecido**: lecturas en streaming con límite de bytes y timeout desde la cola hasta el cuerpo. Las lecturas idénticas comparten petición solo dentro del mismo presupuesto. Hay límites de concurrencia global y por host, y reintentos con espera progresiva y `Retry-After` acotado.
 - **Lista de streams acotada**: máximo configurable por proveedor y total, ordenado por idioma (LAT > DUAL > CAST > SUB) y calidad (4K > 1440p > 1080p > … > CAM), para no inundar Stremio de duplicados.
@@ -98,8 +116,8 @@ Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `backgr
 | `GET /configure` | **Configurador por usuario**: catálogos, idioma, región, reproducción y límites; genera tu URL personal |
 | `GET /{config}/manifest.json` | Manifiesto con la configuración del usuario (generado en `/configure`) |
 | `GET /{config}/stream\|catalog\|meta/...` | Mismos recursos, aplicando la configuración del usuario |
-| `GET /stream/movie/{id}.json` | Streams HLS/MP4 para película (`tt...` o `tmdb:...`) |
-| `GET /stream/series/{id}:{s}:{e}.json` | Streams HLS/MP4 para episodio (`tt...:1:1` o `tmdb:...:1:1`) |
+| `GET /stream/movie/{id}.json` | Streams HLS/MP4/DASH para película (`tt...` o `tmdb:...`) |
+| `GET /stream/series/{id}:{s}:{e}.json` | Streams HLS/MP4/DASH para episodio (`tt...:1:1` o `tmdb:...:1:1`) |
 | `GET /catalog/{type}/{id}.json` | Catálogo TMDB (posters + metadatos). Acepta `skip` y `search` como extra |
 | `GET /catalog/{type}/{id}/{extra}.json` | Igual, con extra (p. ej. `skip=20`, `search=matrix`) |
 | `GET /meta/{type}/{id}.json` | Ficha completa TMDB de un ítem `tmdb:...` (series incluyen episodios) |
@@ -131,7 +149,7 @@ Cada usuario configura su propio addon sin tocar el servidor: abre `https://tu-d
 
 La página genera una URL personal `https://tu-dominio/{config}/manifest.json` que se instala en Stremio (Addons → pegar URL → Install). Nada se guarda en el servidor: toda la configuración vive en la URL. Reabrir `/{config}/configure` precarga tus elecciones para editarlas.
 
-Los enlaces de instalación anteriores siguen funcionando. Se conservan los límites y los catálogos configurados; las opciones antiguas de P2P se ignoran y solo se ofrecen enlaces directos HLS/MP4.
+Los enlaces de instalación anteriores siguen funcionando. Se conservan los límites y los catálogos configurados; las opciones antiguas de P2P se ignoran y solo se ofrecen enlaces directos HLS/MP4/DASH de hosts permitidos.
 
 ## Configuración (variables de entorno)
 
@@ -170,7 +188,7 @@ Ejecutar las pruebas unitarias y de integración (sin red externa):
 npm test
 ```
 
-Las pruebas usan HTML, JSON y servidores HTTP locales para comprobar los extractores, la selección de episodios y la verificación HLS/MP4. No comprueban la disponibilidad actual de los proveedores. Para revisar una instalación, consulta `/health` y compara los contadores de resultados vacíos, errores y tiempos de espera tras probar un título conocido.
+Las pruebas usan HTML, JSON y servidores HTTP locales para comprobar los extractores, el allowlist de hosts/formato, la selección de episodios y la verificación HLS/MP4/DASH. No comprueban la disponibilidad actual de los proveedores. Para revisar una instalación, consulta `/health` y compara los contadores de resultados vacíos, errores y tiempos de espera tras probar un título conocido.
 
 ### GitHub Actions
 

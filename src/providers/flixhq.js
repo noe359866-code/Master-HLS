@@ -1,5 +1,6 @@
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
 import { buildTitleQueries, resolvePageStreams, scoreTitle } from '../utils/embeds.js';
+import { allowedHostsFor, isAllowlistedHost } from '../utils/allowlist.js';
 import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, resolveUrl } from '../utils/http.js';
 import { classifyMediaUrl } from '../utils/stream.js';
 
@@ -11,19 +12,41 @@ import { classifyMediaUrl } from '../utils/stream.js';
  *   2. Movie: `/ajax/movie/episodes/<id>` lists the available servers
  *      (`<a data-id="…">Server</a>`); TV: `/ajax/v2/tv/seasons/<id>` →
  *      `/ajax/v2/season/episodes/<season-id>` → `/ajax/v2/episode/servers/<episode-id>`.
- *   3. `/ajax/get_link/<server-id>` (or the newer `/ajax/episode/sources/<id>`)
- *      answers `{ link }` with the third-party embed.
+ *   3. `/ajax/get_link/<server-id>` (or `/ajax/episode/sources/<id>`) answers
+ *      `{ link }` with the third-party embed.
  *   4. The embed is resolved by the shared host extractors (VidCloud, UpCloud,
  *      MegaCloud, MixDrop, StreamTape, …).
  *
- * The mirror occasionally reshuffles the `/ajax/*` paths, so the detail page is
- * also scanned for direct embeds as a fallback. Because that fallback is
- * heuristic, the provider ships disabled by default (`ENABLE_FLIXHQ=1`).
+ * Mirrors reshuffle the `/ajax/*` routes, so every request goes through
+ * `fetchRouted`: the route templates below are expanded against the *allowlist*
+ * origins of this provider (`flixhqz.com`, `flixhq.to`, …) and the first one
+ * that answers wins. Nothing outside the allowlist is ever requested, and the
+ * detail page is also scanned for embeds as a last-resort fallback. Because
+ * that fallback is heuristic, the provider ships disabled by default
+ * (`ENABLE_FLIXHQ=1`).
  */
 
 const PROVIDER = 'FlixHQ';
 const DEFAULT_BASE = 'https://flixhqz.com';
 const LANGUAGE = 'LAT';
+
+/** Route templates for the `/ajax/*` endpoints, in probe order. */
+export const AJAX_ROUTES = {
+  movieServers: ['/ajax/movie/episodes/{id}', '/ajax/movie/servers/{id}'],
+  seasons: ['/ajax/v2/tv/seasons/{id}', '/ajax/tv/seasons/{id}'],
+  episodes: ['/ajax/v2/season/episodes/{id}', '/ajax/season/episodes/{id}'],
+  seriesServers: ['/ajax/v2/episode/servers/{id}', '/ajax/episode/servers/{id}'],
+  link: ['/ajax/get_link/{id}', '/ajax/episode/sources/{id}', '/ajax/sources/{id}'],
+};
+
+/** Origins this provider may scrape: configured base + allowlisted mirrors. */
+export function flixHQOrigins(baseUrl = DEFAULT_BASE) {
+  const origin = String(baseUrl || DEFAULT_BASE).replace(/\/+$/, '');
+  const mirrors = [origin, DEFAULT_BASE, ...allowedHostsFor(PROVIDER, ['catalog']).map((host) => `https://${host}`)];
+  return [...new Set(mirrors.map((value) => value.replace(/\/+$/, '')))].filter(
+    (value) => isAllowlistedHost(`${value}/`, ['catalog']) || value === origin,
+  );
+}
 
 /** Parse search/detail cards into `{ id, url, title, year, type }`. */
 export function parseFlixHQCards(html, baseUrl = DEFAULT_BASE) {
@@ -60,7 +83,8 @@ export function parseFlixHQCards(html, baseUrl = DEFAULT_BASE) {
 }
 
 function scoreCard(card, media) {
-  let score = scoreTitle(media.type === 'movie' ? card.title : card.title.replace(/\s*-\s*Season\s*\d+$/i, ''), {
+  const cardTitle = media.type === 'movie' ? card.title : card.title.replace(/\s*-\s*Season\s*\d+$/i, '');
+  let score = scoreTitle(cardTitle, {
     title: media.title,
     originalTitle: media.originalTitle,
     titles: media.titles,
@@ -76,9 +100,8 @@ function scoreCard(card, media) {
 }
 
 /** Pull server ids/names out of an `/ajax/*` HTML fragment. */
-export function parseFlixHQServers(html, baseUrl = DEFAULT_BASE) {
+export function parseFlixHQServers(html) {
   const source = String(html || '');
-  const origin = baseUrl.replace(/\/+$/, '');
   const servers = [];
   const seen = new Set();
   const anchorRe = /<a\b[^>]*\bdata-id="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
@@ -88,15 +111,9 @@ export function parseFlixHQServers(html, baseUrl = DEFAULT_BASE) {
     const [, id, inner] = match;
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    servers.push({
-      id,
-      name: inner.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
-    });
+    servers.push({ id, name: inner.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() });
   }
 
-  // Season dropdowns (`/ajax/v2/tv/seasons/<id>`) use the same `data-id` shape
-  // but on `<a>` elements inside `.dropdown-menu`; the raw-id fallback below
-  // keeps the parser useful on fragments with plain `<li data-id>` markup.
   if (servers.length === 0) {
     for (const m of source.matchAll(/data-id="([^"]+)"/gi)) {
       if (seen.has(m[1])) continue;
@@ -108,53 +125,89 @@ export function parseFlixHQServers(html, baseUrl = DEFAULT_BASE) {
   return servers.filter((server) => /^\d+$/.test(server.id) || /^[a-z0-9]+$/i.test(server.id));
 }
 
-/** Pick the ajax link endpoint that answers with the embed URL. */
-async function fetchServerLink(baseUrl, serverId, { timeoutMs }) {
-  const origin = baseUrl.replace(/\/+$/, '');
-  for (const path of [`/ajax/get_link/${serverId}`, `/ajax/episode/sources/${serverId}`]) {
-    const response = await fetchJson(`${origin}${path}`, {
-      headers: buildApiHeaders({ Referer: `${origin}/` }),
-      timeoutMs,
-      retries: 0,
-    });
-    const link = response.ok && response.data ? response.data.link || response.data.url : '';
-    if (typeof link === 'string' && /^https?:\/\//i.test(link)) return link;
+/**
+ * Request the allowlisted mirrors with each route template until one answers.
+ * Returns `{ response, url, origin }` (response is `{ ok:false }` on failure).
+ */
+export async function fetchRouted(routes, id, { baseUrl = DEFAULT_BASE, headers, timeoutMs = 8000 } = {}) {
+  for (const origin of flixHQOrigins(baseUrl)) {
+    for (const route of routes) {
+      const url = `${origin}${route.replace('{id}', encodeURIComponent(String(id)))}`;
+      const response = await fetchText(url, {
+        headers: typeof headers === 'function' ? headers(origin) : headers,
+        timeoutMs,
+        retries: 0,
+      });
+      if (response.ok && response.text && response.text.trim()) return { response, url, origin };
+    }
+  }
+  return { response: { ok: false, status: 0, text: '', url: '' }, url: '', origin: '' };
+}
+
+/** Season ids of a series: `[{ id, number }]`. */
+export async function fetchFlixHQSeasonIds(baseUrl, seriesId, { headers, timeoutMs } = {}) {
+  const { response } = await fetchRouted(AJAX_ROUTES.seasons, seriesId, { baseUrl, headers, timeoutMs });
+  if (!response.ok || !response.text) return [];
+  return [...response.text.matchAll(/data-id="(\d+)"[^>]*>([\s\S]{0,120}?)<\/a>/gi)].map((m, index) => {
+    const label = m[2].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    return { id: m[1], number: Number(label.match(/\d+/)?.[0]) || index + 1 };
+  });
+}
+
+/** Episode ids of a season: `[{ id, number }]` (uses `data-number` when present). */
+export async function fetchFlixHQEpisodeIds(baseUrl, seasonId, { headers, timeoutMs } = {}) {
+  const { response } = await fetchRouted(AJAX_ROUTES.episodes, seasonId, { baseUrl, headers, timeoutMs });
+  if (!response.ok || !response.text) return [];
+  const episodes = [];
+  const re = /data-id="(\d+)"([^>]*)>/gi;
+  let match;
+  let index = 0;
+  while ((match = re.exec(response.text)) !== null) {
+    index += 1;
+    const number = Number(match[2].match(/data-number="(\d+)"/i)?.[1]) || index;
+    episodes.push({ id: match[1], number });
+  }
+  return episodes;
+}
+
+/** Ask each allowlisted mirror's link routes for the third-party embed URL. */
+export async function fetchFlixHQServerLink(baseUrl, serverId, { timeoutMs = 8000 } = {}) {
+  for (const origin of flixHQOrigins(baseUrl)) {
+    for (const route of AJAX_ROUTES.link) {
+      const url = `${origin}${route.replace('{id}', encodeURIComponent(String(serverId)))}`;
+      const response = await fetchJson(url, {
+        headers: buildApiHeaders({ Referer: `${origin}/` }),
+        timeoutMs,
+        retries: 0,
+      });
+      const link = response.ok && response.data ? response.data.link || response.data.url : '';
+      if (typeof link === 'string' && /^https?:\/\//i.test(link)) return link;
+    }
   }
   return '';
 }
 
-async function resolveEpisodeId(baseUrl, card, media, { timeoutMs }) {
-  const origin = baseUrl.replace(/\/+$/, '');
-  if (media.type === 'movie') return card.id;
+async function resolveServerFragment(baseUrl, card, media, { timeoutMs }) {
+  if (media.type === 'movie') {
+    return fetchRouted(AJAX_ROUTES.movieServers, card.id, {
+      baseUrl,
+      headers: (origin) => buildApiHeaders({ Referer: card.url || `${origin}/` }),
+      timeoutMs,
+    });
+  }
 
-  const seasons = await fetchText(`${origin}/ajax/v2/tv/seasons/${card.id}`, {
-    headers: buildApiHeaders({ Referer: card.url }),
-    timeoutMs,
-    retries: 0,
-  });
-  if (!seasons.ok || !seasons.text) return '';
+  const headers = (origin) => buildApiHeaders({ Referer: card.url || `${origin}/` });
+  const seasons = await fetchFlixHQSeasonIds(baseUrl, card.id, { headers, timeoutMs });
+  const season = seasons.find((entry) => entry.number === Number(media.season))
+    || seasons[Math.max(0, Number(media.season) - 1)];
+  if (!season) return { response: { ok: false, status: 0, text: '' }, url: '' };
 
-  // Season anchors are ordered; the target season is the (season)th one.
-  const seasonIds = [...seasons.text.matchAll(/data-id="(\d+)"/g)].map((m) => m[1]);
-  const seasonId = seasonIds[Math.max(0, Number(media.season) - 1)];
-  if (!seasonId) return '';
+  const episodes = await fetchFlixHQEpisodeIds(baseUrl, season.id, { headers, timeoutMs });
+  const episode = episodes.find((entry) => entry.number === Number(media.episode))
+    || episodes[Math.max(0, Number(media.episode) - 1)];
+  if (!episode) return { response: { ok: false, status: 0, text: '' }, url: '' };
 
-  const episodes = await fetchText(`${origin}/ajax/v2/season/episodes/${seasonId}`, {
-    headers: buildApiHeaders({ Referer: card.url }),
-    timeoutMs,
-    retries: 0,
-  });
-  if (!episodes.ok || !episodes.text) return '';
-
-  const episodeIds = [...episodes.text.matchAll(/data-id="(\d+)"/g)].map((m) => m[1]);
-  const candidate = episodeIds[Math.max(0, Number(media.episode) - 1)];
-  if (candidate) return candidate;
-
-  // The listing order can drift; fall back to any `data-number` hint.
-  const numbered = episodes.text.match(
-    new RegExp(`data-id="(\\d+)"[^>]*data-number="${Number(media.episode)}"`, 'i'),
-  );
-  return numbered ? numbered[1] : '';
+  return fetchRouted(AJAX_ROUTES.seriesServers, episode.id, { baseUrl, headers, timeoutMs });
 }
 
 export async function resolveFlixHQStreams(media, config = {}, { observe } = {}) {
@@ -166,70 +219,56 @@ export async function resolveFlixHQStreams(media, config = {}, { observe } = {})
   const queries = buildTitleQueries(media, 2);
   if (!queries.length) return [];
 
-  const headers = buildBrowserHeaders({ Referer: `${baseUrl}/` });
   let best = null;
   let bestScore = 0;
 
-  for (const query of queries) {
-    const search = await fetchText(`${baseUrl}/?s=${encodeURIComponent(query)}`, {
-      headers,
-      timeoutMs: Math.min(timeoutMs, 7000),
-      retries: 0,
-    });
-    observe?.({ stage: 'search', requestedUrl: search.url, response: search });
-    if (!search.ok || !search.text) continue;
-    for (const card of parseFlixHQCards(search.text, baseUrl)) {
-      const score = scoreCard(card, media);
-      if (score > bestScore) {
-        bestScore = score;
-        best = card;
+  for (const origin of flixHQOrigins(baseUrl)) {
+    for (const query of queries) {
+      const search = await fetchText(`${origin}/?s=${encodeURIComponent(query)}`, {
+        headers: buildBrowserHeaders({ Referer: `${origin}/` }),
+        timeoutMs: Math.min(timeoutMs, 7000),
+        retries: 0,
+      });
+      observe?.({ stage: 'search', requestedUrl: search.url, response: search });
+      if (!search.ok || !search.text) continue;
+      for (const card of parseFlixHQCards(search.text, origin)) {
+        const score = scoreCard(card, media);
+        if (score > bestScore) {
+          bestScore = score;
+          best = card;
+        }
       }
+      if (bestScore >= 120) break;
     }
     if (bestScore >= 120) break;
   }
 
   if (!best || bestScore < 60) return [];
 
-  const episodeId = await resolveEpisodeId(baseUrl, best, media, { timeoutMs });
-  const origin = baseUrl;
   const streams = [];
+  const { response: servers, url: serversUrl } = await resolveServerFragment(baseUrl, best, media, { timeoutMs });
+  observe?.({ stage: 'servers', requestedUrl: serversUrl, response: servers });
 
-  if (episodeId) {
-    const serversPath = media.type === 'movie'
-      ? `${origin}/ajax/movie/episodes/${episodeId}`
-      : `${origin}/ajax/v2/episode/servers/${episodeId}`;
-    const servers = await fetchText(serversPath, {
-      headers: buildApiHeaders({ Referer: best.url }),
-      timeoutMs,
-      retries: 0,
-    });
-    observe?.({ stage: 'servers', requestedUrl: serversPath, response: servers });
-
-    if (servers.ok && servers.text) {
-      for (const server of parseFlixHQServers(servers.text, origin)) {
-        const link = await fetchServerLink(origin, server.id, { timeoutMs });
-        if (!link) continue;
-        const extracted = await extractStreamsFromEmbed(link, {
-          host: server.name || PROVIDER,
-          referer: best.url,
-          language: LANGUAGE,
-          timeoutMs,
-        });
-        for (const stream of extracted) {
-          if (!classifyMediaUrl(stream.url, stream.format)) continue;
-          streams.push({
-            ...stream,
-            provider: PROVIDER,
-            language: stream.language || LANGUAGE,
-          });
-        }
+  if (servers.ok && servers.text) {
+    for (const server of parseFlixHQServers(servers.text)) {
+      const link = await fetchFlixHQServerLink(baseUrl, server.id, { timeoutMs });
+      if (!link) continue;
+      const extracted = await extractStreamsFromEmbed(link, {
+        host: server.name || PROVIDER,
+        referer: best.url,
+        language: LANGUAGE,
+        timeoutMs,
+      });
+      for (const stream of extracted) {
+        if (!classifyMediaUrl(stream.url, stream.format)) continue;
+        streams.push({ ...stream, provider: PROVIDER, language: stream.language || LANGUAGE });
       }
     }
   }
 
-  // Fallback: the detail/episode page may already inline an embed or a direct
-  // playlist (newer mirrors ship a player shell without the ajax hop).
+  // Fallback: the detail page may already inline an embed or a direct playlist.
   if (streams.length === 0) {
+    const headers = buildBrowserHeaders({ Referer: `${new URL(best.url).origin}/` });
     const detail = await fetchText(best.url, { headers, timeoutMs, retries: 0 });
     observe?.({ stage: 'detail', requestedUrl: best.url, response: detail });
     if (detail.ok && detail.text) {

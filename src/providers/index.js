@@ -1,4 +1,5 @@
 import { formatTitleLabel, resolveMediaMetadata } from '../tmdb.js';
+import { buildMediaHostRules, findHostRule } from '../utils/allowlist.js';
 import { TtlCache } from '../utils/cache.js';
 import { runWithRequestContext, withBudget } from '../utils/context.js';
 import {
@@ -32,6 +33,21 @@ import { resolveDramaFunStreams } from './dramafun.js';
 import { resolveYouplexStreams } from './youplex.js';
 
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
+
+/**
+ * Allowlist decision for one extracted candidate: playable format + a host on
+ * the media allowlist (see `utils/allowlist.js`). HLS/MP4 pass directly; DASH
+ * manifests are accepted here and downgraded to HLS/MP4 during verification.
+ */
+export function allowlistCandidate(candidate, { rules = buildMediaHostRules() } = {}) {
+  const fmt = classifyMediaUrl(candidate?.url, candidate?.format);
+  if (!fmt) return { ok: false, reason: 'formato' };
+  const match = findHostRule(candidate.url, { rules });
+  if (!match) return { ok: false, reason: 'host' };
+  return { ok: true, format: fmt, host: match.host, rule: match.rule, roles: match.roles };
+}
+
+export { buildMediaHostRules };
 
 /* ------------------------------------------------------------------ *
  * Provider health metrics (exposed on /health and the landing page)
@@ -222,17 +238,26 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
     const rawCandidates = [];
     const seenUrls = new Set();
 
+    const hostRules = buildMediaHostRules(config);
+
     settled.forEach((res, idx) => {
       const providerName = tasks[idx].name;
+      const rejected = { host: 0, formato: 0 };
       const validOnly = res.streams.filter((s) => {
-        const fmt = classifyMediaUrl(s?.url, s?.format);
-        if (!fmt) return false;
-        s.format = fmt;
+        const decision = allowlistCandidate(s, { rules: hostRules });
+        if (!decision.ok) {
+          rejected[decision.reason] += 1;
+          return false;
+        }
+        s.format = decision.format;
+        s.allowlistedHost = decision.host;
         return true;
       });
       providerStats[providerName] = {
         ok: res.ok,
         found: validOnly.length,
+        rejectedByAllowlist: rejected.host + rejected.formato,
+        ...(rejected.host ? { rejectedHosts: rejected.host } : {}),
         elapsedMs: res.elapsedMs,
         timedOut: Boolean(res.timedOut),
         error: res.error || null,

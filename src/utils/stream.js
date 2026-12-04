@@ -1,3 +1,4 @@
+import { MEDIA_EXTENSION_ALLOWLIST, classifyContentType } from './allowlist-media.js';
 import { TtlCache } from './cache.js';
 import { DEFAULT_USER_AGENT, fetchText, fetchWithTimeout, readBodyCapped, resolveUrl, withHttpResponse } from './http.js';
 
@@ -19,8 +20,13 @@ export function isBlacklistedUrl(url) {
 }
 
 /**
- * Strictly classify whether a URL is an HLS (.m3u8) or MP4 (.mp4) media stream.
- * Rejects HTML embed pages, Mega links, MKV/AVI, images, and subtitle files.
+ * Strictly classify whether a URL is a playable media stream:
+ *   - `hls`  → HLS playlist (.m3u8)
+ *   - `mp4`  → progressive MP4 (.mp4)
+ *   - `dash` → MPEG-DASH manifest (.mpd); downgraded to HLS/MP4 during
+ *              verification because not every Stremio client plays DASH.
+ * Rejects HTML embed pages, Mega links, MKV/AVI, images, and subtitle files,
+ * plus any path whose extension is not on the media allowlist.
  */
 export function classifyMediaUrl(url, declaredType = '') {
   if (!url || typeof url !== 'string') return null;
@@ -46,6 +52,12 @@ export function classifyMediaUrl(url, declaredType = '') {
     }
   }
 
+  // Only media extensions/paths may pass: a `.jpg`/`.html`/`.zip` URL can
+  // never become a stream even if a provider declares it as one.
+  if (pathname && !MEDIA_EXTENSION_ALLOWLIST.test(pathname) && /\.(?:[a-z0-9]{2,5})$/.test(pathname)) {
+    return null;
+  }
+
   const typeHint = String(declaredType || '').toLowerCase();
 
   if (
@@ -67,7 +79,21 @@ export function classifyMediaUrl(url, declaredType = '') {
     return 'mp4';
   }
 
+  if (
+    /\.mpd(?:$|\?)/i.test(pathname + search) ||
+    /\/dash(?:\/|$)/i.test(pathname) ||
+    /(?:^|[?&])(?:format|type|output|protocol)=(?:mpd|dash)\b/i.test(search) ||
+    /dash\+xml|mpeg-dash|application\/dash/i.test(typeHint)
+  ) {
+    return 'dash';
+  }
+
   return null;
+}
+
+/** Content-Type check for verified responses (shared with the allowlist). */
+export function isMediaContentType(raw) {
+  return classifyContentType(raw);
 }
 
 export function normalizeLanguage(rawLang = '') {
@@ -207,6 +233,63 @@ function bitrateForHeight(height) {
   return 2_500_000;
 }
 
+/* ------------------------------ DASH parsing ----------------------------- */
+
+/**
+ * Find the highest `height="…"` advertised by an MPD, either in
+ * `<AdaptationSet maxHeight>` or the `height` attribute of its representations.
+ */
+export function parseDashMaxHeight(xml = '') {
+  let maxH = 0;
+  for (const m of String(xml || '').matchAll(/(?:max)?[Hh]eight="(\d{2,4})"/g)) {
+    const h = Number.parseInt(m[1], 10);
+    if (Number.isFinite(h) && h > maxH && h <= 4320) maxH = h;
+  }
+  return maxH;
+}
+
+/**
+ * Pull playable variants out of an MPD: HLS (`.m3u8`) or progressive MP4
+ * `BaseURL`s when the packager published them, otherwise the highest DASH
+ * representation (whose init+segment URLs we can turn into an HLS-like entry).
+ */
+export function parseDashVariants(xml = '') {
+  const text = String(xml || '');
+  const variants = [];
+  for (const m of text.matchAll(/<BaseURL[^>]*>([^<]+)<\/BaseURL>/gi)) {
+    const uri = m[1].trim();
+    if (/\.(?:m3u8|mp4)(?:[?#]|$)/i.test(uri)) variants.push({ uri, height: 0, bandwidth: 0 });
+  }
+  for (const m of text.matchAll(/<Representation\b[^>]*>/gi)) {
+    const tag = m[0];
+    const id = tag.match(/\bid="([^"]+)"/i)?.[1] || '';
+    const bandwidth = Number(tag.match(/\bbandwidth="(\d+)"/i)?.[1]) || 0;
+    const height = Number(tag.match(/\bheight="(\d+)"/i)?.[1]) || 0;
+    const codecs = tag.match(/\bcodecs="([^"]+)"/i)?.[1] || '';
+    if (id) variants.push({ uri: id, height, bandwidth, codecs, representation: true });
+  }
+  return variants;
+}
+
+/**
+ * Prefer something every Stremio client can play: HLS first, then a progressive
+ * MP4, and only then the DASH manifest itself (labelled `dash`).
+ */
+export function pickPlayableFromDash(xml, manifestUrl) {
+  const variants = parseDashVariants(xml);
+  const hls = variants.find((v) => /\.m3u8(?:[?#]|$)/i.test(v.uri));
+  if (hls) {
+    const url = resolveUrl(manifestUrl, hls.uri);
+    if (url) return { url, format: 'hls' };
+  }
+  const mp4 = variants.filter((v) => /\.mp4(?:[?#]|$)/i.test(v.uri));
+  if (mp4.length) {
+    const url = resolveUrl(manifestUrl, mp4[0].uri);
+    if (url) return { url, format: 'mp4' };
+  }
+  return null;
+}
+
 export function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '';
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
@@ -263,6 +346,39 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
   };
 
   try {
+    if (kind === 'dash') {
+      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000 });
+      if (!res.ok) return res.status === 0 ? null : markDead();
+      if (!/<MPD[\s>]/i.test(res.text)) return markDead();
+
+      const manifestUrl = res.url || candidate.url;
+      const declaredHeight = parseDashMaxHeight(res.text) || candidate.detectedHeight || 0;
+
+      // 1. The packager may also publish HLS/MP4 renditions: use those.
+      const playable = pickPlayableFromDash(res.text, manifestUrl);
+      if (playable) {
+        const next = { ...candidate, url: playable.url, format: playable.format };
+        if (declaredHeight && !next.detectedHeight) next.detectedHeight = declaredHeight;
+        const verified = await verifyCandidateStream(next, timeoutMs, { bypassCache: true });
+        if (verified) {
+          const facts = {
+            finalUrl: verified.finalUrl || playable.url,
+            detectedHeight: verified.detectedHeight || declaredHeight,
+            ...(verified.videoSize ? { videoSize: verified.videoSize, videoSizeEstimated: verified.videoSizeEstimated } : {}),
+          };
+          verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
+          return { ...candidate, ...facts, format: verified.format, verified: true };
+        }
+        return markDead();
+      }
+
+      // 2. No HLS/MP4 rendition: keep the manifest itself, but flag it as DASH
+      //    so the UI says so and the client falls back to its DASH support.
+      const facts = { finalUrl: manifestUrl, detectedHeight: declaredHeight, dashOnly: true };
+      verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
+      return { ...candidate, ...facts, format: 'dash', verified: true };
+    }
+
     if (kind === 'hls') {
       const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000 });
       if (!res.ok) return res.status === 0 ? null : markDead();
@@ -336,7 +452,10 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
     if (!videoSize && res.status === 200 && contentLength > 0) videoSize = contentLength;
 
     if (!okStatus) return markDead();
-    if (ct.includes('text/html') || ct.includes('application/json') || ct.includes('text/plain')) {
+    // Content allowlist: only media types pass (an HTML error page or a JSON
+    // notice served from a media host is not a stream).
+    const contentType = classifyContentType(ct);
+    if (contentType === 'blocked' || ct.includes('text/html') || ct.includes('application/json') || ct.includes('text/plain')) {
       return markDead();
     }
     if (res.status === 200 && contentLength !== null && contentLength > 0 && contentLength < 10_000) {
@@ -406,7 +525,7 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
   const targetUrl = candidate?.finalUrl || candidate?.url;
   const format = classifyMediaUrl(targetUrl, candidate?.format || candidate?.declaredType);
   if (!format) return null;
-  const formatTag = format.toUpperCase();
+  const formatTag = format === 'dash' ? 'DASH' : format.toUpperCase();
   const { quality, measured } = qualityEvidence(candidate);
   const lang = normalizeLanguage(candidate.language);
 

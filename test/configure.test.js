@@ -5,6 +5,7 @@ import { Script } from 'node:vm';
 import { getBaseConfig } from '../src/config.js';
 import { createApp } from '../src/server.js';
 import { encodeUserConfig, mergeConfig, parseUserConfig } from '../src/userconfig.js';
+import './helpers/hosts.js';
 
 const legacyPreferences = {
   direct: 0, p2p: 1, p2pMin: 2160, trio: 1, p2pLang: 'lat', p2pProfile: 'remux', esOnly: 1,
@@ -59,7 +60,7 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   // 1. Configure page: real form, no demo data.
   const page = await (await fetch(`${base}/configure`)).text();
   assert.match(page, /Configura tu Fanpelis/);
-  assert.match(page, /Directos · HLS y MP4/);
+  assert.match(page, /Directos · HLS, MP4 y DASH/);
   assert.doesNotMatch(page, /streamMode|P2P|Torrentio|MediaFusion|Comet/i);
   assert.match(page, /class="setup-panel setup-install"/);
   assert.match(page, /id="urlBox"[^>]*readonly/);

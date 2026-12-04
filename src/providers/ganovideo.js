@@ -1,4 +1,5 @@
 import { buildTitleQueries, resolvePageStreams, scoreTitle } from '../utils/embeds.js';
+import { buildMediaHostRules, isAllowlistedHost } from '../utils/allowlist.js';
 import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
 
 /**
@@ -18,8 +19,11 @@ const PROVIDER = 'GanoVideo';
 const DEFAULT_BASE = 'https://ganovideo.com';
 const LANGUAGE = 'LAT';
 
-/** Parse catalog/search cards into `{ url, title, year, type }`. */
-export function parseGanoVideoCards(html, baseUrl = DEFAULT_BASE) {
+/**
+ * Parse catalog/search cards into `{ url, title, year, type }`.
+ * `hostRules` is the allowlist to enforce (defaults to the shared one).
+ */
+export function parseGanoVideoCards(html, baseUrl = DEFAULT_BASE, { hostRules } = {}) {
   const source = String(html || '');
   const cards = [];
   const seen = new Set();
@@ -29,7 +33,8 @@ export function parseGanoVideoCards(html, baseUrl = DEFAULT_BASE) {
   while ((match = linkRe.exec(source)) !== null) {
     const [, href, section, inner] = match;
     const url = resolveUrl(baseUrl, href);
-    if (!url || seen.has(url)) continue;
+    // The catalog is the only origin we scrape: mirrors must be allowlisted.
+    if (!url || seen.has(url) || !isAllowlistedHost(url, ['catalog'], hostRules ? { rules: hostRules } : {})) continue;
 
     const label = inner
       .replace(/<[^>]*>/g, ' ')
@@ -55,7 +60,7 @@ export function parseGanoVideoCards(html, baseUrl = DEFAULT_BASE) {
 }
 
 /** Collect the `/play/...` source links a detail page publishes. */
-export function parseGanoVideoSources(html, baseUrl = DEFAULT_BASE) {
+export function parseGanoVideoSources(html, baseUrl = DEFAULT_BASE, { hostRules } = {}) {
   const urls = [];
   const seen = new Set();
   const source = String(html || '');
@@ -64,7 +69,8 @@ export function parseGanoVideoSources(html, baseUrl = DEFAULT_BASE) {
   let match;
   while ((match = re.exec(source)) !== null) {
     const url = resolveUrl(baseUrl, match[1].replace(/&amp;/g, '&'));
-    if (!url || seen.has(url)) continue;
+    // Source hops must stay on the player allowlist (/play is the site's own).
+    if (!url || seen.has(url) || !isAllowlistedHost(url, ['player', 'catalog'], hostRules ? { rules: hostRules } : {})) continue;
     seen.add(url);
     urls.push(url);
   }
@@ -112,6 +118,7 @@ export async function resolveGanoVideoStreams(media, config = {}, { observe } = 
   const baseUrl = String(config.ganovideoBaseUrl || DEFAULT_BASE).replace(/\/+$/, '');
   const timeoutMs = Math.min(config.providerTimeoutMs || 15_000, 10_000);
   const headers = buildBrowserHeaders({ Referer: `${baseUrl}/` });
+  const hostRules = buildMediaHostRules(config);
   const queries = buildTitleQueries(media, 2);
   if (!queries.length) return [];
 
@@ -126,7 +133,7 @@ export async function resolveGanoVideoStreams(media, config = {}, { observe } = 
     });
     observe?.({ stage: 'search', requestedUrl: search.url, response: search });
     if (!search.ok || !search.text) continue;
-    for (const card of parseGanoVideoCards(search.text, baseUrl)) {
+    for (const card of parseGanoVideoCards(search.text, baseUrl, { hostRules })) {
       const score = scoreCard(card, media);
       if (score > bestScore) {
         bestScore = score;
@@ -151,7 +158,7 @@ export async function resolveGanoVideoStreams(media, config = {}, { observe } = 
   // 1. The player/source links the page publishes.
   const out = [];
   const seen = new Set();
-  for (const source of parseGanoVideoSources(detail.text, pageUrl).slice(0, 4)) {
+  for (const source of parseGanoVideoSources(detail.text, pageUrl, { hostRules }).slice(0, 4)) {
     const player = await fetchText(source, {
       headers: buildBrowserHeaders({ Referer: pageUrl }),
       timeoutMs: Math.min(timeoutMs, 7000),

@@ -24,6 +24,7 @@ import {
   pickSpinFlixCandidates,
   resolveSpinFlixStreams,
 } from '../src/providers/spinflix.js';
+import './helpers/hosts.js';
 
 test('parseStremioId handles IMDb, TMDB, and rejects unsupported prefixes', () => {
   assert.deepEqual(parseStremioId('movie', 'tt0137523.json'), {

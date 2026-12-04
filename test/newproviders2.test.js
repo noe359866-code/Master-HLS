@@ -30,8 +30,25 @@ import {
 } from '../src/providers/vidrift.js';
 import { clearStreamCache, resolveAllStreams } from '../src/providers/index.js';
 import { clearVerifyCache } from '../src/utils/stream.js';
+import './helpers/hosts.js';
 
 const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
+
+/*
+ * These fixtures run on 127.0.0.1, which is not on the public media-host
+ * allowlist. Registering the loopback origin as an explicit allowlisted rule is
+ * exactly what MEDIA_HOST_ALLOWLIST does for a self-hosted mirror, so the tests
+ * exercise the same path an operator would use.
+ */
+const LOOPBACK_RULE = {
+  id: 'fixture',
+  hosts: [
+    { host: '127.0.0.1', roles: ['catalog', 'player', 'api', 'video'], subdomains: false },
+    { host: 'cdnhls.example', roles: ['video'], subdomains: true },
+    { host: 'cdn.example', roles: ['video'], subdomains: true },
+  ],
+};
+const allowHost = (origin) => origin.replace(/^https?:\/\//, '').split(':')[0];
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 async function fixture(t, handler) {
@@ -283,7 +300,7 @@ test('resolveFlixHQStreams searches, lists servers and resolves the embed link',
 
   const streams = await resolveFlixHQStreams(
     { type: 'movie', title: 'The Hide', year: 2008 },
-    { flixhqBaseUrl: base },
+    { flixhqBaseUrl: base, mediaHostAllowlist: '127.0.0.1:catalog|player|api|video' },
   );
   assert.equal(streams.length, 1);
   assert.equal(streams[0].url, 'https://cdn.example/the-hide/master.m3u8');
@@ -330,7 +347,7 @@ test('resolveFlixHQStreams picks the requested season and episode for a series',
 
   const streams = await resolveFlixHQStreams(
     { type: 'series', title: 'Breaking Bad', year: 2008, season: 2, episode: 2 },
-    { flixhqBaseUrl: base },
+    { flixhqBaseUrl: base, mediaHostAllowlist: '127.0.0.1:catalog|player|api|video' },
   );
   assert.equal(streams.length, 1);
   assert.equal(streams[0].url, 'https://cdn.example/bb/s02e02.m3u8');
@@ -398,7 +415,7 @@ test('resolveGanoVideoStreams follows the /play hop and resolves the player', as
 
   const streams = await resolveGanoVideoStreams(
     { type: 'movie', title: 'La Odisea', year: 2026 },
-    { ganovideoBaseUrl: base },
+    { ganovideoBaseUrl: base, mediaHostAllowlist: '127.0.0.1:catalog|player|api|video' },
   );
   assert.equal(streams.length, 1);
   assert.equal(streams[0].url, 'https://cdn.example/odisea/master.m3u8');
@@ -481,7 +498,7 @@ test('resolveDramaFunStreams matches the series, picks the chapter and resolves 
 
   const streams = await resolveDramaFunStreams(
     { type: 'series', title: 'Uzak Sehir', episode: 2 },
-    { dramafunBaseUrl: base },
+    { dramafunBaseUrl: base, mediaHostAllowlist: '127.0.0.1:catalog|player|api|video' },
   );
   assert.equal(streams.length, 1);
   assert.equal(streams[0].url, 'https://cdn.example/uzak/2/master.m3u8');
@@ -512,6 +529,7 @@ test('the orchestrator runs VideoAPI and VidRift and records metrics', async (t)
     tmdbApiKey: '',
     videoapiBaseUrl: base,
     vidriftBaseUrl: base,
+    mediaHostAllowlist: '127.0.0.1:catalog|player|api|video',
     verifyStreams: false,
     logRequests: false,
     providerTimeoutMs: 5000,

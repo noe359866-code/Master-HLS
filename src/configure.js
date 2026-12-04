@@ -118,7 +118,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         <section class="setup-panel" id="reproduccion" aria-labelledby="playback-title">
           <div class="setup-heading">
             <span class="setup-index" aria-hidden="true">01</span>
-            <div><h2 id="playback-title">Reproducción y resultados</h2><p class="section-copy">Elige cuántos enlaces directos HLS y MP4 aparecen en Stremio.</p></div>
+            <div><h2 id="playback-title">Reproducción y resultados</h2><p class="section-copy">Elige cuántos enlaces directos HLS, MP4 y DASH aparecen en Stremio.</p></div>
           </div>
           <div class="limits-grid">
             ${limitControl('maxStreams', 'Máximo de resultados', 'Por película o episodio', playbackDefaults.maxStreams)}
@@ -183,7 +183,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         <h2 id="install-title">Tu addon de Stremio</h2>
         <p class="section-copy">El enlace se actualiza con cada cambio.</p>
         <dl class="setup-summary">
-          <div><dt>${icon('play')} Reproducción</dt><dd>Directos · HLS y MP4</dd></div>
+          <div><dt>${icon('play')} Reproducción</dt><dd>Directos · HLS, MP4 y DASH</dd></div>
           <div><dt>${icon('list')} Tope de resultados</dt><dd id="summaryResults">—</dd></div>
           <div><dt>${icon('grid')} Catálogos elegidos</dt><dd id="summaryCatalogs" aria-live="polite">—</dd></div>
         </dl>

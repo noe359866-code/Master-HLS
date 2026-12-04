@@ -3,6 +3,7 @@ import http from 'node:http';
 import test from 'node:test';
 import { getBaseConfig } from '../src/config.js';
 import { createApp } from '../src/server.js';
+import './helpers/hosts.js';
 
 test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxying', async (t) => {
   let upstreamBase = '';

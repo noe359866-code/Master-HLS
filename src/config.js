@@ -47,6 +47,9 @@ export function getBaseConfig(env = process.env) {
     httpGlobalConcurrency: envInt(env.HTTP_GLOBAL_CONCURRENCY, 32, 1),
     httpHostConcurrency: envInt(env.HTTP_HOST_CONCURRENCY, 6, 1),
     logRequests: envBool(env.LOG_REQUESTS, true),
+    // Extra media hosts for the playback allowlist (`host[:role|role]`, comma
+    // separated). Only HLS/MP4 (and DASH downgraded to HLS/MP4) ever pass.
+    mediaHostAllowlist: String(env.MEDIA_HOST_ALLOWLIST || '').trim(),
     enablePelis182: envBool(env.ENABLE_PELIS182, true),
     enableMovieMaster: envBool(env.ENABLE_MOVIEMASTER, true),
     enableSpinFlix: envBool(env.ENABLE_SPINFLIX, true),

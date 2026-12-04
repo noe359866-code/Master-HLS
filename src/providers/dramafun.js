@@ -1,4 +1,5 @@
 import { normalizeTitle, resolvePageStreams, scoreTitle } from '../utils/embeds.js';
+import { buildMediaHostRules, isAllowlistedHost } from '../utils/allowlist.js';
 import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
 
 /**
@@ -168,6 +169,10 @@ export async function resolveDramaFunStreams(media, config = {}, { observe } = {
   const baseUrl = String(config.dramafunBaseUrl || DEFAULT_BASE).replace(/\/+$/, '');
   const timeoutMs = Math.min(config.providerTimeoutMs || 15_000, 10_000);
   const headers = buildBrowserHeaders({ Referer: `${baseUrl}/` });
+
+  // Only the allowlisted catalog origin is scraped (mirrors opt in through
+  // DRAMAFUN_BASE_URL + MEDIA_HOST_ALLOWLIST).
+  if (!isAllowlistedHost(`${baseUrl}/`, ['catalog'], { rules: buildMediaHostRules(config) })) return [];
 
   const series = await findSeriesBySlug(baseUrl, media, { headers, timeoutMs });
   observe?.({ stage: 'series', matched: Boolean(series), slug: series?.slug || null });

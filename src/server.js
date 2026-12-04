@@ -5,7 +5,7 @@ import { getCatalogManifest, parseCatalogExtra, resolveCatalog, resolveTmdbMeta 
 import { getBaseConfig, parseStremioId } from './config.js';
 import { renderConfigurePage } from './configure.js';
 import { PLATFORM_TILES, WEB_CSS, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
-import { mergeConfig, parseUserConfig } from './userconfig.js';
+import { getMediaAllowlist, mergeConfig, parseUserConfig } from './userconfig.js';
 import { getProviderMetrics, resolveAllStreams } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
 
@@ -357,6 +357,9 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         providerTimeoutMs: baseConfig.providerTimeoutMs,
         verifyTimeoutMs: baseConfig.verifyTimeoutMs,
       },
+      // Only direct media is ever handed out: HLS/MP4 (DASH is downgraded).
+      mediaFormats: ['hls', 'mp4', 'dash->hls|mp4'],
+      mediaAllowlist: getMediaAllowlist(),
       metrics: getProviderMetrics(),
       http: getHttpStats(),
     });
