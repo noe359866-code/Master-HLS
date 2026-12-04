@@ -6,6 +6,8 @@ import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js'
 import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
 import { resolveVideoAppStreams } from '../src/providers/videoapp.js';
+import { resolveVideoAPIStreams } from '../src/providers/videoapi.js';
+import { resolveVidRiftStreams } from '../src/providers/vidrift.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
 
@@ -120,6 +122,8 @@ async function main() {
     ['PelisJuanita', resolvePelisJuanitaStreams],
     ['LaMovie', resolveLaMovieStreams],
     ['VideoApp', resolveVideoAppStreams],
+    ['VideoAPI', resolveVideoAPIStreams],
+    ['VidRift', resolveVidRiftStreams],
   ];
   const selection = providers;
   const runs = await Promise.all(selection.map(async ([provider, resolver, titles = samples]) => {

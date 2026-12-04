@@ -24,6 +24,11 @@ import { resolveCineCalidadStreams } from './spanish-catalogs.js';
 import { resolveCiberDocumentalesStreams, resolveDocumentalesOnlineStreams } from './documentaries.js';
 import { resolveSpinFlixStreams } from './spinflix.js';
 import { resolveVideoAppStreams } from './videoapp.js';
+import { resolveVideoAPIStreams } from './videoapi.js';
+import { resolveVidRiftStreams } from './vidrift.js';
+import { resolveFlixHQStreams } from './flixhq.js';
+import { resolveGanoVideoStreams } from './ganovideo.js';
+import { resolveDramaFunStreams } from './dramafun.js';
 import { resolveYouplexStreams } from './youplex.js';
 
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
@@ -174,6 +179,11 @@ const PROVIDER_RESOLVERS = [
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
   ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
   ['VideoApp', 'enableVideoApp', resolveVideoAppStreams],
+  ['VideoAPI', 'enableVideoAPI', resolveVideoAPIStreams],
+  ['VidRift', 'enableVidRift', resolveVidRiftStreams],
+  ['FlixHQ', 'enableFlixHQ', resolveFlixHQStreams],
+  ['GanoVideo', 'enableGanoVideo', resolveGanoVideoStreams],
+  ['DramaFun', 'enableDramaFun', resolveDramaFunStreams],
   ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams],
   ['AnimeAV1', 'enableAnimeAV1', resolveAnimeAV1Streams],
   ['Henaojara', 'enableHenaojara', resolveHenaojaraStreams],

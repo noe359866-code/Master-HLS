@@ -68,6 +68,29 @@ export function getBaseConfig(env = process.env) {
     enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
     enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),
     enableVideoApp: envBool(env.ENABLE_VIDEOAPP, true),
+    // VideoAPI (videoapi.la) serves a public TMDB-keyed player (`/e/movie/{tmdb}`,
+    // `/e/tv/{tmdb}/{temporada}/{episodio}`). It is the same player contract as
+    // VideoApp (it even hands out `videoapp.zip` embeds), so it is a direct
+    // HLS/MP4 source with no scraping and no domain allowlist.
+    enableVideoAPI: envBool(env.ENABLE_VIDEOAPI, true),
+    // VidRift (vidrift.net) exposes a keyless TMDB-keyed embed
+    // (`embed.vidrift.net/embed/{movie|tv}/…`) that answers with its own
+    // `/api/boot` + `/api/source` JSON. Enabled by default: it needs no key.
+    enableVidRift: envBool(env.ENABLE_VIDRIFT, true),
+    // GanoVideo (ganovideo.com) is a Spanish WordPress catalog. Its player sits
+    // behind a `/play/...` hop and the catalog is keyword-search based, so the
+    // adapter ships OFF by default (opt in with ENABLE_GANOVIDEO=1 or a
+    // GANOVIDEO_BASE_URL override) like the other heuristic HTML scrapers.
+    enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, Boolean(env.GANOVIDEO_BASE_URL)),
+    // DramaFun (dah.dramafuntv.com) is a Turkish-drama (novelas) site keyed by
+    // "Capítulo N" instead of TMDB seasons/episodes. The mapping is heuristic, so
+    // it is OFF by default; opt in with ENABLE_DRAMAFUN=1 or a DRAMAFUN_BASE_URL.
+    enableDramaFun: envBool(env.ENABLE_DRAMAFUN, Boolean(env.DRAMAFUN_BASE_URL)),
+    // FlixHQ (flixhqz.com) auto-loads its servers from an `/ajax/*` endpoint whose
+    // path is not published and varies per mirror. The adapter reuses the classic
+    // FlixHQ ajax shapes plus a detail-page fallback, so it ships OFF by default;
+    // opt in with ENABLE_FLIXHQ=1 once the live mirror is confirmed.
+    enableFlixHQ: envBool(env.ENABLE_FLIXHQ, Boolean(env.FLIXHQ_BASE_URL)),
     enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, Boolean(env.ANIMEFLV_BASE_URL)),
     enableAnimeAV1: envBool(env.ENABLE_ANIMEAV1, true),
     enableHenaojara: envBool(env.ENABLE_HENAOJARA, true),
@@ -100,6 +123,11 @@ export function getBaseConfig(env = process.env) {
     ciberdocumentalesBaseUrl: normalizeOrigin(env.CIBERDOCUMENTALES_BASE_URL, 'https://www.ciberdocumentales.com'),
     documentalesonlineBaseUrl: normalizeOrigin(env.DOCUMENTALESONLINE_BASE_URL, 'https://www.documentales-online.com'),
     videoappBaseUrl: normalizeOrigin(env.VIDEOAPP_BASE_URL, 'https://videoapp.mov'),
+    videoapiBaseUrl: normalizeOrigin(env.VIDEOAPI_BASE_URL, 'https://videoapi.la'),
+    vidriftBaseUrl: normalizeOrigin(env.VIDRIFT_BASE_URL, 'https://embed.vidrift.net'),
+    ganovideoBaseUrl: normalizeOrigin(env.GANOVIDEO_BASE_URL, 'https://ganovideo.com'),
+    dramafunBaseUrl: normalizeOrigin(env.DRAMAFUN_BASE_URL, 'https://dah.dramafuntv.com'),
+    flixhqBaseUrl: normalizeOrigin(env.FLIXHQ_BASE_URL, 'https://flixhqz.com'),
     lamovieBaseUrl: normalizeOrigin(env.LAMOVIE_BASE_URL, 'https://lamovie.org'),
     lamovieApiUrl: normalizeOrigin(env.LAMOVIE_API_URL, ''),
   };
