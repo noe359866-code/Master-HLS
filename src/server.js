@@ -37,6 +37,8 @@ export function buildManifest(config, baseUrl = '') {
     config.enableAnimeFLV ? 'AnimeFLV' : null,
     config.enableAnimeAV1 ? 'AnimeAV1' : null,
     config.enableHenaojara ? 'Henaojara' : null,
+    config.enableCiberDocumentales ? 'CiberDocumentales' : null,
+    config.enableDocumentalesOnline ? 'DocumentalesOnline' : null,
   ].filter(Boolean);
 
   const catalogsEnabled = Boolean(config.enableCatalogs && config.tmdbApiKey);
@@ -336,6 +338,8 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         animeflv: baseConfig.enableAnimeFLV,
         animeav1: baseConfig.enableAnimeAV1,
         henaojara: baseConfig.enableHenaojara,
+        ciberdocumentales: baseConfig.enableCiberDocumentales,
+        documentalesonline: baseConfig.enableDocumentalesOnline,
       },
       limits: {
         maxStreams: baseConfig.maxStreams,

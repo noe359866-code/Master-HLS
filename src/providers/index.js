@@ -21,6 +21,7 @@ import { resolvePelisForteStreams } from './pelisforte.js';
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
 import { resolveLaMovieStreams } from './lamovie.js';
 import { resolveCineCalidadStreams } from './spanish-catalogs.js';
+import { resolveCiberDocumentalesStreams, resolveDocumentalesOnlineStreams } from './documentaries.js';
 import { resolveSpinFlixStreams } from './spinflix.js';
 import { resolveVideoAppStreams } from './videoapp.js';
 import { resolveYouplexStreams } from './youplex.js';
@@ -176,6 +177,8 @@ const PROVIDER_RESOLVERS = [
   ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams],
   ['AnimeAV1', 'enableAnimeAV1', resolveAnimeAV1Streams],
   ['Henaojara', 'enableHenaojara', resolveHenaojaraStreams],
+  ['CiberDocumentales', 'enableCiberDocumentales', resolveCiberDocumentalesStreams],
+  ['DocumentalesOnline', 'enableDocumentalesOnline', resolveDocumentalesOnlineStreams],
 ];
 
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {

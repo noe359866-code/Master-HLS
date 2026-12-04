@@ -159,7 +159,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig lists 15 direct sources and disables dead/download-only defaults cleanly', async (t) => {
+test('getBaseConfig lists 17 direct sources and disables dead/download-only defaults cleanly', async (t) => {
   const defaults = getBaseConfig({});
   for (const flag of [
     'enableFanPelis',
@@ -168,6 +168,8 @@ test('getBaseConfig lists 15 direct sources and disables dead/download-only defa
     'enableVideoApp',
     'enableAnimeAV1',
     'enableHenaojara',
+    'enableCiberDocumentales',
+    'enableDocumentalesOnline',
   ]) {
     assert.equal(defaults[flag], true, `${flag} should default to true`);
   }
@@ -191,6 +193,8 @@ test('getBaseConfig lists 15 direct sources and disables dead/download-only defa
   assert.equal(defaults.cinecalidadBaseUrl, 'https://www.cinecalidad.am');
   assert.equal(defaults.pelisjuanitaBaseUrl, 'https://pelisjuanita.org');
   assert.equal(defaults.lamovieBaseUrl, 'https://lamovie.org');
+  assert.equal(defaults.ciberdocumentalesBaseUrl, 'https://www.ciberdocumentales.com');
+  assert.equal(defaults.documentalesonlineBaseUrl, 'https://www.documentales-online.com');
 
   const app = createApp({ baseConfig: { ...defaults, tmdbApiKey: '', logRequests: false } });
   const server = app.listen(0, '127.0.0.1');
@@ -203,15 +207,18 @@ test('getBaseConfig lists 15 direct sources and disables dead/download-only defa
   for (const name of [
     'FanPelis', 'PelisForte', 'Movienerds', 'Youplex', 'Cuevana3', 'CineCalidad',
     'PelisJuanita', 'LaMovie', 'VideoApp', 'AnimeFLV', 'AnimeAV1', 'Henaojara',
+    'CiberDocumentales', 'DocumentalesOnline',
   ]) {
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(Object.keys(health.providers).length, 15);
+  assert.equal(Object.keys(health.providers).length, 17);
   assert.equal(health.providers.animeflv, false);
   assert.equal(health.providers.pelisforte, false);
   assert.equal(health.providers.animeav1, true);
   assert.equal(health.providers.henaojara, true);
+  assert.equal(health.providers.ciberdocumentales, true);
+  assert.equal(health.providers.documentalesonline, true);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
   assert.equal(health.providers.cinecalidad, true);

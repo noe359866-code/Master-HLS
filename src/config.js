@@ -71,6 +71,10 @@ export function getBaseConfig(env = process.env) {
     enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, Boolean(env.ANIMEFLV_BASE_URL)),
     enableAnimeAV1: envBool(env.ENABLE_ANIMEAV1, true),
     enableHenaojara: envBool(env.ENABLE_HENAOJARA, true),
+    // WordPress documentary aggregators (Castellano, movie-type). They replace
+    // the retired Area-Documental/DocumaniaTV sources; opt out with ENABLE_*=0.
+    enableCiberDocumentales: envBool(env.ENABLE_CIBERDOCUMENTALES, true),
+    enableDocumentalesOnline: envBool(env.ENABLE_DOCUMENTALESONLINE, true),
     pelis182BaseUrl: normalizeOrigin(env.PELIS182_BASE_URL, 'https://pelis182.net'),
     moviemasterBaseUrl: normalizeOrigin(env.MOVIEMASTER_BASE_URL || env.MOVIEMASTER_DEMO_URL, 'https://demo.moviemaster.lat'),
     moviemasterApiUrl: normalizeOrigin(env.MOVIEMASTER_API_URL, 'https://api.moviemaster.lat'),
@@ -90,6 +94,8 @@ export function getBaseConfig(env = process.env) {
     animeflvBaseUrl: normalizeOrigin(env.ANIMEFLV_BASE_URL, 'https://www4.animeflv.net'),
     animeav1BaseUrl: normalizeOrigin(env.ANIMEAV1_BASE_URL, 'https://animeav1.com'),
     henaojaraBaseUrl: normalizeOrigin(env.HENAOJARA_BASE_URL, 'https://ww1.henaojara.net'),
+    ciberdocumentalesBaseUrl: normalizeOrigin(env.CIBERDOCUMENTALES_BASE_URL, 'https://www.ciberdocumentales.com'),
+    documentalesonlineBaseUrl: normalizeOrigin(env.DOCUMENTALESONLINE_BASE_URL, 'https://www.documentales-online.com'),
     videoappBaseUrl: normalizeOrigin(env.VIDEOAPP_BASE_URL, 'https://videoapp.mov'),
     lamovieBaseUrl: normalizeOrigin(env.LAMOVIE_BASE_URL, 'https://lamovie.org'),
     lamovieApiUrl: normalizeOrigin(env.LAMOVIE_API_URL, ''),
