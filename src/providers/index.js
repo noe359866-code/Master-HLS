@@ -26,6 +26,7 @@ import { resolvePelis182Streams } from './pelis182.js';
 import { resolvePelisForteStreams } from './pelisforte.js';
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
 import { resolvePorygonSubsStreams } from './porygonsubs.js';
+import { resolvePoseidonStreams } from './poseidon.js';
 import { resolveLaMovieStreams } from './lamovie.js';
 import { resolveCineCalidadStreams } from './spanish-catalogs.js';
 import { resolveSpinFlixStreams } from './spinflix.js';
@@ -176,6 +177,7 @@ const PROVIDER_RESOLVERS = [
   ['MovieMaster', 'enableMovieMaster', resolveMovieMasterStreams],
   ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams],
   ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],
+  ['PoseidonHD', 'enablePoseidon', resolvePoseidonStreams],
   ['FanPelis', 'enableFanPelis', resolveFanPelisStreams],
   ['PelisForte', 'enablePelisForte', resolvePelisForteStreams],
   ['AreaDocumental', 'enableAreaDocumental', resolveAreaDocumentalStreams],

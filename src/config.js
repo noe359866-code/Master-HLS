@@ -53,6 +53,12 @@ export function getBaseConfig(env = process.env) {
     enableMovieMaster: envBool(env.ENABLE_MOVIEMASTER, true),
     enableSpinFlix: envBool(env.ENABLE_SPINFLIX, true),
     enableCuevana3: envBool(env.ENABLE_CUEVANA3, true),
+    // PoseidonHD (poseidonhd2.co) is a Next.js catalog (Cuevana3/Pelisplus engine)
+    // with Latino/Castellano/Subtitulado audio and TMDB-id detail URLs. The page,
+    // search and player chain resolve from datacenter hosts (confirmed by the
+    // "PoseidonHD2 en vivo" probe); the final video embeds reuse the same host
+    // extractors as Cuevana3. On by default; opt out with ENABLE_POSEIDON=0.
+    enablePoseidon: envBool(env.ENABLE_POSEIDON, true),
     enableFanPelis: envBool(env.ENABLE_FANPELIS, true),
     enablePelisForte: envBool(env.ENABLE_PELISFORTE, Boolean(env.PELISFORTE_BASE_URL)),
     enableAreaDocumental: envBool(env.ENABLE_AREADOCUMENTAL, true),
@@ -92,6 +98,7 @@ export function getBaseConfig(env = process.env) {
     spinflixApiUrl: normalizeOrigin(env.SPINFLIX_API_URL, 'https://lamoviebot.tvymas.workers.dev'),
     cuevana3BaseUrl: normalizeOrigin(env.CUEVANA3_BASE_URL, 'https://cuevanas3.pro'),
     cuevana3ApiUrl: normalizeOrigin(env.CUEVANA3_API_URL, 'https://cuevanas3.pro/wp-api/v1'),
+    poseidonBaseUrl: normalizeOrigin(env.POSEIDON_BASE_URL, 'https://www.poseidonhd2.co'),
     fanpelisBaseUrl: normalizeOrigin(env.FANPELIS_BASE_URL, 'https://fanpelis.to'),
     fanpelisApiUrl: normalizeOrigin(env.FANPELIS_API_URL, ''),
     pelisforteBaseUrl: normalizeOrigin(env.PELISFORTE_BASE_URL, 'https://www2.pelisforte.se'),
