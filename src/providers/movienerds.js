@@ -5,11 +5,21 @@ const BASE_URL = 'https://movienerds.site';
 
 /**
  * MovieNerds is a TMDB-keyed catalog with original-audio (English) streams and
- * subtitles. Watch URLs (confirmed against the live site):
+ * subtitles. Watch URLs:
  *   - Movie:  /watch/movie/{tmdbId}
  *   - Series: /watch/tv/{tmdbId}?season={s}&episode={e}
  * It exposes no title search we can scrape server-side, so we resolve by TMDB ID
  * (provided by the orchestrator's metadata lookup), like MovieMaster's player.
+ *
+ * NOTE (live review): movienerds.site is now a client-side React SPA (Vite). The
+ * served HTML for every route is just `<div id="root"></div>` + the JS bundle —
+ * the multi-server player and its stream URLs are fetched at runtime from a
+ * separate backend scraper API and injected by JS. `fetchText` does not execute
+ * JS, so `resolvePageStreams` finds nothing here and this resolver returns [] for
+ * the default site. It is therefore disabled by default (see config.js). A real
+ * fix requires calling that backend scraper API directly (TMDB-keyed) instead of
+ * scraping the watch page; this resolver is kept for SSR mirrors that still embed
+ * the player in the served HTML.
  */
 export function movienerdsWatchUrl(media, baseUrl = BASE_URL) {
   const id = String(media?.tmdbId || '').trim();

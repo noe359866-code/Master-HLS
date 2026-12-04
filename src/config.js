@@ -57,7 +57,11 @@ export function getBaseConfig(env = process.env) {
     enablePelisForte: envBool(env.ENABLE_PELISFORTE, Boolean(env.PELISFORTE_BASE_URL)),
     enableAreaDocumental: envBool(env.ENABLE_AREADOCUMENTAL, true),
     enableDocumaniaTV: envBool(env.ENABLE_DOCUMANIATV, true),
-    enableMovienerds: envBool(env.ENABLE_MOVIENERDS, true),
+    // MovieNerds (movienerds.site) is a client-side React SPA: the served watch
+    // page is an empty `<div id="root">` shell with no player/iframe/media in the
+    // HTML, so this HTML scraper resolves nothing. Disabled by default like the
+    // other dead sources; opt in with ENABLE_MOVIENERDS=1 or a working mirror.
+    enableMovienerds: envBool(env.ENABLE_MOVIENERDS, Boolean(env.MOVIENERDS_BASE_URL)),
     enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, true),
     enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
     enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),

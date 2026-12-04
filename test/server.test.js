@@ -172,7 +172,6 @@ test('getBaseConfig lists 22 direct sources and disables dead/download-only defa
     'enableFanPelis',
     'enableAreaDocumental',
     'enableDocumaniaTV',
-    'enableMovienerds',
     'enableCineCalidad',
     'enableLaMovie',
     'enableVideoApp',
@@ -187,9 +186,13 @@ test('getBaseConfig lists 22 direct sources and disables dead/download-only defa
   }
   assert.equal(defaults.enableAnimeFLV, false);
   assert.equal(defaults.enablePelisForte, false);
+  // MovieNerds is a client-side SPA whose served HTML carries no player -> dead default.
+  assert.equal(defaults.enableMovienerds, false);
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '1' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ANIMEFLV_BASE_URL: 'https://mirror.example' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '1' }).enablePelisForte, true);
+  assert.equal(getBaseConfig({ ENABLE_MOVIENERDS: '1' }).enableMovienerds, true);
+  assert.equal(getBaseConfig({ MOVIENERDS_BASE_URL: 'https://mirror.example' }).enableMovienerds, true);
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
   assert.equal(defaults.pelisforteBaseUrl, 'https://www2.pelisforte.se');
   assert.equal(defaults.areadocumentalBaseUrl, 'https://www.area-documental.com');
