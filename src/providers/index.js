@@ -26,11 +26,14 @@ import { resolvePelis182Streams } from './pelis182.js';
 import { resolvePelisForteStreams } from './pelisforte.js';
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
 import { resolvePorygonSubsStreams } from './porygonsubs.js';
+import { resolvePoseidonStreams } from './poseidon.js';
 import { resolveLaMovieStreams } from './lamovie.js';
 import { resolveCineCalidadStreams } from './spanish-catalogs.js';
 import { resolveSpinFlixStreams } from './spinflix.js';
 import { resolveTioAnimeStreams } from './tioanime.js';
 import { resolveVideoAppStreams } from './videoapp.js';
+import { resolveYouplexStreams } from './youplex.js';
+import { resolveMovieboxStreams } from './moviebox.js';
 
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
 
@@ -174,11 +177,14 @@ const PROVIDER_RESOLVERS = [
   ['MovieMaster', 'enableMovieMaster', resolveMovieMasterStreams],
   ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams],
   ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],
+  ['PoseidonHD', 'enablePoseidon', resolvePoseidonStreams],
   ['FanPelis', 'enableFanPelis', resolveFanPelisStreams],
   ['PelisForte', 'enablePelisForte', resolvePelisForteStreams],
   ['AreaDocumental', 'enableAreaDocumental', resolveAreaDocumentalStreams],
   ['DocumaniaTV', 'enableDocumaniaTV', resolveDocumaniaTVStreams],
   ['Movienerds', 'enableMovienerds', resolveMovienerdsStreams],
+  ['Youplex', 'enableYouplex', resolveYouplexStreams],
+  ['MovieBox', 'enableMoviebox', resolveMovieboxStreams],
   ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
   ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],

@@ -53,11 +53,32 @@ export function getBaseConfig(env = process.env) {
     enableMovieMaster: envBool(env.ENABLE_MOVIEMASTER, true),
     enableSpinFlix: envBool(env.ENABLE_SPINFLIX, true),
     enableCuevana3: envBool(env.ENABLE_CUEVANA3, true),
+    // PoseidonHD (poseidonhd2.co) is a Next.js catalog (Cuevana3/Pelisplus engine)
+    // with Latino/Castellano/Subtitulado audio and TMDB-id detail URLs. The page,
+    // search and player chain resolve from datacenter hosts (confirmed by the
+    // "PoseidonHD2 en vivo" probe); the final video embeds reuse the same host
+    // extractors as Cuevana3. On by default; opt out with ENABLE_POSEIDON=0.
+    enablePoseidon: envBool(env.ENABLE_POSEIDON, true),
     enableFanPelis: envBool(env.ENABLE_FANPELIS, true),
     enablePelisForte: envBool(env.ENABLE_PELISFORTE, Boolean(env.PELISFORTE_BASE_URL)),
     enableAreaDocumental: envBool(env.ENABLE_AREADOCUMENTAL, true),
     enableDocumaniaTV: envBool(env.ENABLE_DOCUMANIATV, true),
-    enableMovienerds: envBool(env.ENABLE_MOVIENERDS, true),
+    // MovieNerds (movienerds.site) is a client-side React SPA: the served watch
+    // page is an empty `<div id="root">` shell with no player/iframe/media in the
+    // HTML, so this HTML scraper resolves nothing. Disabled by default like the
+    // other dead sources; opt in with ENABLE_MOVIENERDS=1 or a working mirror.
+    enableMovienerds: envBool(env.ENABLE_MOVIENERDS, Boolean(env.MOVIENERDS_BASE_URL)),
+    // Youplex's scraper backend (api.youplex.site) sits behind a WAF that returns 403
+    // to datacenter/non-browser clients even with valid HMAC signing + browser headers
+    // (confirmed via the "Youplex en vivo" GitHub Actions probe). It only resolves from
+    // a browser/residential egress, so it is off by default; opt in with ENABLE_YOUPLEX=1
+    // when routing through a working egress (e.g. a residential/HTTPS proxy).
+    enableYouplex: envBool(env.ENABLE_YOUPLEX, false),
+    // MovieBox (moviebox.ph / aoneroom) exposes mobile-app JSON APIs with no browser
+    // WAF and resolves from datacenter hosts: the "MovieBox en vivo" GitHub Actions
+    // probe pulled 2160p (4K) MP4 + original audio + multi-language subs from a runner.
+    // On by default as the working 4K-capable source (YouPlex's WAF-blocked replacement).
+    enableMoviebox: envBool(env.ENABLE_MOVIEBOX, true),
     enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, true),
     enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
     enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),
@@ -77,12 +98,21 @@ export function getBaseConfig(env = process.env) {
     spinflixApiUrl: normalizeOrigin(env.SPINFLIX_API_URL, 'https://lamoviebot.tvymas.workers.dev'),
     cuevana3BaseUrl: normalizeOrigin(env.CUEVANA3_BASE_URL, 'https://cuevanas3.pro'),
     cuevana3ApiUrl: normalizeOrigin(env.CUEVANA3_API_URL, 'https://cuevanas3.pro/wp-api/v1'),
+    poseidonBaseUrl: normalizeOrigin(env.POSEIDON_BASE_URL, 'https://www.poseidonhd2.co'),
     fanpelisBaseUrl: normalizeOrigin(env.FANPELIS_BASE_URL, 'https://fanpelis.to'),
     fanpelisApiUrl: normalizeOrigin(env.FANPELIS_API_URL, ''),
     pelisforteBaseUrl: normalizeOrigin(env.PELISFORTE_BASE_URL, 'https://www2.pelisforte.se'),
     areadocumentalBaseUrl: normalizeOrigin(env.AREADOCUMENTAL_BASE_URL, 'https://www.area-documental.com'),
     documaniatvBaseUrl: normalizeOrigin(env.DOCUMANIATV_BASE_URL, 'https://www.documaniatv.com'),
     movienerdsBaseUrl: normalizeOrigin(env.MOVIENERDS_BASE_URL, 'https://movienerds.site'),
+    youplexBaseUrl: normalizeOrigin(env.YOUPLEX_BASE_URL, 'https://www.youplex.site'),
+    youplexApiUrl: normalizeOrigin(env.YOUPLEX_API_URL, 'https://api.youplex.site'),
+    youplexScraperSecret: String(env.YOUPLEX_SCRAPER_SECRET || '').trim(),
+    movieboxH5ApiUrl: normalizeOrigin(env.MOVIEBOX_H5_API_URL, 'https://h5-api.aoneroom.com'),
+    movieboxDetailApiUrl: normalizeOrigin(env.MOVIEBOX_DETAIL_API_URL, 'https://h5.aoneroom.com'),
+    // Surface MovieBox's Español Latino (esla) / Castellano (es) audio dubs alongside
+    // the original (SUB). On by default; MOVIEBOX_SPANISH=0 keeps only the original.
+    movieboxSpanish: envBool(env.MOVIEBOX_SPANISH, true),
     cinecalidadBaseUrl: normalizeOrigin(env.CINECALIDAD_BASE_URL, 'https://www.cinecalidad.am'),
     cinecalidadApiUrl: normalizeOrigin(env.CINECALIDAD_API_URL, ''),
     pelisjuanitaBaseUrl: normalizeOrigin(env.PELISJUANITA_BASE_URL, 'https://pelisjuanita.org'),

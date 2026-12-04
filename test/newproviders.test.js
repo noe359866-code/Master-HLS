@@ -19,6 +19,7 @@ import { normalizeVideoAppUrl } from '../src/providers/videoapp.js';
 import { resolvePelisForteStreams, parsePelisForteCards } from '../src/providers/pelisforte.js';
 import { resolveAreaDocumentalStreams, parseAreaDocumentalResults } from '../src/providers/areadocumental.js';
 import { resolveDocumaniaTVStreams, parseDocumaniaResults, documaniaVideoId } from '../src/providers/documaniatv.js';
+import { withBudget } from '../src/utils/context.js';
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -503,4 +504,110 @@ test('DocumaniaTV falls back to XML sitemap when search.php fails', async (t) =>
   );
   assert.equal(streams.length, 1);
   assert.equal(streams[0].url, 'https://cdn.docu.example/musk-page.mp4');
+});
+
+test('DocumaniaTV reaches the sitemap fallback even when search.php hangs', async (t) => {
+  let base = '';
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/search.php')) return; // hang: never respond
+    if (req.url === '/sitemap-index.xml') {
+      res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
+      res.end(`<sitemapindex><sitemap><loc>${base}/uploads/sitemap-1.xml</loc></sitemap></sitemapindex>`);
+      return;
+    }
+    if (req.url === '/uploads/sitemap-1.xml') {
+      res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
+      res.end(`<urlset><url><loc>${base}/biografias/musk-video_5e5b91df8.html</loc></url></urlset>`);
+      return;
+    }
+    if (req.url.startsWith('/ajax.php')) {
+      res.writeHead(500).end();
+      return;
+    }
+    if (req.url === '/biografias/musk-video_5e5b91df8.html') {
+      res.writeHead(200, HTML);
+      res.end('<script>jwplayer("v").setup({file:"https://cdn.docu.example/musk-page.mp4"});</script>');
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await listen(server);
+  t.after(() => {
+    server.closeAllConnections?.();
+    server.close();
+  });
+  base = origin(server);
+
+  // One hanging search attempt (1500ms) must leave budget for the sitemap
+  // path; retries/more queries would burn the whole 2600ms deadline.
+  const streams = await withBudget(2600, () =>
+    resolveDocumaniaTVStreams(
+      { type: 'movie', titles: ['Musk'], year: 2021 },
+      { documaniatvBaseUrl: base, providerTimeoutMs: 1500 },
+    ),
+  );
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, 'https://cdn.docu.example/musk-page.mp4');
+});
+
+test('DocumaniaTV falls back to the video page when the ajax player hangs', async (t) => {
+  let base = '';
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/search.php')) {
+      res.writeHead(200, HTML);
+      res.end(`<a href="${base}/biografias/musk-video_5e5b91df8.html" title="Musk">Musk</a>`);
+      return;
+    }
+    if (req.url.startsWith('/ajax.php')) return; // hang: never respond
+    if (req.url === '/biografias/musk-video_5e5b91df8.html') {
+      res.writeHead(200, HTML);
+      res.end('<script>jwplayer("v").setup({file:"https://cdn.docu.example/musk-page.mp4"});</script>');
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await listen(server);
+  t.after(() => {
+    server.closeAllConnections?.();
+    server.close();
+  });
+  base = origin(server);
+
+  const streams = await withBudget(2600, () =>
+    resolveDocumaniaTVStreams(
+      { type: 'movie', titles: ['Musk'], year: 2021 },
+      { documaniatvBaseUrl: base, providerTimeoutMs: 1500 },
+    ),
+  );
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, 'https://cdn.docu.example/musk-page.mp4');
+});
+
+test('AreaDocumental reaches the exact-title player fallback when search hangs', async (t) => {
+  let base = '';
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/resultados.php')) return; // hang: never respond
+    if (req.url.startsWith('/player.php')) {
+      res.writeHead(200, HTML);
+      res.end('<script>jwplayer("v").setup({file:"https://cdn.area.example/grizzly/master.m3u8"});</script>');
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await listen(server);
+  t.after(() => {
+    server.closeAllConnections?.();
+    server.close();
+  });
+  base = origin(server);
+
+  const streams = await withBudget(2600, () =>
+    resolveAreaDocumentalStreams(
+      { type: 'movie', titles: ['Grizzly Man'], year: 2005 },
+      { areadocumentalBaseUrl: base, providerTimeoutMs: 1500 },
+    ),
+  );
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].provider, 'AreaDocumental');
+  assert.equal(streams[0].url, 'https://cdn.area.example/grizzly/master.m3u8');
 });

@@ -1,0 +1,38 @@
+name: PoseidonHD2 en vivo
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/poseidon-probe.yml'
+      - 'scripts/probe-poseidon.js'
+      - 'scripts/probe-poseidon-chain.js'
+      - 'scripts/probe-poseidon-provider.js'
+      - 'src/providers/poseidon.js'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Sondear PoseidonHD2 (página→player→embed→stream)
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Instalar dependencias
+        run: npm ci
+      - name: Sondear PoseidonHD2
+        run: node scripts/probe-poseidon.js
+        continue-on-error: true
+      - name: Diagnóstico de cadena (result→var url→r.php)
+        run: node scripts/probe-poseidon-chain.js
+        continue-on-error: true
+      - name: Validar provider real (resolvePoseidonStreams + observe)
+        run: node scripts/probe-poseidon-provider.js

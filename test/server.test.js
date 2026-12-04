@@ -166,13 +166,14 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig lists 22 direct sources and disables dead/download-only defaults cleanly', async (t) => {
+test('getBaseConfig lists 25 direct sources and disables dead/download-only defaults cleanly', async (t) => {
   const defaults = getBaseConfig({});
   for (const flag of [
+    'enablePoseidon',
     'enableFanPelis',
     'enableAreaDocumental',
     'enableDocumaniaTV',
-    'enableMovienerds',
+    'enableMoviebox',
     'enableCineCalidad',
     'enableLaMovie',
     'enableVideoApp',
@@ -187,17 +188,36 @@ test('getBaseConfig lists 22 direct sources and disables dead/download-only defa
   }
   assert.equal(defaults.enableAnimeFLV, false);
   assert.equal(defaults.enablePelisForte, false);
+  // MovieNerds is a client-side SPA whose served HTML carries no player -> dead default.
+  assert.equal(defaults.enableMovienerds, false);
+  // Youplex's backend WAF-blocks datacenter clients (verified via GitHub Actions) -> off default.
+  assert.equal(defaults.enableYouplex, false);
+  assert.equal(getBaseConfig({ ENABLE_YOUPLEX: '1' }).enableYouplex, true);
+  // MovieBox resolves 4K from datacenter (verified via GitHub Actions) -> on default.
+  assert.equal(defaults.enableMoviebox, true);
+  assert.equal(getBaseConfig({ ENABLE_MOVIEBOX: '0' }).enableMoviebox, false);
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '1' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ANIMEFLV_BASE_URL: 'https://mirror.example' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '1' }).enablePelisForte, true);
+  assert.equal(getBaseConfig({ ENABLE_MOVIENERDS: '1' }).enableMovienerds, true);
+  assert.equal(getBaseConfig({ MOVIENERDS_BASE_URL: 'https://mirror.example' }).enableMovienerds, true);
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
   assert.equal(defaults.pelisforteBaseUrl, 'https://www2.pelisforte.se');
   assert.equal(defaults.areadocumentalBaseUrl, 'https://www.area-documental.com');
   assert.equal(defaults.documaniatvBaseUrl, 'https://www.documaniatv.com');
   assert.equal(defaults.movienerdsBaseUrl, 'https://movienerds.site');
+  assert.equal(defaults.youplexBaseUrl, 'https://www.youplex.site');
+  assert.equal(defaults.youplexApiUrl, 'https://api.youplex.site');
+  assert.equal(defaults.movieboxH5ApiUrl, 'https://h5-api.aoneroom.com');
+  assert.equal(defaults.movieboxDetailApiUrl, 'https://h5.aoneroom.com');
   assert.equal(defaults.cinecalidadBaseUrl, 'https://www.cinecalidad.am');
   assert.equal(defaults.pelisjuanitaBaseUrl, 'https://pelisjuanita.org');
   assert.equal(defaults.lamovieBaseUrl, 'https://lamovie.org');
+  // PoseidonHD (Next.js, Latino/CAST/SUB, TMDB-id matching) -> on default.
+  assert.equal(defaults.enablePoseidon, true);
+  assert.equal(defaults.poseidonBaseUrl, 'https://www.poseidonhd2.co');
+  assert.equal(getBaseConfig({ ENABLE_POSEIDON: '0' }).enablePoseidon, false);
+  assert.equal(getBaseConfig({ POSEIDON_BASE_URL: 'https://mirror.example' }).poseidonBaseUrl, 'https://mirror.example');
 
   const app = createApp({ baseConfig: { ...defaults, tmdbApiKey: '', logRequests: false } });
   const server = app.listen(0, '127.0.0.1');
@@ -213,8 +233,11 @@ test('getBaseConfig lists 22 direct sources and disables dead/download-only defa
     'AreaDocumental',
     'DocumaniaTV',
     'Movienerds',
+    'Youplex',
+    'MovieBox',
     'FlixLatam',
     'Cuevana3',
+    'PoseidonHD',
     'CineCalidad',
     'PelisJuanita',
     'LaMovie',
@@ -230,7 +253,9 @@ test('getBaseConfig lists 22 direct sources and disables dead/download-only defa
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(Object.keys(health.providers).length, 22);
+  assert.equal(Object.keys(health.providers).length, 25);
+  assert.equal(health.providers.poseidon, true);
+  assert.equal(health.providers.moviebox, true);
   assert.equal(health.providers.animeflv, false);
   assert.equal(health.providers.pelisforte, false);
   assert.equal(health.providers.animeav1, true);

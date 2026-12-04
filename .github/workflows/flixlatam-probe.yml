@@ -1,0 +1,31 @@
+name: FlixLatam en vivo
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/flixlatam-probe.yml'
+      - 'scripts/probe-flixlatam.js'
+      - 'src/providers/flixlatam.js'
+      - 'src/utils/crypto.js'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Revisar FlixLatam (dominio→vidurl→embed69→resolver)
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Instalar dependencias
+        run: npm ci
+      - name: Revisar FlixLatam en vivo
+        run: node scripts/probe-flixlatam.js
