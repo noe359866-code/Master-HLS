@@ -159,7 +159,7 @@ async function main() {
     if (r.status === 200) reachable = true;
     if (r.count > 0) anyLinks = true;
     lines.push(`| ${label} | ${r.verdict}${r.snippet ? ` (${r.snippet})` : ''} | ${r.matched || '-'} | ${r.count ?? 0} | ${(r.langs || []).join(', ') || '-'} | ${(r.servers || []).join(', ') || '-'} | ${(r.hosts || []).join(', ') || '-'} |`);
-    annotate(r.count > 0 ? 'notice' : 'warning', `DoramasFlix / ${label}: ${r.verdict}, ${r.count ?? 0} links, idiomas=[${(r.langs || []).join(', ')}], hosts=[${(r.hosts || []).join(', ')}]`);
+    annotate(r.count > 0 ? 'notice' : 'warning', `DoramasFlix / ${label}: ${r.verdict} [HTTP ${r.status ?? '-'}], ${r.count ?? 0} links, idiomas=[${(r.langs || []).join(', ')}], hosts=[${(r.hosts || []).join(', ')}]${r.snippet ? ` :: ${r.snippet}` : ''}`);
   }
   lines.push('');
   if (anyLinks) lines.push('✅ DoramasFlix GraphQL entregó enlaces desde el runner: viable como fuente de doramas/películas asiáticas en Latino/Español/SUB.');
