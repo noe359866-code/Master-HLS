@@ -82,6 +82,12 @@ async function fetchToken() {
   }
 }
 
+async function discoverDomain() {
+  const r = await request(`${H5_API}/wefeed-h5api-bff/media-player/get-domain`, { headers: { 'X-Client-Type': 'h5' } });
+  if (r.ok && typeof r.body?.data === 'string') return r.body.data.replace(/\/+$/, '');
+  return 'https://netfilm.world';
+}
+
 function baseHeaders(token) {
   return {
     'X-Client-Info': CLIENT_INFO,
@@ -133,14 +139,16 @@ async function fetchDetailPath(subjectId, token) {
   return items[0]?.subject?.detailPath || '';
 }
 
-async function collectStreams(endpoint, subjectId, detailPath, media, token) {
+async function collectStreams(endpoint, subjectId, detailPath, media, token, domain) {
   const params =
     `subjectId=${subjectId}` +
     (media.type === 'series' ? `&se=${media.season}&ep=${media.episode}` : '') +
     (detailPath ? `&detailPath=${encodeURIComponent(detailPath)}` : '');
-  const referer = `https://fmoviesunblocked.net/spa/videoPlayPage/movies/${detailPath}?id=${subjectId}&type=/movie/detail`;
-  const r = await request(`${H5_API}/wefeed-h5api-bff/subject/${endpoint}?${params}`, {
-    headers: { ...baseHeaders(token), Referer: referer, Origin: 'https://fmoviesunblocked.net' },
+  // The play/download endpoints live on the discovered play domain (get-domain),
+  // not on h5-api — h5-api returns 403 for them. Referer/Origin must match the domain.
+  const referer = `${domain}/spa/videoPlayPage/movies/${detailPath}?id=${subjectId}&type=/movie/detail`;
+  const r = await request(`${domain}/wefeed-h5api-bff/subject/${endpoint}?${params}`, {
+    headers: { ...baseHeaders(token), Referer: referer, Origin: domain, cookie: 'uuid=7f1c2a94-5b3e-4d6f-9a21-0c8e5f4b7d12' },
   });
   if (!r.ok) return { error: r };
   const data = unwrap(r.body);
@@ -157,7 +165,7 @@ function annotate(level, message) {
   }
 }
 
-async function probeSample(media, token) {
+async function probeSample(media, token, domain) {
   const search = await searchSubject(media, token);
   if (search.error) return { verdict: search.error.verdict || 'busqueda-fallida', status: search.error.status, ms: search.error.ms, snippet: search.error.snippet };
   if (!search.subjectId) return { verdict: 'sin-subjectid', status: search.status, matchedTitle: search.matchedTitle };
@@ -171,7 +179,7 @@ async function probeSample(media, token) {
   let verdict = 'api-sin-streams';
   let snippet = null;
   for (const endpoint of ['download', 'play']) {
-    const r = await collectStreams(endpoint, search.subjectId, detailPath, media, token);
+    const r = await collectStreams(endpoint, search.subjectId, detailPath, media, token, domain);
     if (r.error) {
       snippet = r.error.snippet;
       lastStatus = r.error.status;
@@ -215,10 +223,11 @@ async function probeSample(media, token) {
 
 async function main() {
   const { token, error: tokenError } = await fetchToken();
+  const domain = await discoverDomain();
   const lines = [
     '### MovieBox — sondeo en vivo (GitHub Actions)',
     '',
-    `H5 API: \`${H5_API}\` · Token: ${token ? 'obtenido' : `no (${tokenError?.verdict || 'vacío'})`}`,
+    `H5 API: \`${H5_API}\` · Play domain: \`${domain}\` · Token: ${token ? 'obtenido' : `no (${tokenError?.verdict || 'vacío'})`}`,
     '',
     '| Muestra | HTTP | Veredicto | Streams | Resoluciones | Formatos | 4K | Subs | ms |',
     '| --- | ---: | --- | ---: | --- | --- | --- | --- | ---: |',
@@ -227,7 +236,7 @@ async function main() {
   let any4K = false;
 
   for (const media of samples) {
-    const r = await probeSample(media, token);
+    const r = await probeSample(media, token, domain);
     if (r.status === 200 && ['api-ok', 'api-ok-4k', 'api-sin-streams'].includes(r.verdict)) reachable = true;
     if (r.has4K) any4K = true;
 
@@ -236,7 +245,7 @@ async function main() {
     );
     annotate(
       r.has4K ? 'notice' : 'warning',
-      `MovieBox / ${label(media)}: ${r.verdict}, HTTP ${r.status ?? '-'}, ${r.streamCount ?? 0} streams, maxRes=${r.maxRes || 0}, 4K=${r.has4K ? 'yes' : 'no'}`,
+      `MovieBox / ${label(media)}: ${r.verdict}, HTTP ${r.status ?? '-'}, ${r.streamCount ?? 0} streams, maxRes=${r.maxRes || 0}, 4K=${r.has4K ? 'yes' : 'no'}${r.snippet ? ` | ${r.snippet}` : ''}`,
     );
   }
 
