@@ -77,6 +77,28 @@ async function main() {
       log(`embed ref=${trunc(ref)} HTTP ${e.status} ${e.body.length}B final=${trunc(e.finalUrl)} media=${media} :: ${e.body.replace(/\s+/g, ' ').slice(0, 220)}`);
     }
   }
+  // Series structure: thisSerie.seasons[].episodes[].url.slug + episode page videos.
+  const ss = await get(`${BASE}/search?q=Breaking%20Bad`);
+  const slink = (ss.body.match(/\/serie\/\d+\/[a-z0-9-]+/i) || [])[0];
+  if (slink) {
+    const spage = await get(`${BASE}${slink}`);
+    const sdata = nextData(spage.body);
+    const serie = sdata?.props?.pageProps?.thisSerie;
+    const seasons = serie?.seasons || [];
+    log(`SERIE=${slink} seasons=${seasons.length} keys=${Object.keys(serie || {}).slice(0, 10).join(',')}`);
+    const s1 = seasons.find((x) => Number(x.number) === 1) || seasons[0];
+    const ep1 = (s1?.episodes || []).find((e) => Number(e.number) === 1) || (s1?.episodes || [])[0];
+    if (ep1) {
+      log(`EP1 number=${ep1.number} url.slug=${ep1.url?.slug} keys=${Object.keys(ep1).slice(0, 10).join(',')}`);
+      const epSlug = String(ep1.url?.slug || '').replace('seasons', 'temporada').replace('episodes', 'episodio').replace('series/', 'serie/');
+      const epage = await get(`${BASE}/${epSlug.replace(/^\//, '')}`);
+      const edata = nextData(epage.body);
+      const evideos = edata?.props?.pageProps?.episode?.videos;
+      log(`EP page /${epSlug} HTTP ${epage.status} videos=${evideos ? Object.keys(evideos).map((k) => `${k}:${evideos[k]?.length}`).join(',') : 'none'}`);
+    }
+  } else {
+    log(`SERIE sin-link HTTP ${ss.status}`);
+  }
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `### Poseidon chain\n\n${out.join('\n')}\n`);
 }
 await main();
