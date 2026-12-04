@@ -62,7 +62,12 @@ export function getBaseConfig(env = process.env) {
     // HTML, so this HTML scraper resolves nothing. Disabled by default like the
     // other dead sources; opt in with ENABLE_MOVIENERDS=1 or a working mirror.
     enableMovienerds: envBool(env.ENABLE_MOVIENERDS, Boolean(env.MOVIENERDS_BASE_URL)),
-    enableYouplex: envBool(env.ENABLE_YOUPLEX, true),
+    // Youplex's scraper backend (api.youplex.site) sits behind a WAF that returns 403
+    // to datacenter/non-browser clients even with valid HMAC signing + browser headers
+    // (confirmed via the "Youplex en vivo" GitHub Actions probe). It only resolves from
+    // a browser/residential egress, so it is off by default; opt in with ENABLE_YOUPLEX=1
+    // when routing through a working egress (e.g. a residential/HTTPS proxy).
+    enableYouplex: envBool(env.ENABLE_YOUPLEX, false),
     enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, true),
     enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
     enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),

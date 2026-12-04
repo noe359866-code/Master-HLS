@@ -172,7 +172,6 @@ test('getBaseConfig lists 23 direct sources and disables dead/download-only defa
     'enableFanPelis',
     'enableAreaDocumental',
     'enableDocumaniaTV',
-    'enableYouplex',
     'enableCineCalidad',
     'enableLaMovie',
     'enableVideoApp',
@@ -189,6 +188,9 @@ test('getBaseConfig lists 23 direct sources and disables dead/download-only defa
   assert.equal(defaults.enablePelisForte, false);
   // MovieNerds is a client-side SPA whose served HTML carries no player -> dead default.
   assert.equal(defaults.enableMovienerds, false);
+  // Youplex's backend WAF-blocks datacenter clients (verified via GitHub Actions) -> off default.
+  assert.equal(defaults.enableYouplex, false);
+  assert.equal(getBaseConfig({ ENABLE_YOUPLEX: '1' }).enableYouplex, true);
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '1' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ANIMEFLV_BASE_URL: 'https://mirror.example' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '1' }).enablePelisForte, true);
