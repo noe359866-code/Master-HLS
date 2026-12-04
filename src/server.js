@@ -4,7 +4,7 @@ import express from 'express';
 import { getCatalogManifest, parseCatalogExtra, resolveCatalog, resolveTmdbMeta } from './catalog.js';
 import { getBaseConfig, parseStremioId } from './config.js';
 import { renderConfigurePage } from './configure.js';
-import { PLATFORM_TILES, WEB_CSS, renderFooter, renderNav } from './webui.js';
+import { PLATFORM_TILES, WEB_CSS, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
 import { mergeConfig, parseUserConfig } from './userconfig.js';
 import { getProviderMetrics, resolveAllStreams } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
@@ -140,6 +140,12 @@ function renderLandingPage(req, config) {
       </div>
     </section>
 
+    <section id="calidad">
+      <h2>Calidad de video, a la vista</h2>
+      <p class="section-sub">Desde 4K Ultra HD hasta SD para móvil. Cada enlace muestra su resolución, tier y formato con etiquetas claras — en celular, PC y laptop.</p>
+      ${renderQualityShowcase()}
+    </section>
+
     <section id="estrenosSection" hidden>
       <h2>Estrenos</h2>
       <p class="section-sub">Lo último en cines y plataformas, directo de tu catálogo TMDB.</p>
@@ -162,7 +168,7 @@ function renderLandingPage(req, config) {
       </div>
       <div class="card">
         <h2>Etiquetas diseñadas</h2>
-        <p>Sin nombres de proveedores ni hosts. Nombre: <code>🔵 1080p · HLS</code>. Detalle: <code>🇲🇽 Latino · 💾 1.40 GB</code> más el título. Orden por idioma y calidad, con topes por proveedor para no inundar la lista.</p>
+        <p>Sin nombres de proveedores ni hosts, excepto en 4K: muestra su fuente, p. ej. <code>🟣 4K · UHD · HLS · MovieBox</code>. Nombre: <code>🔵 1080p · FHD · HLS</code>. Detalle: <code>🇲🇽 Latino · 💾 ≈ 1.40 GB</code> más el título. <code>~</code> = calidad estimada; <code>≈</code> = peso aproximado. Orden por idioma y calidad, con topes por proveedor para no inundar la lista.</p>
       </div>
     </div>
 

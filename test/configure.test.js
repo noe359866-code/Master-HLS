@@ -81,6 +81,13 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   assert.match(page, /00a8e1/i);
   assert.match(page, /Configuración personal/);
   assert.match(page, /class="nav"/);
+  // Quality showcase: resolution badges + Stremio-style label preview.
+  assert.match(page, /Calidades de video disponibles/);
+  assert.match(page, /class="quality-grid"/);
+  assert.match(page, /q-card q-4k/);
+  assert.match(page, /q-card q-1080/);
+  assert.match(page, /class="stream-preview"/);
+  assert.match(page, /4K · UHD · HLS/);
 
   // 2. Configured manifest: user key enables catalogs, filtered by types+cats.
   const cfg = encodeUserConfig({ tmdb: 'user-key', lang: 'es-ES', region: 'MX', types: ['movie'], cats: ['estrenos', 'accion'], ...legacyPreferences, maxStreams: 4 });
@@ -117,6 +124,8 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   const landing = await (await fetch(`${base}/`)).text();
   assert.match(landing, /href="\/configure"/);
   assert.match(landing, /HLS · MP4 directos/);
+  assert.match(landing, /Calidad de video, a la vista/);
+  assert.match(landing, /class="quality-grid"/);
   assert.doesNotMatch(landing, /P2P|Torrentio|MediaFusion|Comet/i);
 });
 

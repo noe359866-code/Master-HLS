@@ -391,6 +391,17 @@ export function qualityBadge(quality = '') {
   return '⚪';
 }
 
+/** Short marketing tier for a resolution (UHD/QHD/FHD/HD/SD), shown next to it. */
+export function qualityTier(quality = '') {
+  const q = String(quality || '').toUpperCase();
+  if (q === '4K' || q === '2160P') return 'UHD';
+  if (q === '1440P') return 'QHD';
+  if (q === '1080P') return 'FHD';
+  if (q === '720P') return 'HD';
+  if (q === '576P' || q === '480P' || q === '360P' || q === '240P') return 'SD';
+  return ''; // Auto / CAM / non-standard heights carry no marketing tier.
+}
+
 export function toStremioStream(candidate, { titleLabel = '' } = {}) {
   const targetUrl = candidate?.finalUrl || candidate?.url;
   const format = classifyMediaUrl(targetUrl, candidate?.format || candidate?.declaredType);
@@ -407,7 +418,13 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
   // estimate, never a guaranteed quality. Measured resolutions stay clean.
   const estimatedQuality = !measured && quality !== 'Auto' && quality !== 'CAM';
   const qualityLabel = estimatedQuality ? `~${quality}` : quality;
-  const name = `${qualityBadge(quality)} ${qualityLabel} · ${formatTag}`;
+  const tier = qualityTier(quality);
+  // 4K is the one exception to the provider-free design: show its source so the
+  // rare UHD streams are identifiable (e.g. MovieBox). Hosts are never exposed,
+  // and every quality below 4K keeps its provider-free label.
+  const providerName = String(candidate.provider || '').trim();
+  const uhdSource = quality === '4K' && providerName ? ` · ${providerName}` : '';
+  const name = `${qualityBadge(quality)} ${qualityLabel}${tier ? ` · ${tier}` : ''} · ${formatTag}${uhdSource}`;
 
   // Weight: exact for MP4 (Content-Length), approximate for HLS (bitrate x
   // duration) — the latter is prefixed "≈" so the user knows it is an estimate.
