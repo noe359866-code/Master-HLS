@@ -9,7 +9,8 @@ import {
   resolveAllStreams,
 } from '../src/providers/index.js';
 import { clearVerifyCache } from '../src/utils/stream.js';
-import './helpers/hosts.js';
+import { resetMediaHosts } from '../src/utils/allowlist.js';
+import { registerFixtureHosts } from './helpers/hosts.js';
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -107,4 +108,56 @@ test('provider timeout cancels pending work and is reported in diagnostics', asy
 
   const metrics = getProviderMetrics();
   assert.equal(metrics.MovieMaster.timeouts, 1);
+});
+
+test('resolveAllStreams resolves rotating CDN hosts by default and enforces strictMediaHostAllowlist when enabled', async (t) => {
+  clearStreamCache();
+  clearVerifyCache();
+  resetProviderMetrics();
+  resetMediaHosts();
+  t.after(() => registerFixtureHosts());
+
+  const server = http.createServer((req, res) => {
+    if (req.url === '/e/movie/550') {
+      const sources = [
+        {
+          server: 'StreamWish',
+          lang: 'latino',
+          type: 'hls',
+          url: 'https://cdn.strwish.com/hls2/01/550/master.m3u8',
+        },
+        {
+          server: 'Orion',
+          lang: 'latino',
+          type: 'hls',
+          url: 'https://cdn.vidrift.net/relay/550/master.m3u8',
+        },
+      ];
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<script>const sources = ${JSON.stringify(sources)};</script>`);
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  const target = parseStremioId('movie', 'tmdb:550');
+
+  // Default: rotating CDN hosts (like StreamWish/Vimeos/Cuevana3/SpinFlix) are accepted.
+  const defaultRes = await resolveAllStreams(
+    target,
+    onlyMovieMaster(`http://127.0.0.1:${port}`),
+  );
+  assert.equal(defaultRes.streams.length, 2);
+  assert.equal(defaultRes.diagnostics.providers.MovieMaster.found, 2);
+
+  // Opt-in strict mode: only MEDIA_HOST_RULES / MEDIA_HOST_ALLOWLIST hosts pass.
+  const strictRes = await resolveAllStreams(
+    target,
+    onlyMovieMaster(`http://127.0.0.1:${port}`, { strictMediaHostAllowlist: true }),
+  );
+  assert.equal(strictRes.streams.length, 1);
+  assert.equal(strictRes.streams[0].url, 'https://cdn.vidrift.net/relay/550/master.m3u8');
+  assert.equal(strictRes.diagnostics.providers.MovieMaster.rejectedHosts, 1);
 });

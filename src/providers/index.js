@@ -35,16 +35,24 @@ import { resolveYouplexStreams } from './youplex.js';
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
 
 /**
- * Allowlist decision for one extracted candidate: playable format + a host on
- * the media allowlist (see `utils/allowlist.js`). HLS/MP4 pass directly; DASH
- * manifests are accepted here and downgraded to HLS/MP4 during verification.
+ * Allowlist decision for one extracted candidate: playable format (HLS/MP4/DASH)
+ * and, when `strictHosts` is enabled, a host on the media allowlist (see
+ * `utils/allowlist.js`). Rotating CDN hosts used by SpinFlix, Cuevana3,
+ * MovieMaster, Pelis182 and third-party extractors pass format checks without
+ * requiring every dynamic CDN domain to be pre-registered.
  */
-export function allowlistCandidate(candidate, { rules = buildMediaHostRules() } = {}) {
+export function allowlistCandidate(candidate, { rules = buildMediaHostRules(), strictHosts = true } = {}) {
   const fmt = classifyMediaUrl(candidate?.url, candidate?.format);
   if (!fmt) return { ok: false, reason: 'formato' };
   const match = findHostRule(candidate.url, { rules });
-  if (!match) return { ok: false, reason: 'host' };
-  return { ok: true, format: fmt, host: match.host, rule: match.rule, roles: match.roles };
+  if (!match && strictHosts) return { ok: false, reason: 'host' };
+  return {
+    ok: true,
+    format: fmt,
+    host: match?.host || null,
+    rule: match?.rule || null,
+    roles: match?.roles || [],
+  };
 }
 
 export { buildMediaHostRules };
@@ -210,6 +218,7 @@ const PROVIDER_RESOLVERS = [
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {
   const startedAt = Date.now();
   const enabledProviders = PROVIDER_RESOLVERS.filter(([, flag]) => config[flag]);
+  const strictHosts = Boolean(config.strictMediaHostAllowlist);
   const cacheKey = JSON.stringify({
     raw: target.rawId,
     type: target.type,
@@ -218,6 +227,8 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
     v: Boolean(config.verifyStreams),
     ms: config.maxStreams,
     msp: config.maxStreamsPerProvider,
+    sh: strictHosts,
+    mha: strictHosts ? config.mediaHostAllowlist || '' : '',
   });
 
   let cached = !bypassCache ? streamCache.get(cacheKey) : undefined;
@@ -244,13 +255,13 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
       const providerName = tasks[idx].name;
       const rejected = { host: 0, formato: 0 };
       const validOnly = res.streams.filter((s) => {
-        const decision = allowlistCandidate(s, { rules: hostRules });
+        const decision = allowlistCandidate(s, { rules: hostRules, strictHosts });
         if (!decision.ok) {
           rejected[decision.reason] += 1;
           return false;
         }
         s.format = decision.format;
-        s.allowlistedHost = decision.host;
+        if (decision.host) s.allowlistedHost = decision.host;
         return true;
       });
       providerStats[providerName] = {
