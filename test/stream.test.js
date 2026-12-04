@@ -8,6 +8,7 @@ import {
   formatBytes,
   qualityEvidence,
   qualityScore,
+  qualityTier,
   toStremioStream,
   verifyCandidateStream,
 } from '../src/utils/stream.js';
@@ -47,16 +48,34 @@ test('qualityEvidence flags measured vs text-claimed resolutions', () => {
   assert.deepEqual(qualityEvidence({ url: 'x.m3u8', quality: '' }), { quality: 'Auto', measured: false });
 });
 
+test('qualityTier maps resolutions to marketing tiers and labels include them', () => {
+  assert.equal(qualityTier('4K'), 'UHD');
+  assert.equal(qualityTier('2160p'), 'UHD');
+  assert.equal(qualityTier('1440p'), 'QHD');
+  assert.equal(qualityTier('1080p'), 'FHD');
+  assert.equal(qualityTier('720p'), 'HD');
+  assert.equal(qualityTier('576p'), 'SD');
+  assert.equal(qualityTier('480p'), 'SD');
+  assert.equal(qualityTier('360p'), 'SD');
+  assert.equal(qualityTier('Auto'), '');
+  assert.equal(qualityTier('CAM'), '');
+  // Measured 4K HLS reads "4K · UHD · HLS"; a claimed 720p MP4 keeps "~" + tier.
+  const uhd = toStremioStream({ url: 'https://c.test/m.m3u8', format: 'hls', quality: '4K', detectedHeight: 2160, language: 'SUB' });
+  assert.match(uhd.name, /4K · UHD · HLS/);
+  const hd = toStremioStream({ url: 'https://c.test/m.mp4', format: 'mp4', quality: '720p', language: 'CAST' });
+  assert.match(hd.name, /~720p · HD · MP4/);
+});
+
 test('toStremioStream marks estimated quality (~) and estimated weight (≈)', () => {
   // MP4 with only a text-claimed resolution and an exact Content-Length size.
   const mp4 = toStremioStream({ url: 'https://c.test/m.mp4', format: 'mp4', quality: '1080p', language: 'LAT', videoSize: 1_500_000_000 });
-  assert.match(mp4.name, /~1080p · MP4/);
+  assert.match(mp4.name, /~1080p · FHD · MP4/);
   assert.match(mp4.title, /💾 1\.40 GB/);
   assert.ok(!mp4.title.includes('≈'), 'exact MP4 size must not be marked approximate');
 
   // HLS with a measured height (clean quality) and an estimated weight.
   const hls = toStremioStream({ url: 'https://c.test/m.m3u8', format: 'hls', quality: '1080p', detectedHeight: 1080, language: 'LAT', videoSize: 1_400_000_000, videoSizeEstimated: true });
-  assert.match(hls.name, /1080p · HLS/);
+  assert.match(hls.name, /1080p · FHD · HLS/);
   assert.ok(!hls.name.includes('~'), 'measured HLS quality must not carry the estimate marker');
   assert.match(hls.title, /💾 ≈ 1\.30 GB/);
 
@@ -218,7 +237,7 @@ test('toStremioStream exposes videoSize and size label, keeps direct URL + proxy
   );
 
   assert.equal(stream.url, 'https://cdn.example.com/movie.mp4');
-  assert.match(stream.name, /1080p · MP4/);
+  assert.match(stream.name, /1080p · FHD · MP4/);
   assert.match(stream.title, /1\.40 GB/);
   assert.match(stream.title, /Fight Club \(1999\)/);
   assert.match(stream.title, /Latino/);

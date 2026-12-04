@@ -1,7 +1,7 @@
 import { getCatalogOptions } from './catalog.js';
 import { CONFIGURE_CSS } from './configure-ui.js';
 import { CONFIG_LANGS, CONFIG_REGIONS } from './userconfig.js';
-import { WEB_CSS, renderFooter, renderNav } from './webui.js';
+import { WEB_CSS, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
 
 function esc(str) {
   return String(str || '')
@@ -125,6 +125,10 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
             ${limitControl('maxStreamsPerProvider', 'Máximo por fuente', 'Por proveedor de enlaces', playbackDefaults.maxStreamsPerProvider)}
           </div>
           <p class="setup-help">Puedes ver menos enlaces según la disponibilidad.</p>
+          <div class="quality-block">
+            <p class="field">Calidades de video disponibles</p>
+            ${renderQualityShowcase()}
+          </div>
         </section>
 
         <section class="setup-panel" id="catalogos" aria-labelledby="catalog-title">

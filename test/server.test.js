@@ -92,7 +92,7 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   const mp4Stream = streamBody.streams.find((s) => s.name.includes('MP4'));
   assert.ok(hlsStream);
   assert.ok(mp4Stream);
-  assert.match(hlsStream.name, /720p · HLS/);
+  assert.match(hlsStream.name, /720p · HD · HLS/);
   assert.equal(hlsStream.url, `${upstreamBase}/cdn/master.m3u8`);
   assert.equal(mp4Stream.url, `${upstreamBase}/cdn/movie.mp4`);
   assert.equal(hlsStream.behaviorHints.notWebReady, true);

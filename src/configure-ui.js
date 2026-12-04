@@ -65,6 +65,12 @@ export const CONFIGURE_CSS = `
   .setup .limit-stepper input { width: 3.4em; min-height: 32px; padding: 0; border: 0; border-radius: 0; appearance: textfield; background: none; text-align: center; font-variant-numeric: tabular-nums; }
   .limit-stepper input::-webkit-inner-spin-button, .limit-stepper input::-webkit-outer-spin-button { appearance: none; margin: 0; }
   .setup-help { margin: 10px 0 0; color: var(--subtle); }
+  .quality-block { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
+  .quality-block > .field { margin-bottom: 12px; }
+  .setup .preview-row { background: #161416; border-color: #352e32; }
+  .setup .preview-row .pv-name { color: var(--text); }
+  .setup .preview-caption, .setup .preview-legend { color: var(--subtle); }
+  .setup .preview-legend b { color: #ffc0af; }
 
   .setup .check { padding: 9px 10px; min-height: 40px; border: 1px solid #3c3337; background: #201d20; border-radius: 9px; font-size: .85rem; }
   .setup .check:has(input:checked) { border-color: #654746; }

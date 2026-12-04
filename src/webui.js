@@ -130,6 +130,42 @@ export const WEB_CSS = `
   }
   .chip.warn { border-color: rgba(243, 156, 18, 0.5); color: #ffd080; background: rgba(243, 156, 18, 0.08); }
 
+  /* ---- Quality tiers (4K / 2K / 1080p / 720p / 480p / 360p) ---- */
+  .quality-showcase { display: grid; gap: 16px; }
+  .quality-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; }
+  .q-card {
+    position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 3px;
+    padding: 14px 15px; border-radius: 14px; border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04); transition: transform 0.16s ease, border-color 0.16s ease;
+  }
+  .q-card:hover { transform: translateY(-2px); }
+  .q-card .q-dot { font-size: 0.95rem; line-height: 1; }
+  .q-card .q-res { font-size: 1.36rem; font-weight: 800; letter-spacing: -0.03em; color: var(--text); }
+  .q-card .q-tier { font-size: 0.72rem; font-weight: 650; color: var(--muted); letter-spacing: 0.01em; }
+  .q-card.q-4k { background: linear-gradient(140deg, rgba(168, 85, 247, 0.22), rgba(124, 58, 237, 0.05)); border-color: rgba(168, 85, 247, 0.45); }
+  .q-card.q-2k { background: linear-gradient(140deg, rgba(139, 92, 246, 0.2), rgba(109, 40, 217, 0.05)); border-color: rgba(139, 92, 246, 0.42); }
+  .q-card.q-1080 { background: linear-gradient(140deg, rgba(0, 168, 225, 0.22), rgba(0, 119, 182, 0.05)); border-color: rgba(0, 168, 225, 0.45); }
+  .q-card.q-720 { background: linear-gradient(140deg, rgba(34, 197, 94, 0.2), rgba(22, 163, 74, 0.05)); border-color: rgba(34, 197, 94, 0.42); }
+  .q-card.q-480 { background: linear-gradient(140deg, rgba(234, 179, 8, 0.2), rgba(202, 138, 4, 0.05)); border-color: rgba(234, 179, 8, 0.42); }
+  .q-card.q-360 { background: linear-gradient(140deg, rgba(249, 115, 22, 0.2), rgba(234, 88, 12, 0.05)); border-color: rgba(249, 115, 22, 0.42); }
+
+  /* ---- Stremio-style label preview ---- */
+  .stream-preview { display: grid; gap: 8px; }
+  .preview-row {
+    position: relative; display: grid; gap: 3px; padding: 12px 14px 12px 17px;
+    border-radius: 12px; background: rgba(255, 255, 255, 0.045); border: 1px solid var(--border);
+  }
+  .preview-row::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 999px; background: var(--muted); }
+  .preview-row.q-4k::before { background: #a855f7; }
+  .preview-row.q-1080::before { background: #00a8e1; }
+  .preview-row.q-720::before { background: #22c55e; }
+  .preview-row .pv-name { font-weight: 750; font-size: 0.96rem; color: var(--text); letter-spacing: -0.01em; }
+  .preview-row .pv-title { font-size: 0.8rem; color: var(--muted); }
+  .preview-caption { font-size: 0.78rem; color: var(--muted); margin: 2px 0 0; }
+  .preview-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.76rem; color: var(--muted); margin: 2px 0 0; }
+  .preview-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .preview-legend b { color: var(--text); font-weight: 700; }
+
   /* ---- Horizontal rows (Prime Video channels / posters) ---- */
   .row-scroll {
     display: flex; gap: 14px; overflow-x: auto; padding: 4px 2px 10px;
@@ -224,6 +260,9 @@ export const WEB_CSS = `
     .nav-links { gap: 14px; }
     .hero { padding: 56px 18px 40px; }
     .tile { flex-basis: 160px; }
+    .quality-grid { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+    .q-card { padding: 12px; }
+    .q-card .q-res { font-size: 1.16rem; }
   }
 `;
 
@@ -257,6 +296,41 @@ export function renderFooter(version) {
     Fanpelis${version ? ` v${esc(version)}` : ''} · Addon de Stremio · Catálogos y metadatos vía TMDB (datos de plataformas por JustWatch).
     Este producto usa la API de TMDB pero no está avalado ni certificado por TMDB.
   </div></footer>`;
+}
+
+/** Video quality tiers the addon surfaces, with marketing name + badge color. */
+export const QUALITY_TIERS = [
+  { res: '4K', tier: 'UHD', detail: '2160p', emoji: '🟣', cls: 'q-4k' },
+  { res: '2K', tier: 'QHD', detail: '1440p', emoji: '🟣', cls: 'q-2k' },
+  { res: '1080p', tier: 'FHD', detail: 'Full HD', emoji: '🔵', cls: 'q-1080' },
+  { res: '720p', tier: 'HD', detail: 'HD Ready', emoji: '🟢', cls: 'q-720' },
+  { res: '480p', tier: 'SD', detail: 'DVD', emoji: '🟡', cls: 'q-480' },
+  { res: '360p', tier: 'SD', detail: 'Móvil', emoji: '🟠', cls: 'q-360' },
+];
+
+function previewRow(cls, name, title) {
+  return `<div class="preview-row ${cls}"><span class="pv-name">${name}</span><span class="pv-title">${title}</span></div>`;
+}
+
+/**
+ * Quality showcase: a responsive grid of resolution badges plus a Stremio-style
+ * preview of how the redesigned stream labels read. Shared by the landing page
+ * and the configurator so the design stays consistent.
+ */
+export function renderQualityShowcase({ preview = true } = {}) {
+  const cards = QUALITY_TIERS.map(
+    (t) => `<div class="q-card ${t.cls}"><span class="q-dot" aria-hidden="true">${t.emoji}</span><span class="q-res">${t.res}</span><span class="q-tier">${t.tier} · ${t.detail}</span></div>`,
+  ).join('');
+  const previewHtml = preview
+    ? `<div class="stream-preview" role="img" aria-label="Ejemplo de cómo se ven las etiquetas en Stremio">
+        ${previewRow('q-4k', '🟣 4K · UHD · HLS', '📝 Subtitulado · 💾 ≈ 8.2 GB')}
+        ${previewRow('q-1080', '🔵 1080p · FHD · HLS', '🇲🇽 Latino · 💾 ≈ 1.40 GB')}
+        ${previewRow('q-720', '🟢 ~720p · HD · MP4', '🇪🇸 Castellano · 💾 700 MB')}
+      </div>
+      <p class="preview-legend"><span><b>~</b> calidad estimada (según el proveedor)</span><span><b>≈</b> peso aproximado</span></p>
+      <p class="preview-caption">Así se leen en Stremio: calidad + tier + formato arriba; idioma y tamaño abajo. Funciona en celular, PC y laptop.</p>`
+    : '';
+  return `<div class="quality-showcase"><div class="quality-grid">${cards}</div>${previewHtml}</div>`;
 }
 
 /** Prime Video-style channel tiles for the platforms the addon really catalogs. */
