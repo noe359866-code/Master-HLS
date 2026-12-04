@@ -1,0 +1,31 @@
+name: Documentales en vivo
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/documentaries-probe.yml'
+      - 'scripts/probe-documentaries.js'
+      - 'src/providers/documentaries.js'
+      - 'src/utils/embeds.js'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Sondear CiberDocumentales y DocumentalesOnline desde el runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Sondear documentales (búsqueda → ficha → reproductor → verificación)
+        run: node scripts/probe-documentaries.js

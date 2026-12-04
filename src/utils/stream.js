@@ -419,9 +419,9 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
   const estimatedQuality = !measured && quality !== 'Auto' && quality !== 'CAM';
   const qualityLabel = estimatedQuality ? `~${quality}` : quality;
   const tier = qualityTier(quality);
-  // 4K is the one exception to the provider-free design: show its source so the
-  // rare UHD streams are identifiable (e.g. MovieBox). Hosts are never exposed,
-  // and every quality below 4K keeps its provider-free label.
+  // 4K is the one exception to the provider-free design: show its source so any
+  // rare UHD stream is identifiable. Hosts are never exposed, and every quality
+  // below 4K keeps its provider-free label.
   const providerName = String(candidate.provider || '').trim();
   const uhdSource = quality === '4K' && providerName ? ` · ${providerName}` : '';
   const name = `${qualityBadge(quality)} ${qualityLabel}${tier ? ` · ${tier}` : ''} · ${formatTag}${uhdSource}`;

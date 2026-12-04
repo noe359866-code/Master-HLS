@@ -22,31 +22,23 @@ function getPublicBaseUrl(req, config) {
 
 export function buildManifest(config, baseUrl = '') {
   const activeProviders = [
-    config.enableFlixLatam ? 'FlixLatam' : null,
     config.enablePelis182 ? 'Pelis182' : null,
-    config.enableCineHDPlus ? 'CineHDPlus' : null,
     config.enableMovieMaster ? 'MovieMaster' : null,
     config.enableSpinFlix ? 'SpinFlix' : null,
     config.enableCuevana3 ? 'Cuevana3' : null,
-    config.enablePoseidon ? 'PoseidonHD' : null,
     config.enableFanPelis ? 'FanPelis' : null,
     config.enablePelisForte ? 'PelisForte' : null,
-    config.enableAreaDocumental ? 'AreaDocumental' : null,
-    config.enableDocumaniaTV ? 'DocumaniaTV' : null,
     config.enableMovienerds ? 'Movienerds' : null,
     config.enableYouplex ? 'Youplex' : null,
-    config.enableMoviebox ? 'MovieBox' : null,
     config.enableCineCalidad ? 'CineCalidad' : null,
     config.enablePelisJuanita ? 'PelisJuanita' : null,
     config.enableLaMovie ? 'LaMovie' : null,
     config.enableVideoApp ? 'VideoApp' : null,
-    config.enableFrikiSerie ? 'FrikiSeries' : null,
     config.enableAnimeFLV ? 'AnimeFLV' : null,
     config.enableAnimeAV1 ? 'AnimeAV1' : null,
     config.enableHenaojara ? 'Henaojara' : null,
-    config.enableTioAnime ? 'TioAnime' : null,
-    config.enableLatanime ? 'Latanime' : null,
-    config.enablePorygonSubs ? 'PorygonSubs' : null,
+    config.enableCiberDocumentales ? 'CiberDocumentales' : null,
+    config.enableDocumentalesOnline ? 'DocumentalesOnline' : null,
   ].filter(Boolean);
 
   const catalogsEnabled = Boolean(config.enableCatalogs && config.tmdbApiKey);
@@ -168,7 +160,7 @@ function renderLandingPage(req, config) {
       </div>
       <div class="card">
         <h2>Etiquetas diseñadas</h2>
-        <p>Sin nombres de proveedores ni hosts, excepto en 4K: muestra su fuente, p. ej. <code>🟣 4K · UHD · HLS · MovieBox</code>. Nombre: <code>🔵 1080p · FHD · HLS</code>. Detalle: <code>🇲🇽 Latino · 💾 ≈ 1.40 GB</code> más el título. <code>~</code> = calidad estimada; <code>≈</code> = peso aproximado. Orden por idioma y calidad, con topes por proveedor para no inundar la lista.</p>
+        <p>Sin nombres de proveedores ni hosts, excepto en 4K (muestra su fuente): <code>🟣 4K · UHD · HLS</code>. Nombre: <code>🔵 1080p · FHD · HLS</code>. Detalle: <code>🇲🇽 Latino · 💾 ≈ 1.40 GB</code> más el título. <code>~</code> = calidad estimada; <code>≈</code> = peso aproximado. Orden por idioma y calidad, con topes por proveedor para no inundar la lista.</p>
       </div>
     </div>
 
@@ -331,31 +323,23 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       tmdbConfigured: Boolean(baseConfig.tmdbApiKey),
       directStreamsOnly: true,
       providers: {
-        flixlatam: baseConfig.enableFlixLatam,
         pelis182: baseConfig.enablePelis182,
-        cinehdplus: baseConfig.enableCineHDPlus,
         moviemaster: baseConfig.enableMovieMaster,
         spinflix: baseConfig.enableSpinFlix,
         cuevana3: baseConfig.enableCuevana3,
-        poseidon: baseConfig.enablePoseidon,
         fanpelis: baseConfig.enableFanPelis,
         pelisforte: baseConfig.enablePelisForte,
-        areadocumental: baseConfig.enableAreaDocumental,
-        documaniatv: baseConfig.enableDocumaniaTV,
         movienerds: baseConfig.enableMovienerds,
         youplex: baseConfig.enableYouplex,
-        moviebox: baseConfig.enableMoviebox,
         cinecalidad: baseConfig.enableCineCalidad,
         pelisjuanita: baseConfig.enablePelisJuanita,
         lamovie: baseConfig.enableLaMovie,
         videoapp: baseConfig.enableVideoApp,
-        frikiserie: baseConfig.enableFrikiSerie,
         animeflv: baseConfig.enableAnimeFLV,
         animeav1: baseConfig.enableAnimeAV1,
         henaojara: baseConfig.enableHenaojara,
-        tioanime: baseConfig.enableTioAnime,
-        latanime: baseConfig.enableLatanime,
-        porygonsubs: baseConfig.enablePorygonSubs,
+        ciberdocumentales: baseConfig.enableCiberDocumentales,
+        documentalesonline: baseConfig.enableDocumentalesOnline,
       },
       limits: {
         maxStreams: baseConfig.maxStreams,

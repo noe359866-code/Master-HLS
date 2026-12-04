@@ -4,13 +4,6 @@ import http from 'node:http';
 import test from 'node:test';
 import { parseStremioId } from '../src/config.js';
 import {
-  extractCineHDEpisodeUrl,
-  parseCineHDQuickSearch,
-  parseCineHDServers,
-  resolveCineHDIntermediary,
-  resolveCineHDPlusStreams,
-} from '../src/providers/cinehdplus.js';
-import {
   decodeHtmlEntities,
   extractCuevanaServerName,
   extractJsRedirectFromHtml,
@@ -20,13 +13,6 @@ import {
   pickCuevanaPost,
   resolveCuevana3Streams,
 } from '../src/providers/cuevana3.js';
-import {
-  extractFlixLatamEpisodeUrl,
-  extractFlixLatamPlayerIframes,
-  normalizeFlixLatamPlayerUrl,
-  parseFlixLatamSearch,
-  resolveFlixLatamStreams,
-} from '../src/providers/flixlatam.js';
 import {
   extractFromMovieMasterPlayerText,
   parseMovieMasterSearch,
@@ -38,7 +24,6 @@ import {
   pickSpinFlixCandidates,
   resolveSpinFlixStreams,
 } from '../src/providers/spinflix.js';
-import { rot13 } from '../src/utils/crypto.js';
 
 test('parseStremioId handles IMDb, TMDB, and rejects unsupported prefixes', () => {
   assert.deepEqual(parseStremioId('movie', 'tt0137523.json'), {
@@ -172,140 +157,6 @@ test('resolvePelis182Streams extracts HLS stream from mock Pelis182 + embed serv
   assert.equal(streams[0].provider, 'Pelis182');
   assert.equal(streams[0].format, 'hls');
   assert.equal(streams[0].url, 'https://cdn.9bg.net/fight/video.m3u8');
-});
-
-test('resolveFlixLatamStreams resolves Embed69 dot-base64 link to MP4', async (t) => {
-  let baseUrl = '';
-  const server = http.createServer((req, res) => {
-    if (req.url === '/vidurl/tt0137523/') {
-      const payload = Buffer.from(JSON.stringify({ link: `${baseUrl}/embed/mix1` })).toString('base64url');
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`
-        <script>
-          const dataLink = [{"video_language":"LAT","sortedEmbeds":[{"servername":"mixdrop","link":"a.${payload}.c"}]}];
-        </script>
-      `);
-      return;
-    }
-    if (req.url === '/embed/mix1') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<script>var MDCore = {}; MDCore.wurl = "https://cdn.mixdrop.example/movie.mp4";</script>`);
-      return;
-    }
-    res.writeHead(404).end();
-  });
-
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
-  baseUrl = `http://127.0.0.1:${server.address().port}`;
-
-  const streams = await resolveFlixLatamStreams(
-    { type: 'movie', imdbId: 'tt0137523', titles: ['Fight Club'] },
-    { flixlatamBaseUrl: baseUrl, providerTimeoutMs: 5000 },
-  );
-
-  assert.equal(streams.length, 1);
-  assert.equal(streams[0].provider, 'FlixLatam');
-  assert.equal(streams[0].format, 'mp4');
-  assert.equal(streams[0].url, 'https://cdn.mixdrop.example/movie.mp4');
-});
-
-test('CineHDPlus parsers handle quick-search JSON, episodes, and server tabs', () => {
-  const quick = parseCineHDQuickSearch(
-    [
-      {
-        id: 1,
-        title: 'El Club de la Pelea',
-        permalink: '/pelicula-123/el-club-de-la-pelea/',
-        type: 'pelicula',
-        meta: { date: '1999-10-15', imdb: 'tt0137523' },
-      },
-    ],
-    'https://cinehdplus.org',
-  );
-  assert.equal(quick.length, 1);
-  assert.equal(quick[0].imdbId, 'tt0137523');
-  assert.equal(quick[0].year, 1999);
-  assert.equal(quick[0].permalink, 'https://cinehdplus.org/pelicula-123/el-club-de-la-pelea/');
-
-  const seriesHtml = `
-    <div class="season-pane" id="season-content-2">
-      <a href="/episodio-breaking-bad-2x03/">Episodio 3</a>
-      <a href="/episodio-breaking-bad-2x04/">Episodio 4</a>
-    </div>
-  `;
-  assert.equal(
-    extractCineHDEpisodeUrl(seriesHtml, 2, 4, 'https://cinehdplus.org'),
-    'https://cinehdplus.org/episodio-breaking-bad-2x04/',
-  );
-
-  const epHtml = `
-    <button class="player-tab" data-type="server" data-url="//api.cinehdplus.org/ir/player.php?h=abc" data-domain="voe.sx" data-lang="Latino" data-quality="1080p">VOE</button>
-    <button class="player-tab" data-type="server" data-url="https://mega.nz/file/ignored" data-domain="mega.nz" data-lang="Latino">Mega</button>
-  `;
-  const servers = parseCineHDServers(epHtml, 'https://cinehdplus.org');
-  assert.equal(servers.length, 1);
-  assert.equal(servers[0].url, 'https://api.cinehdplus.org/ir/player.php?h=abc');
-  assert.equal(servers[0].language.code, 'LAT');
-  assert.equal(servers[0].quality, '1080p');
-});
-
-test('resolveCineHDIntermediary decodes vid payload and resolveCineHDPlusStreams resolves HLS', async (t) => {
-  let baseUrl = '';
-  const server = http.createServer((req, res) => {
-    if (req.url.startsWith('/wp-json/api_v1/buscar/')) {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify([
-          {
-            title: 'Fight Club',
-            permalink: `${baseUrl}/pelicula-550/fight-club/`,
-            meta: { date: '1999', imdb: 'tt0137523' },
-          },
-        ]),
-      );
-      return;
-    }
-    if (req.url === '/pelicula-550/fight-club/') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`
-        <script type="application/ld+json">{"sameAs":"https://www.imdb.com/title/tt0137523/"}</script>
-        <button class="player-tab" data-type="server" data-url="${baseUrl}/ir/player.php?h=xyz" data-domain="mixdrop.top" data-lang="Latino" data-quality="720p">Mixdrop</button>
-      `);
-      return;
-    }
-    if (req.url.startsWith('/ir/goto.php') || req.url.startsWith('/ir/player.php')) {
-      const vid = Buffer.from(rot13(`${baseUrl}/ext/mixdrop/abc`), 'utf8').toString('base64');
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<form><input type="hidden" name="vid" value="${vid}" /></form>`);
-      return;
-    }
-    if (req.url === '/ext/mixdrop/abc') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<script>var hls = "https://cdn.cinehd.example/fight/720p.m3u8";</script>`);
-      return;
-    }
-    res.writeHead(404).end();
-  });
-
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
-  baseUrl = `http://127.0.0.1:${server.address().port}`;
-
-  const decodedDirect = await resolveCineHDIntermediary(`${baseUrl}/ir/player.php?h=xyz`, {
-    referer: `${baseUrl}/`,
-    timeoutMs: 3000,
-  });
-  assert.equal(decodedDirect, `${baseUrl}/ext/mixdrop/abc`);
-
-  const streams = await resolveCineHDPlusStreams(
-    { type: 'movie', imdbId: 'tt0137523', title: 'Fight Club', year: 1999 },
-    { cinehdBaseUrl: baseUrl, providerTimeoutMs: 5000 },
-  );
-  assert.equal(streams.length, 1);
-  assert.equal(streams[0].provider, 'CineHDPlus');
-  assert.equal(streams[0].format, 'hls');
-  assert.equal(streams[0].url, 'https://cdn.cinehd.example/fight/720p.m3u8');
 });
 
 test('MovieMaster resolves official iframe player API and catalog search fallback', async (t) => {
@@ -562,39 +413,6 @@ async function withFixture(t, handler) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-test('FlixLatam title fallback follows the link for the exact season and episode', async (t) => {
-  const requests = [];
-  let playerReferer;
-  const base = await withFixture(t, (req, res) => {
-    const { pathname } = new URL(req.url, 'http://fixture.test');
-    requests.push(pathname);
-    if (pathname === '/') {
-      return res.writeHead(302, { Location: '/buscar/' }).end();
-    }
-    if (pathname === '/buscar/') {
-      return res.end('<a href="../serie/serie-de-prueba/">\n<img alt="Serie de prueba">\n</a>');
-    }
-    if (pathname === '/serie/serie-de-prueba/temporada/2/capitulo/1') {
-      return res.end(`<a href="/vidurl/tt0199999-1x01/">Otra temporada</a>
-        <a href="/vidurl/tt0199999-2x10/">Otro episodio</a>
-        <a href="/vidurl/tt0199999/">Ficha</a>
-        <iframe src="/vidurl/tt0199999-2x01/"></iframe>`);
-    }
-    if (pathname === '/vidurl/tt0199999-2x01/') {
-      playerReferer = req.headers.referer;
-      return res.end('<video src="https://cdn.fixture.test/s02e01.mp4"></video>');
-    }
-    res.writeHead(404).end();
-  });
-  const streams = await resolveFlixLatamStreams(
-    { type: 'series', title: 'Serie de prueba', season: 2, episode: 1 },
-    { flixlatamBaseUrl: `${base}/`, providerTimeoutMs: 5000 },
-  );
-  assert.deepEqual(streams.map((stream) => stream.url), ['https://cdn.fixture.test/s02e01.mp4']);
-  assert.deepEqual(requests, ['/search', '/', '/buscar/', '/serie/serie-de-prueba/temporada/2/capitulo/1', '/vidurl/tt0199999-2x01/']);
-  assert.equal(playerReferer, `${base}/serie/serie-de-prueba/temporada/2/capitulo/1`);
-});
-
 test('Cuevana3 only rejects explicit conflicting episode hints on the episode player', async (t) => {
   const base = await withFixture(t, (req, res) => {
     const { pathname, searchParams } = new URL(req.url, 'http://fixture.test');
@@ -658,107 +476,7 @@ test('SpinFlix does not return blocked URLs through either fallback', async (t) 
   assert.equal(fallbackHits, 1);
 });
 
-test('FlixLatam solves Anubis challenge, decrypts LINK_CHALLENGE+LINK_SALT and matches /search?s= anime/hash slugs', async (t) => {
-  const linkChallenge = 'flx_chal';
-  const linkSalt = 'flx_salt';
-  const aesKey = crypto.createHash('sha256').update(`${linkChallenge}${linkSalt}`, 'utf8').digest();
-
-  let base = '';
-  let passedAnubis = false;
-  base = await withFixture(t, (req, res) => {
-    const u = new URL(req.url, base || 'http://127.0.0.1');
-
-    if (u.pathname === '/.within.website/x/cmd/anubis/api/pass-challenge') {
-      passedAnubis = true;
-      res.writeHead(302, {
-        'Set-Cookie': 'within.website-x-cmd-anubis-auth=ok_token; Path=/',
-        Location: u.searchParams.get('redir') || '/',
-      });
-      return res.end();
-    }
-
-    if (u.pathname === '/vidurl/tt9419884/') {
-      const cookie = String(req.headers.cookie || '');
-      if (!cookie.includes('within.website-x-cmd-anubis-auth=ok_token')) {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        return res.end(
-          `<script id="anubis_challenge">{"challenge":{"id":"anb1","randomData":"flixseed","difficulty":1}}</script>`,
-        );
-      }
-      const iv = crypto.randomBytes(16);
-      const cipher = crypto.createCipheriv('aes-256-cbc', aesKey, iv);
-      const enc = Buffer.concat([iv, cipher.update(`${base}/mivalyo/embed/str`, 'utf8'), cipher.final()]).toString('base64');
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`
-        <script>
-          const LINK_CHALLENGE = '${linkChallenge}';
-          const LINK_SALT = '${linkSalt}';
-          let dataLink = [{"video_language":"LAT","sortedEmbeds":[{"servername":"vidhide","link":"${enc}"}]}];
-        </script>
-      `);
-    }
-
-    if (u.pathname === '/mivalyo/embed/str') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`<script>var links = {"hls4":"${base}/cdn/drstrange.m3u8"};</script>`);
-    }
-
-    if (u.pathname === '/search' && u.searchParams.get('s') === 'Charlotte') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`
-        <article class="item">
-          <div class="poster"><a href="${base}/anime/charlotte-lpTgwO#s1-e1"><img alt="Ver Charlotte online"></a></div>
-          <div class="data"><h2><a href="${base}/anime/charlotte-lpTgwO#s1-e1">Charlotte</a></h2><span>2015</span></div>
-        </article>
-      `);
-    }
-
-    if (u.pathname === '/anime/charlotte-lpTgwO/temporada/1/capitulo/2') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`<iframe src="${base}/vidurl/tt4742882-1x02/"></iframe>`);
-    }
-
-    if (u.pathname === '/vidurl/tt4742882-1x02/') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`<video src="${base}/cdn/charlotte-1x02.mp4"></video>`);
-    }
-
-    res.writeHead(404).end();
-  });
-
-  assert.equal(
-    normalizeFlixLatamPlayerUrl('https://xupalace.org/embed.php?customid=tt1234567-1x01', base),
-    'https://embed69.org/f/tt1234567-1x01/',
-  );
-  const parsed = parseFlixLatamSearch(
-    `<article class="item"><h2><a href="${base}/anime/charlotte-lpTgwO#s1-e1">Charlotte</a></h2><span>2015</span></article>`,
-    base,
-    'series',
-  );
-  assert.equal(parsed.length, 1);
-  assert.equal(parsed[0].url, `${base}/anime/charlotte-lpTgwO`);
-  assert.equal(parsed[0].year, 2015);
-
-  // 1. Movie via /vidurl/tt9419884/ protected by Anubis + LINK_CHALLENGE/LINK_SALT
-  const movieStreams = await resolveFlixLatamStreams(
-    { type: 'movie', imdbId: 'tt9419884', title: 'Doctor Strange en el multiverso de la locura', year: 2022 },
-    { flixlatamBaseUrl: base, providerTimeoutMs: 6000 },
-  );
-  assert.equal(passedAnubis, true);
-  assert.equal(movieStreams.length, 1);
-  assert.equal(movieStreams[0].url, `${base}/cdn/drstrange.m3u8`);
-  assert.equal(movieStreams[0].host, 'VidHide');
-
-  // 2. Anime/series fallback via /search?s=Charlotte -> /anime/charlotte-lpTgwO/temporada/1/capitulo/2
-  const animeStreams = await resolveFlixLatamStreams(
-    { type: 'series', title: 'Charlotte', year: 2015, season: 1, episode: 2 },
-    { flixlatamBaseUrl: base, providerTimeoutMs: 6000 },
-  );
-  assert.equal(animeStreams.length, 1);
-  assert.equal(animeStreams[0].url, `${base}/cdn/charlotte-1x02.mp4`);
-});
-
-test('Pelis182 matches "- Todas las Temporadas", CineHDPlus follows 302 bridge blogs, and Cuevana3 resolves inline player.php', async (t) => {
+test('Pelis182 matches "- Todas las Temporadas" and Cuevana3 resolves inline player.php', async (t) => {
   // 1. Pelis182 complete-series suffix ("Breaking Bad - Todas las Temporadas")
   const p182Cards = parseCatalogCards(
     `<section class="catalog-shell">
@@ -791,17 +509,6 @@ test('Pelis182 matches "- Todas las Temporadas", CineHDPlus follows 302 bridge b
     if (u.pathname === '/paulinito/bb-2x03') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(`<script>sources: [{"file":"https://cdn.9bg.net/bb/2x03.m3u8","type":"application/x-mpegURL"}]</script>`);
-    }
-
-    // CineHDPlus 302 -> non-embed bridge blog article -> vid payload -> real embed
-    if (u.pathname === '/ir/goto.php') {
-      res.writeHead(302, { Location: `${base}/que-es-una-hipoteca/` });
-      return res.end();
-    }
-    if (u.pathname === '/que-es-una-hipoteca/') {
-      const vid = Buffer.from(rot13(`${base}/voe/e/realvid`), 'utf8').toString('base64');
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`<form><input type="hidden" name="vid" value="${vid}"></form>`);
     }
 
     // Cuevana3 inline player.php (no child <iframe>) + original_title match
@@ -848,154 +555,12 @@ test('Pelis182 matches "- Todas las Temporadas", CineHDPlus follows 302 bridge b
   assert.equal(bbStreams.length, 1);
   assert.equal(bbStreams[0].url, 'https://cdn.9bg.net/bb/2x03.m3u8');
 
-  const bridged = await resolveCineHDIntermediary(`${base}/ir/goto.php?h=abc`, {
-    referer: `${base}/pelicula-1/test/`,
-    timeoutMs: 3000,
-  });
-  assert.equal(bridged, `${base}/voe/e/realvid`);
-
   const cuevanaInline = await resolveCuevana3Streams(
     { type: 'movie', title: 'Interstellar', year: 2014 },
     { cuevana3BaseUrl: base, providerTimeoutMs: 5000 },
   );
   assert.equal(cuevanaInline.length, 1);
   assert.equal(cuevanaInline[0].url, 'https://cdn.cuevana.example/interstellar/master.m3u8');
-});
-
-test('FlixLatam supports div.pframe Moe/.ODDIV players, direct child iframes, /series/ prefix, and DooPlay #seasons episode links', async (t) => {
-  let base = '';
-  base = await withFixture(t, (req, res) => {
-    const u = new URL(req.url, base || 'http://127.0.0.1');
-
-    // Search returns /series/ prefix
-    if (u.pathname === '/search' && u.searchParams.get('s') === 'Serie Moe') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`
-        <div class="result-item">
-          <article>
-            <div class="title"><a href="${base}/series/serie-moe">Serie Moe</a></div>
-            <span class="year">2024</span>
-          </article>
-        </div>
-      `);
-    }
-
-    // /temporada/1/capitulo/3 returns 404 -> triggers DooPlay #seasons .se-c fallback on /series/serie-moe
-    if (u.pathname === '/series/serie-moe') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`
-        <div id="seasons">
-          <div class="se-c">
-            <div class="se-q"><span class="se-t">1</span></div>
-            <div class="se-a">
-              <ul class="episodios">
-                <li>
-                  <div class="numerando">1 - 1</div>
-                  <div class="episodiotitle"><a href="${base}/series/serie-moe#s1-e1">Ep 1 anchor</a></div>
-                </li>
-                <li>
-                  <div class="numerando">1 - 3</div>
-                  <div class="episodiotitle"><a href="${base}/episodio/serie-moe-1x3">Ep 3 custom</a></div>
-                </li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      `);
-    }
-
-    // Custom episode page has two div.pframe iframes:
-    //  1) Primary /vidurl/ fails (500)
-    //  2) Secondary Moe player uses .ODDIV + go_to_playerVast (vox VOE alias)
-    //  3) Tertiary wrapper uses a direct child <iframe> (StreamWish)
-    if (u.pathname === '/episodio/serie-moe-1x3') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`
-        <iframe src="https://www.youtube.com/embed/trailer123"></iframe>
-        <div class="pframe"><iframe src="${base}/vidurl/tt7654321-1x03/"></iframe></div>
-        <div class="pframe"><iframe data-src="${base}/moe-player/1x03"></iframe></div>
-        <div class="pframe"><iframe src="${base}/direct-wrapper/1x03"></iframe></div>
-      `);
-    }
-
-    if (u.pathname === '/vidurl/tt7654321-1x03/') {
-      res.writeHead(500).end('upstream error');
-      return;
-    }
-
-    if (u.pathname === '/moe-player/1x03') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`
-        <div class="ODDIV">
-          <div class="OD_1">
-            <li onclick="go_to_playerVast('/vox-host/e/ep103', 1)"><span>vox</span></li>
-            <li onclick="go_to_playerVast('https://1fichier.com/?skip', 1)"><span>1fichier</span></li>
-          </div>
-        </div>
-      `);
-    }
-
-    if (u.pathname === '/vox-host/e/ep103') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`<script>var sources = { "hls": "https://cdn.vox.example/moe/1x03.m3u8" };</script>`);
-    }
-
-    if (u.pathname === '/direct-wrapper/1x03') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`<iframe src="${base}/streamwish/e/sw103"></iframe>`);
-    }
-
-    if (u.pathname === '/streamwish/e/sw103') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`<script>jwplayer("v").setup({sources:[{file:"https://cdn.sw.example/moe/1x03-sw.m3u8"}]});</script>`);
-    }
-
-    res.writeHead(404).end();
-  });
-
-  // Unit checks for player iframe extraction & DooPlay episode URL extraction
-  const iframes = extractFlixLatamPlayerIframes(
-    `<iframe src="https://www.youtube.com/embed/abc"></iframe>
-     <div class="pframe"><iframe src="/moe-player/1x03"></iframe></div>
-     <div id="single_relacionados"><iframe src="/vidurl/tt0000001/"></iframe></div>`,
-    `${base}/episodio/serie-moe-1x3`,
-  );
-  assert.deepEqual(iframes, [`${base}/moe-player/1x03`]);
-
-  const seriesHtml = `
-    <div id="seasons"><div class="se-c">
-      <div class="se-q"><span class="se-t">1</span></div>
-      <div class="se-a"><ul class="episodios">
-        <li><div class="numerando">1 - 1</div><div class="episodiotitle"><a href="${base}/series/serie-moe#s1-e1">Anchor</a></div></li>
-        <li><div class="numerando">1 - 3</div><div class="episodiotitle"><a href="${base}/episodio/serie-moe-1x3">Real</a></div></li>
-      </ul></div>
-    </div></div>`;
-  assert.equal(extractFlixLatamEpisodeUrl(seriesHtml, `${base}/series/serie-moe`, 1, 1), null);
-  assert.equal(
-    extractFlixLatamEpisodeUrl(seriesHtml, `${base}/series/serie-moe`, 1, 3),
-    `${base}/episodio/serie-moe-1x3`,
-  );
-
-  const parsedSeries = parseFlixLatamSearch(
-    `<article class="item"><div class="title"><a href="${base}/series/serie-moe">Serie Moe</a></div><span>2024</span></article>`,
-    base,
-    'series',
-  );
-  assert.equal(parsedSeries.length, 1);
-  assert.equal(parsedSeries[0].url, `${base}/series/serie-moe`);
-
-  // End-to-end resolution
-  const streams = await resolveFlixLatamStreams(
-    { type: 'series', title: 'Serie Moe', year: 2024, season: 1, episode: 3 },
-    { flixlatamBaseUrl: base, providerTimeoutMs: 6000 },
-  );
-  assert.deepEqual(
-    streams.map((s) => ({ url: s.url, host: s.host })),
-    [
-      { url: 'https://cdn.vox.example/moe/1x03.m3u8', host: 'VOE' },
-      { url: 'https://cdn.sw.example/moe/1x03-sw.m3u8', host: 'StreamWish' },
-    ],
-  );
 });
 
 test('Cuevana3 handles ?server= host labels, 0-placeholder episode hints, mysync JS redirects, and WP/Ryusaki HTML fallback', async (t) => {

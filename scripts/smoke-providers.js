@@ -5,7 +5,6 @@ import { getBaseConfig } from '../src/config.js';
 import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
 import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
-import { resolveFrikiSerieStreams } from '../src/providers/frikiserie.js';
 import { resolveVideoAppStreams } from '../src/providers/videoapp.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
@@ -14,12 +13,6 @@ const samples = [
   { type: 'movie', title: 'Interstellar', titles: ['Interestelar'], year: 2014, tmdbId: 157336 },
   { type: 'movie', title: 'Inception', titles: ['El origen'], year: 2010, tmdbId: 27205 },
   { type: 'series', title: 'Breaking Bad', year: 2008, tmdbId: 1396, season: 1, episode: 1 },
-];
-
-const frikiSamples = [
-  { type: 'series', title: 'Initial D', year: 1998, season: 1, episode: 2 },
-  { type: 'series', title: 'Initial D', year: 1998, season: 1, episode: 10 },
-  { type: 'series', title: 'Patlabor', year: 1989, season: 1, episode: 1 },
 ];
 
 function transportError(response) {
@@ -127,10 +120,8 @@ async function main() {
     ['PelisJuanita', resolvePelisJuanitaStreams],
     ['LaMovie', resolveLaMovieStreams],
     ['VideoApp', resolveVideoAppStreams],
-    ['FrikiSeries', resolveFrikiSerieStreams, frikiSamples],
   ];
-  const selection = process.argv.includes('--frikiserie') ? providers.slice(-1)
-    : process.argv.includes('--general') ? providers.slice(0, -1) : providers;
+  const selection = providers;
   const runs = await Promise.all(selection.map(async ([provider, resolver, titles = samples]) => {
     const results = [];
     for (const media of titles) {
@@ -147,7 +138,7 @@ async function main() {
   }
   // Require a media verification for each content type supported by the provider.
   const failed = runs.filter((run) => {
-    const expectedTypes = ({ CineCalidad: ['movie'], FrikiSeries: ['series'] })[run[0].provider] || ['movie', 'series'];
+    const expectedTypes = ({ CineCalidad: ['movie'] })[run[0].provider] || ['movie', 'series'];
     return !expectedTypes.every((type) => run.some((item) => item.media.type === type && item.verified > 0));
   });
   if (failed.length) {

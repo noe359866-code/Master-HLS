@@ -28,7 +28,6 @@ const candidates = [
   ['pelispedia', 'https://pelispedia.tv/'],
   ['miradetodo', 'https://miradetodo.net/'],
   ['hackstore', 'https://hackstore.net/'],
-  ['poseidonhd2', 'https://poseidonhd2.co/'],
   ['pelisflix', 'https://pelisflix2.foo/'],
   ['pelis24', 'https://pelis24.to/'],
   ['pelismx', 'https://pelismx.net/'],
