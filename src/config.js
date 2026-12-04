@@ -62,6 +62,7 @@ export function getBaseConfig(env = process.env) {
     // HTML, so this HTML scraper resolves nothing. Disabled by default like the
     // other dead sources; opt in with ENABLE_MOVIENERDS=1 or a working mirror.
     enableMovienerds: envBool(env.ENABLE_MOVIENERDS, Boolean(env.MOVIENERDS_BASE_URL)),
+    enableYouplex: envBool(env.ENABLE_YOUPLEX, true),
     enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, true),
     enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
     enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),
@@ -87,6 +88,9 @@ export function getBaseConfig(env = process.env) {
     areadocumentalBaseUrl: normalizeOrigin(env.AREADOCUMENTAL_BASE_URL, 'https://www.area-documental.com'),
     documaniatvBaseUrl: normalizeOrigin(env.DOCUMANIATV_BASE_URL, 'https://www.documaniatv.com'),
     movienerdsBaseUrl: normalizeOrigin(env.MOVIENERDS_BASE_URL, 'https://movienerds.site'),
+    youplexBaseUrl: normalizeOrigin(env.YOUPLEX_BASE_URL, 'https://www.youplex.site'),
+    youplexApiUrl: normalizeOrigin(env.YOUPLEX_API_URL, 'https://api.youplex.site'),
+    youplexScraperSecret: String(env.YOUPLEX_SCRAPER_SECRET || '').trim(),
     cinecalidadBaseUrl: normalizeOrigin(env.CINECALIDAD_BASE_URL, 'https://www.cinecalidad.am'),
     cinecalidadApiUrl: normalizeOrigin(env.CINECALIDAD_API_URL, ''),
     pelisjuanitaBaseUrl: normalizeOrigin(env.PELISJUANITA_BASE_URL, 'https://pelisjuanita.org'),

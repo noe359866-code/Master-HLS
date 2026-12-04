@@ -31,6 +31,7 @@ import { resolveCineCalidadStreams } from './spanish-catalogs.js';
 import { resolveSpinFlixStreams } from './spinflix.js';
 import { resolveTioAnimeStreams } from './tioanime.js';
 import { resolveVideoAppStreams } from './videoapp.js';
+import { resolveYouplexStreams } from './youplex.js';
 
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
 
@@ -179,6 +180,7 @@ const PROVIDER_RESOLVERS = [
   ['AreaDocumental', 'enableAreaDocumental', resolveAreaDocumentalStreams],
   ['DocumaniaTV', 'enableDocumaniaTV', resolveDocumaniaTVStreams],
   ['Movienerds', 'enableMovienerds', resolveMovienerdsStreams],
+  ['Youplex', 'enableYouplex', resolveYouplexStreams],
   ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
   ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
