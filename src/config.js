@@ -68,6 +68,11 @@ export function getBaseConfig(env = process.env) {
     // a browser/residential egress, so it is off by default; opt in with ENABLE_YOUPLEX=1
     // when routing through a working egress (e.g. a residential/HTTPS proxy).
     enableYouplex: envBool(env.ENABLE_YOUPLEX, false),
+    // MovieBox (moviebox.ph / aoneroom) exposes mobile-app JSON APIs with no browser
+    // WAF and resolves from datacenter hosts: the "MovieBox en vivo" GitHub Actions
+    // probe pulled 2160p (4K) MP4 + original audio + multi-language subs from a runner.
+    // On by default as the working 4K-capable source (YouPlex's WAF-blocked replacement).
+    enableMoviebox: envBool(env.ENABLE_MOVIEBOX, true),
     enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, true),
     enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
     enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),
@@ -96,6 +101,8 @@ export function getBaseConfig(env = process.env) {
     youplexBaseUrl: normalizeOrigin(env.YOUPLEX_BASE_URL, 'https://www.youplex.site'),
     youplexApiUrl: normalizeOrigin(env.YOUPLEX_API_URL, 'https://api.youplex.site'),
     youplexScraperSecret: String(env.YOUPLEX_SCRAPER_SECRET || '').trim(),
+    movieboxH5ApiUrl: normalizeOrigin(env.MOVIEBOX_H5_API_URL, 'https://h5-api.aoneroom.com'),
+    movieboxDetailApiUrl: normalizeOrigin(env.MOVIEBOX_DETAIL_API_URL, 'https://h5.aoneroom.com'),
     cinecalidadBaseUrl: normalizeOrigin(env.CINECALIDAD_BASE_URL, 'https://www.cinecalidad.am'),
     cinecalidadApiUrl: normalizeOrigin(env.CINECALIDAD_API_URL, ''),
     pelisjuanitaBaseUrl: normalizeOrigin(env.PELISJUANITA_BASE_URL, 'https://pelisjuanita.org'),

@@ -12,6 +12,7 @@
 // Reports bounded diagnostics only (status, resolutions, formats, counts, hosts) —
 // never full stream URLs, cookies, or tokens.
 import { appendFile } from 'node:fs/promises';
+import { clearMovieboxCache, resolveMovieboxStreams } from '../src/providers/moviebox.js';
 
 const H5_API = process.env.MOVIEBOX_H5_API || 'https://h5-api.aoneroom.com';
 const UA =
@@ -240,12 +241,31 @@ async function main() {
     if (r.status === 200 && ['api-ok', 'api-ok-4k', 'api-sin-streams'].includes(r.verdict)) reachable = true;
     if (r.has4K) any4K = true;
 
+    // End-to-end check: run the actual integrated provider (not just the raw API) to
+    // confirm it surfaces the same 4K/SUB streams the addon would emit.
+    let resolved = [];
+    if (r.streamCount > 0) {
+      try {
+        clearMovieboxCache();
+        resolved = await resolveMovieboxStreams(
+          { type: media.type, title: media.title, year: media.year, season: media.season, episode: media.episode },
+          { movieboxH5ApiUrl: H5_API, providerTimeoutMs: 25_000 },
+        );
+      } catch {
+        resolved = [];
+      }
+    }
+    const resolved4K = resolved.filter((s) => s.quality === '4K').length;
+
     lines.push(
       `| ${label(media)}${r.matchedTitle ? ` → ${r.matchedTitle}` : ''} | ${r.status ?? '-'} | ${r.verdict}${r.snippet ? ` (${r.snippet})` : ''} | ${r.streamCount ?? 0} | ${(r.resolutions || []).join(', ') || '-'} | ${(r.formats || []).join(', ') || '-'} | ${r.has4K ? '✅' : '—'} | ${(r.subtitleLangs || []).join(', ') || '-'} | ${r.ms ?? '-'} |`,
     );
+    if (resolved.length) {
+      lines.push(`| ↳ provider real | | ${resolved.length} streams | | ${resolved.map((s) => s.quality).join(', ')} | | ${resolved4K ? '✅' : '—'} | | |`);
+    }
     annotate(
       r.has4K ? 'notice' : 'warning',
-      `MovieBox / ${label(media)}: ${r.verdict}, HTTP ${r.status ?? '-'}, ${r.streamCount ?? 0} streams, maxRes=${r.maxRes || 0}, 4K=${r.has4K ? 'yes' : 'no'}${r.snippet ? ` | ${r.snippet}` : ''}`,
+      `MovieBox / ${label(media)}: ${r.verdict}, HTTP ${r.status ?? '-'}, ${r.streamCount ?? 0} streams, maxRes=${r.maxRes || 0}, 4K=${r.has4K ? 'yes' : 'no'}, provider=${resolved.length} streams (4K=${resolved4K})${r.snippet ? ` | ${r.snippet}` : ''}`,
     );
   }
 

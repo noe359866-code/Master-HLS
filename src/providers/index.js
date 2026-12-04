@@ -32,6 +32,7 @@ import { resolveSpinFlixStreams } from './spinflix.js';
 import { resolveTioAnimeStreams } from './tioanime.js';
 import { resolveVideoAppStreams } from './videoapp.js';
 import { resolveYouplexStreams } from './youplex.js';
+import { resolveMovieboxStreams } from './moviebox.js';
 
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
 
@@ -181,6 +182,7 @@ const PROVIDER_RESOLVERS = [
   ['DocumaniaTV', 'enableDocumaniaTV', resolveDocumaniaTVStreams],
   ['Movienerds', 'enableMovienerds', resolveMovienerdsStreams],
   ['Youplex', 'enableYouplex', resolveYouplexStreams],
+  ['MovieBox', 'enableMoviebox', resolveMovieboxStreams],
   ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
   ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
