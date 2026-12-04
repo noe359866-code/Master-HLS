@@ -1,0 +1,57 @@
+// Decisive single-embed chain dump for PoseidonHD2: shows the real `result` and
+// `var url` values (host + path, IDs truncated), whether an r.php POST is needed,
+// and the final embed host. Bounded diagnostics only.
+import { appendFile } from 'node:fs/promises';
+
+const BASE = 'https://www.poseidonhd2.co';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const H = { 'User-Agent': UA, Accept: 'text/html,*/*;q=0.8', 'Accept-Language': 'es-ES,es;q=0.9' };
+const trunc = (u) => { try { const x = new URL(u); return `${x.host}${x.pathname.slice(0, 24)}${x.search ? '?…' : ''}`; } catch { return String(u).slice(0, 40); } };
+
+async function get(url, opts = {}) {
+  try {
+    const res = await fetch(url, { headers: H, redirect: 'follow', signal: AbortSignal.timeout(20_000), ...opts });
+    return { ok: res.ok, status: res.status, body: await res.text().catch(() => ''), finalUrl: res.url };
+  } catch (e) { return { ok: false, status: 0, body: '', error: (e?.message || '').slice(0, 60) }; }
+}
+function nextData(html) {
+  const m = html.match(/<script id="__NEXT_DATA__" type="application\/json"[^>]*>([\s\S]*?)<\/script>/i);
+  if (m) { try { return JSON.parse(m[1]); } catch {} }
+  return null;
+}
+
+async function main() {
+  const out = [];
+  const log = (s) => { out.push(s); if (process.env.GITHUB_ACTIONS) console.log(`::notice::${s.replace(/%/g, '%25').replace(/\n/g, '%0A')}`); else console.log(s); };
+  const s = await get(`${BASE}/search?q=Inception`);
+  const link = (s.body.match(/\/pelicula\/\d+\/[a-z0-9-]+/i) || [])[0];
+  if (!link) { log(`sin-link search HTTP ${s.status}`); return; }
+  const page = await get(`${BASE}${link}`);
+  const data = nextData(page.body);
+  const videos = data?.props?.pageProps?.thisMovie?.videos;
+  if (!videos) { log('sin-videos'); return; }
+  const lang = Object.keys(videos).find((k) => videos[k]?.length);
+  const v = videos[lang].find((x) => x?.result);
+  log(`movie=${link} lang=${lang} cyberlocker=${v.cyberlocker} quality=${v.quality}`);
+  log(`result=${trunc(v.result)}`);
+  const player = await get(v.result);
+  log(`player HTTP ${player.status} ${player.body.length}B final=${trunc(player.finalUrl)}`);
+  const allUrls = [...player.body.matchAll(/var\s+url\s*=\s*['"]([^'"]+)['"]/g)].map((m) => m[1]);
+  log(`var-url-matches=${allUrls.length}: ${allUrls.map((u) => (/^https?:/.test(u) ? trunc(u) : `REL(${u.slice(0, 30)})`)).join(' | ')}`);
+  const around = player.body.indexOf('var url');
+  if (around >= 0) log(`ctx=${player.body.slice(around, around + 160).replace(/\s+/g, ' ')}`);
+  const rphp = player.body.match(/r\.php|fs\.poseidon|\/api\/|fetch\(|\.post\(/gi);
+  log(`chain-markers=${[...new Set(rphp || [])].join(',') || 'none'}`);
+  // If var url is relative, try the r.php POST.
+  const first = allUrls[0];
+  if (first && !/^https?:/.test(first)) {
+    const post = await get(`${BASE}/r.php`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/x-www-form-urlencoded' }, body: `data=${encodeURIComponent(first)}` });
+    log(`r.php POST HTTP ${post.status} ${post.body.length}B :: ${post.body.replace(/\s+/g, ' ').slice(0, 160)}`);
+  } else if (first && /fs\.poseidon/i.test(first)) {
+    const hid = (first.match(/\?h=([A-Za-z0-9]+)/) || [])[1];
+    const post = await get(`https://fs.poseidonhd2.co/r.php`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/x-www-form-urlencoded' }, body: `h=${hid}` });
+    log(`fs.r.php POST HTTP ${post.status} ${post.body.length}B :: ${post.body.replace(/\s+/g, ' ').slice(0, 160)}`);
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `### Poseidon chain\n\n${out.join('\n')}\n`);
+}
+await main();

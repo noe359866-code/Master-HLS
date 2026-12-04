@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/poseidon-probe.yml'
       - 'scripts/probe-poseidon.js'
+      - 'scripts/probe-poseidon-chain.js'
   workflow_dispatch:
 
 permissions:
@@ -27,3 +28,6 @@ jobs:
         run: npm ci
       - name: Sondear PoseidonHD2
         run: node scripts/probe-poseidon.js
+        continue-on-error: true
+      - name: Diagnóstico de cadena (result→var url→r.php)
+        run: node scripts/probe-poseidon-chain.js
