@@ -52,9 +52,11 @@ export async function resolveAreaDocumentalStreams(meta, config = {}) {
     const res = await fetchText(`${baseUrl}/resultados.php?buscar=${encodeURIComponent(q)}`, {
       headers,
       timeoutMs: Math.min(timeoutMs, 7500),
-      retries: 1,
+      retries: 0,
     });
-    if (!res.ok || !res.text) continue;
+    // If the search endpoint is down, every query fails the same way; the
+    // exact-title player.php fallback below still runs, so fail fast here.
+    if (!res.ok || !res.text) break;
     for (const item of parseAreaDocumentalResults(res.text, baseUrl)) {
       const score = scoreTitle(item.title, meta);
       if (score > bestScore) {
@@ -74,7 +76,7 @@ export async function resolveAreaDocumentalStreams(meta, config = {}) {
 
   // 3. Open the player page(s) and resolve the inline JWPlayer media.
   for (const playerUrl of [...new Set(playerUrls)].slice(0, 3)) {
-    const pageRes = await fetchText(playerUrl, { headers, timeoutMs: Math.min(timeoutMs, 8500) });
+    const pageRes = await fetchText(playerUrl, { headers, timeoutMs: Math.min(timeoutMs, 8500), retries: 0 });
     if (!pageRes.ok || !pageRes.text) continue;
     const streams = await resolvePageStreams(pageRes.text, pageRes.url || playerUrl, {
       provider: 'AreaDocumental',

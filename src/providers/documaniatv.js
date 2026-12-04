@@ -115,9 +115,12 @@ export async function resolveDocumaniaTVStreams(meta, config = {}) {
     const res = await fetchText(`${baseUrl}/search.php?keywords=${encodeURIComponent(q)}`, {
       headers,
       timeoutMs: Math.min(timeoutMs, 7500),
-      retries: 1,
+      retries: 0,
     });
-    if (!res.ok || !res.text) continue;
+    // A down/hanging search endpoint fails the same way for every query:
+    // bail out on the first failure so the sitemap fallback below still has
+    // request budget left, instead of burning it on retries and more queries.
+    if (!res.ok || !res.text) break;
     for (const item of parseDocumaniaResults(res.text, baseUrl)) {
       if (seenIds.has(item.videoId)) continue;
       seenIds.add(item.videoId);
@@ -153,7 +156,9 @@ export async function resolveDocumaniaTVStreams(meta, config = {}) {
     ];
 
     for (const src of sources) {
-      const res = await fetchText(src.url, { headers: src.headers, timeoutMs: Math.min(timeoutMs, 8000) });
+      // No retries: these are speculative probes and each candidate has a
+      // fallback source (ajax -> page), so a hang must not eat the budget.
+      const res = await fetchText(src.url, { headers: src.headers, timeoutMs: Math.min(timeoutMs, 8000), retries: 0 });
       if (!res.ok || !res.text) continue;
       const streams = await resolvePageStreams(res.text, res.url || cand.url, {
         provider: 'DocumaniaTV',
