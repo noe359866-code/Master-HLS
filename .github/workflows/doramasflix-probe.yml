@@ -1,0 +1,27 @@
+name: DoramasFlix en vivo
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/doramasflix-probe.yml'
+      - 'scripts/probe-doramasflix.js'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Sondear DoramasFlix (GraphQL) desde el runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Sondear DoramasFlix (search + links por idioma)
+        run: node scripts/probe-doramasflix.js
