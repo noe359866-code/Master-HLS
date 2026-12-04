@@ -6,7 +6,7 @@
 //
 // Reports bounded diagnostics only (languages, resolutions, counts, hosts) — no URLs/tokens.
 import { appendFile } from 'node:fs/promises';
-import { pickMovieboxSubject } from '../src/providers/moviebox.js';
+import { clearMovieboxCache, pickMovieboxSubject, resolveMovieboxStreams } from '../src/providers/moviebox.js';
 
 const H5_API = process.env.MOVIEBOX_H5_API || 'https://h5-api.aoneroom.com';
 const UA =
@@ -176,8 +176,8 @@ async function main() {
     '',
     `H5 API: \`${H5_API}\` · Play domain: \`${domain}\` · Token: ${token ? 'ok' : 'no'}`,
     '',
-    '| Muestra | Dubs | Idiomas | Español (streams / máx res / 4K) |',
-    '| --- | ---: | --- | --- |',
+    '| Muestra | Dubs | Idiomas | Español (streams / resoluciones / 4K) | Proveedor |',
+    '| --- | ---: | --- | --- | --- |',
   ];
   let anySpanish = false;
   let anySpanish4K = false;
@@ -194,10 +194,25 @@ async function main() {
       : 'sin doblaje español';
     if (r.spanish.some((s) => s.count > 0)) anySpanish = true;
     if (r.spanish.some((s) => s.has4K && s.count > 0)) anySpanish4K = true;
-    lines.push(`| ${label(media)} → ${r.matchedTitle} | ${r.dubCount} | ${r.allLangs.join(', ') || '-'} | ${esSummary} |`);
+
+    // End-to-end: run the integrated provider and count the languages it surfaces.
+    let providerLangs = {};
+    try {
+      clearMovieboxCache();
+      const streams = await resolveMovieboxStreams(
+        { type: media.type, title: media.title, originalTitle: media.originalTitle, year: media.year, season: media.season, episode: media.episode },
+        { movieboxH5ApiUrl: H5_API, providerTimeoutMs: 25_000 },
+      );
+      for (const s of streams) providerLangs[s.language] = (providerLangs[s.language] || 0) + 1;
+    } catch {
+      providerLangs = {};
+    }
+    const langSummary = Object.entries(providerLangs).map(([k, v]) => `${k}=${v}`).join(', ') || '0';
+
+    lines.push(`| ${label(media)} → ${r.matchedTitle} | ${r.dubCount} | ${r.allLangs.join(', ') || '-'} | ${esSummary} | provider: ${langSummary} |`);
     annotate(
       r.spanish.some((s) => s.count > 0) ? 'notice' : 'warning',
-      `MovieBox-ES / ${label(media)}: ${r.dubCount} dubs [${r.allLangs.join(', ')}] | español: ${esSummary}`,
+      `MovieBox-ES / ${label(media)}: ${r.dubCount} dubs | español: ${esSummary} | provider: ${langSummary}`,
     );
   }
 

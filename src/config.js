@@ -103,6 +103,9 @@ export function getBaseConfig(env = process.env) {
     youplexScraperSecret: String(env.YOUPLEX_SCRAPER_SECRET || '').trim(),
     movieboxH5ApiUrl: normalizeOrigin(env.MOVIEBOX_H5_API_URL, 'https://h5-api.aoneroom.com'),
     movieboxDetailApiUrl: normalizeOrigin(env.MOVIEBOX_DETAIL_API_URL, 'https://h5.aoneroom.com'),
+    // Surface MovieBox's Español Latino (esla) / Castellano (es) audio dubs alongside
+    // the original (SUB). On by default; MOVIEBOX_SPANISH=0 keeps only the original.
+    movieboxSpanish: envBool(env.MOVIEBOX_SPANISH, true),
     cinecalidadBaseUrl: normalizeOrigin(env.CINECALIDAD_BASE_URL, 'https://www.cinecalidad.am'),
     cinecalidadApiUrl: normalizeOrigin(env.CINECALIDAD_API_URL, ''),
     pelisjuanitaBaseUrl: normalizeOrigin(env.PELISJUANITA_BASE_URL, 'https://pelisjuanita.org'),

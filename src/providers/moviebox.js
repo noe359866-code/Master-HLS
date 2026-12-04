@@ -7,7 +7,11 @@ import { classifyMediaUrl, detectQuality } from '../utils/stream.js';
 // datacenter client — MovieBox resolves from server hosts: the "MovieBox en vivo"
 // GitHub Actions probe pulled 2160p (4K) MP4 streams for Dune Part Two from a runner.
 // It delivers original-audio MP4 files per resolution plus multi-language subtitles,
-// so it is surfaced as a 4K-capable / original-audio (SUB) source.
+// so it is surfaced as a 4K-capable / original-audio (SUB) source. It ALSO carries
+// per-language audio dubs (detail.subject.dubs, type 0), each its own subject: the
+// provider surfaces the Español Latino ("esla" -> LAT) and Castellano ("es" -> CAST)
+// dubs alongside the original, so the addon's language priority ranks Spanish first.
+// Spanish dubs top out around 720p; the 4K variants live on the original audio.
 //
 // Contract (mirrors CineStream invokeMoviebox / steveyout/MovieBox-API worker):
 //   1. GET  app/get-latest-app-pkgs      -> `x-user` response header -> Bearer token
@@ -153,11 +157,25 @@ function resolutionOf(entry) {
 }
 
 /**
- * Map MovieBox download/play data to stream candidates. Downloads (original quality,
- * up to 4K) take precedence over play streams at the same resolution. Everything is
- * tagged SUB (original audio + subtitles); the addon sorts 4K to the top.
+ * Classify a MovieBox audio dub (detail.subject.dubs, type 0) as Spanish:
+ *   - "esla" (Español LatinoAmericano) / es-419 / es-MX -> LAT (Latino)
+ *   - "es" / "Spanish" / Castellano                      -> CAST (Castellano)
+ * Returns 'LAT', 'CAST', or null for non-Spanish dubs.
  */
-export function mapMovieboxStreams(data, { domain = FALLBACK_DOMAIN } = {}) {
+export function spanishDubKind(dub) {
+  const code = String(dub?.lanCode || '').toLowerCase();
+  const name = String(dub?.lanName || '').toLowerCase();
+  if (/latino|latam|esla|es-419|es-mx|hispanoam[eé]rica/.test(name) || /^es-419|^es-mx|^es-us|^esla/.test(code)) return 'LAT';
+  if (/spanish|espa[ñn]ol|castellano|castilian/.test(name) || /^es($|-)/.test(code)) return 'CAST';
+  return null;
+}
+
+/**
+ * Map MovieBox download/play data to stream candidates. Downloads (original quality,
+ * up to 4K) take precedence over play streams at the same resolution. The audio
+ * language is tagged per variant: SUB for the original, LAT/CAST for Spanish dubs.
+ */
+export function mapMovieboxStreams(data, { domain = FALLBACK_DOMAIN, language = 'SUB' } = {}) {
   const downloads = Array.isArray(data?.downloads) ? data.downloads : [];
   const streams = Array.isArray(data?.streams) ? data.streams : [];
   const captions = (Array.isArray(data?.captions) ? data.captions : [])
@@ -182,7 +200,7 @@ export function mapMovieboxStreams(data, { domain = FALLBACK_DOMAIN } = {}) {
       format,
       host: 'MovieBox',
       provider: 'MovieBox',
-      language: 'SUB',
+      language,
       quality: detectQuality(url, res ? `${res}p` : '', res),
       detectedHeight: res || undefined,
       videoSize: Number(entry?.size) > 0 ? Number(entry.size) : undefined,
@@ -229,35 +247,83 @@ export async function resolveMovieboxStreams(media, config = {}) {
   if (!match) return [];
 
   // 2. detailPath (required by the play/download endpoints).
-  const detailRes = await fetchJson(`${detailApi}/wefeed-h5-bff/web/post/list/subject?id=${match.subjectId}`, {
+  const listRes = await fetchJson(`${detailApi}/wefeed-h5-bff/web/post/list/subject?id=${match.subjectId}`, {
     headers: baseHeaders(token),
     timeoutMs,
     retries: 0,
   });
-  const detailPath = detailRes.ok ? unwrap(detailRes.data).items?.[0]?.subject?.detailPath || '' : '';
+  const detailPath = listRes.ok ? unwrap(listRes.data).items?.[0]?.subject?.detailPath || '' : '';
+  if (!detailPath) return [];
 
-  // 3. download (original/4K) + play (adaptive) on the discovered domain.
+  // 3. Read the dub matrix. MovieBox carries per-language audio dubs (type 0), each
+  // its own subjectId/detailPath. Surface the original (SUB, up to 4K) plus any
+  // Español Latino (esla -> LAT) / Castellano (es -> CAST) dubs.
+  const variants = [{ subjectId: match.subjectId, detailPath, language: 'SUB' }];
+  if (config.movieboxSpanish !== false) {
+    const detailRes = await fetchJson(`${h5Api}/wefeed-h5api-bff/detail?detailPath=${encodeURIComponent(detailPath)}`, {
+      headers: baseHeaders(token),
+      timeoutMs,
+      retries: 0,
+    });
+    const subject = detailRes.ok ? unwrap(detailRes.data).subject || {} : {};
+    const seenLang = new Set();
+    for (const dub of Array.isArray(subject.dubs) ? subject.dubs : []) {
+      if (dub?.type !== 0 || !dub?.detailPath || dub?.original) continue;
+      const kind = spanishDubKind(dub);
+      if (!kind || seenLang.has(kind)) continue;
+      seenLang.add(kind);
+      variants.push({ subjectId: String(dub.subjectId || match.subjectId), detailPath: dub.detailPath, language: kind });
+    }
+  }
+
+  // 4. Resolve every variant in parallel. The BFF validates the referer's detailPath
+  // against the requested variant, so each dub MUST use its OWN detailPath referer.
+  const resolved = await Promise.all(
+    variants.map((v) => fetchVariantData(domain, v, media, token, timeoutMs)),
+  );
+
+  // Aggregate captions across variants (the original usually carries the richest set;
+  // dub variants often carry none) and attach the union to every stream.
+  const captions = [];
+  const seenCaption = new Set();
+  for (const data of resolved) {
+    for (const c of Array.isArray(data.captions) ? data.captions : []) {
+      if (!c?.url) continue;
+      const key = String(c.lan || c.lanName || '').toLowerCase();
+      if (key && seenCaption.has(key)) continue;
+      if (key) seenCaption.add(key);
+      captions.push(c);
+    }
+  }
+
+  const out = [];
+  resolved.forEach((data, idx) => {
+    out.push(...mapMovieboxStreams({ ...data, captions }, { domain, language: variants[idx].language }));
+  });
+  return out;
+}
+
+/** Fetch download + play data for one variant (original or a Spanish dub). */
+async function fetchVariantData(domain, variant, media, token, timeoutMs) {
   const params =
-    `subjectId=${match.subjectId}` +
-    (isSeries ? `&se=${media.season}&ep=${media.episode}` : '') +
-    (detailPath ? `&detailPath=${encodeURIComponent(detailPath)}` : '');
-  const playHeaders = {
+    `subjectId=${variant.subjectId}` +
+    (media.type === 'series' ? `&se=${media.season}&ep=${media.episode}` : '') +
+    `&detailPath=${encodeURIComponent(variant.detailPath)}`;
+  const headers = {
     ...baseHeaders(token),
-    Referer: `${domain}/spa/videoPlayPage/movies/${detailPath}?id=${match.subjectId}&type=/movie/detail`,
+    Referer: `${domain}/spa/videoPlayPage/movies/${variant.detailPath}?id=${variant.subjectId}&type=/movie/detail`,
     Origin: domain,
     cookie: CLIENT_COOKIE,
   };
   const [downloadRes, playRes] = await Promise.all([
-    fetchJson(`${domain}/wefeed-h5api-bff/subject/download?${params}`, { headers: playHeaders, timeoutMs, retries: 0 }),
-    fetchJson(`${domain}/wefeed-h5api-bff/subject/play?${params}`, { headers: playHeaders, timeoutMs, retries: 0 }),
+    fetchJson(`${domain}/wefeed-h5api-bff/subject/download?${params}`, { headers, timeoutMs, retries: 0 }),
+    fetchJson(`${domain}/wefeed-h5api-bff/subject/play?${params}`, { headers, timeoutMs, retries: 0 }),
   ]);
-
   const downloadData = downloadRes.ok ? unwrap(downloadRes.data) : {};
   const playData = playRes.ok ? unwrap(playRes.data) : {};
-  const combined = {
+  return {
     downloads: downloadData.downloads || [],
     streams: playData.streams || [],
     captions: downloadData.captions || playData.captions || [],
   };
-  return mapMovieboxStreams(combined, { domain });
 }

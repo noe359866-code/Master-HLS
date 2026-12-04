@@ -6,6 +6,7 @@ import {
   mapMovieboxStreams,
   pickMovieboxSubject,
   resolveMovieboxStreams,
+  spanishDubKind,
 } from '../src/providers/moviebox.js';
 
 const JSON_HEADER = { 'Content-Type': 'application/json; charset=utf-8' };
@@ -91,13 +92,35 @@ test('mapMovieboxStreams returns [] for empty/invalid data and skips non-media U
   assert.equal(streams[0].format, 'mp4');
 });
 
+/* ------------------------------ Spanish dubs ------------------------------ */
+
+test('spanishDubKind classifies esla as LAT, es/Spanish as CAST, others as null', () => {
+  assert.equal(spanishDubKind({ lanCode: 'esla', lanName: 'esla dub' }), 'LAT');
+  assert.equal(spanishDubKind({ lanCode: 'es-419', lanName: 'Spanish Latino' }), 'LAT');
+  assert.equal(spanishDubKind({ lanCode: 'es', lanName: 'Spanish dub' }), 'CAST');
+  assert.equal(spanishDubKind({ lanCode: 'es-ES', lanName: 'Castellano' }), 'CAST');
+  assert.equal(spanishDubKind({ lanCode: 'fr', lanName: 'French dub' }), null);
+  assert.equal(spanishDubKind({ lanCode: 'ptbr', lanName: 'ptbr dub' }), null);
+  assert.equal(spanishDubKind({ lanCode: 'hi', lanName: 'Hindi dub' }), null);
+});
+
+test('mapMovieboxStreams tags the variant language (LAT/CAST) on every stream', () => {
+  const data = { downloads: [{ url: 'https://cdn.example/dub/720.mp4', resolution: 720, format: 'mp4' }] };
+  const lat = mapMovieboxStreams(data, { domain: 'https://mzfi.me', language: 'LAT' });
+  assert.equal(lat[0].language, 'LAT');
+  assert.equal(lat[0].quality, '720p');
+  const cast = mapMovieboxStreams(data, { language: 'CAST' });
+  assert.equal(cast[0].language, 'CAST');
+});
+
 /* ------------------------------ resolver (integration) ------------------------------ */
 
-function makeMovieboxServer({ token = 'test-token', items, downloads = [], streams = [], captions = [], failSearch = false } = {}) {
+function makeMovieboxServer({ token = 'test-token', items, downloads = [], streams = [], captions = [], failSearch = false, dubs = [], byDetailPath = {} } = {}) {
   let base = '';
   let sawSearch = null;
   const searches = [];
   let sawPlayQuery = null;
+  const playQueries = [];
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, base);
     const send = (obj, headers = {}) => {
@@ -131,13 +154,21 @@ function makeMovieboxServer({ token = 'test-token', items, downloads = [], strea
       send({ code: 0, data: { items: [{ subject: { detailPath: 'inception-abc123' } }] } });
       return;
     }
+    if (u.pathname === '/wefeed-h5api-bff/detail') {
+      send({ code: 0, data: { subject: { subjectId: '999', dubs } } });
+      return;
+    }
     if (u.pathname === '/wefeed-h5api-bff/subject/download') {
       sawPlayQuery = u.searchParams;
-      send({ code: 0, data: { downloads, captions } });
+      playQueries.push({ endpoint: 'download', subjectId: u.searchParams.get('subjectId'), detailPath: u.searchParams.get('detailPath'), referer: req.headers.referer || '' });
+      const variant = byDetailPath[u.searchParams.get('detailPath')];
+      send({ code: 0, data: { downloads: variant ? variant.downloads || [] : downloads, captions: variant ? variant.captions || [] : captions } });
       return;
     }
     if (u.pathname === '/wefeed-h5api-bff/subject/play') {
-      send({ code: 0, data: { streams } });
+      playQueries.push({ endpoint: 'play', subjectId: u.searchParams.get('subjectId'), detailPath: u.searchParams.get('detailPath'), referer: req.headers.referer || '' });
+      const variant = byDetailPath[u.searchParams.get('detailPath')];
+      send({ code: 0, data: { streams: variant ? variant.streams || [] : streams } });
       return;
     }
     res.writeHead(404).end();
@@ -148,6 +179,7 @@ function makeMovieboxServer({ token = 'test-token', items, downloads = [], strea
     getSearch: () => sawSearch,
     getSearches: () => searches,
     getPlayQuery: () => sawPlayQuery,
+    getPlayQueries: () => playQueries,
   };
 }
 
@@ -183,6 +215,71 @@ test('resolveMovieboxStreams runs the full flow and surfaces a 4K SUB stream', a
   assert.equal(streams[0].provider, 'MovieBox');
   assert.equal(streams[0].subtitles.length, 1);
   assert.equal(streams[1].quality, '1080p');
+});
+
+test('resolveMovieboxStreams surfaces Español Latino (LAT) + Castellano (CAST) dubs alongside the original', async (t) => {
+  clearMovieboxCache();
+  const mock = makeMovieboxServer({
+    items: [{ subjectId: '999', title: 'Inception', releaseDate: '2010-07-16' }],
+    downloads: [{ url: 'https://cdn.example/inception/2160.mp4', resolution: 2160, format: 'mp4' }],
+    captions: [{ url: 'https://subs.example/en.vtt', lan: 'en' }],
+    dubs: [
+      { type: 0, original: true, lanCode: 'en', lanName: 'Original Audio', subjectId: '999', detailPath: 'inception-abc123' },
+      { type: 0, lanCode: 'esla', lanName: 'esla dub', subjectId: 'lat-id', detailPath: 'inception-lat' },
+      { type: 0, lanCode: 'es', lanName: 'Spanish dub', subjectId: 'cast-id', detailPath: 'inception-cast' },
+      { type: 0, lanCode: 'fr', lanName: 'French dub', subjectId: 'fr-id', detailPath: 'inception-fr' },
+      { type: 1, lanCode: 'es', lanName: 'Spanish subs', subjectId: 'sub-id', detailPath: 'inception-sub' },
+    ],
+    byDetailPath: {
+      'inception-lat': { downloads: [{ url: 'https://cdn.example/inception/lat-720.mp4', resolution: 720, format: 'mp4' }] },
+      'inception-cast': { downloads: [{ url: 'https://cdn.example/inception/cast-720.mp4', resolution: 720, format: 'mp4' }] },
+    },
+  });
+  await listen(mock.server);
+  t.after(() => mock.server.close());
+  const base = origin(mock.server);
+  mock.setBase(base);
+
+  const streams = await resolveMovieboxStreams(
+    { type: 'movie', title: 'Origen', originalTitle: 'Inception', year: 2010 },
+    { movieboxH5ApiUrl: base, movieboxDetailApiUrl: base, providerTimeoutMs: 5000 },
+  );
+
+  const langs = streams.map((s) => s.language);
+  assert.ok(langs.includes('SUB'), 'original SUB present');
+  assert.ok(langs.includes('LAT'), 'Latino dub present');
+  assert.ok(langs.includes('CAST'), 'Castellano dub present');
+  assert.ok(!langs.includes('fr'), 'French dub not surfaced');
+  const lat = streams.find((s) => s.language === 'LAT');
+  assert.equal(lat.url, 'https://cdn.example/inception/lat-720.mp4');
+  assert.equal(lat.quality, '720p');
+  // Spanish dubs carry the aggregated (original) captions.
+  assert.ok(lat.subtitles.some((s) => s.lang === 'en'));
+  // Each dub variant must be queried with its OWN detailPath referer.
+  const latQuery = mock.getPlayQueries().find((q) => q.subjectId === 'lat-id');
+  assert.equal(latQuery.detailPath, 'inception-lat');
+  assert.ok(latQuery.referer.includes('inception-lat'));
+});
+
+test('resolveMovieboxStreams with movieboxSpanish=false keeps only the original SUB', async (t) => {
+  clearMovieboxCache();
+  const mock = makeMovieboxServer({
+    items: [{ subjectId: '999', title: 'Inception', releaseDate: '2010-07-16' }],
+    downloads: [{ url: 'https://cdn.example/inception/2160.mp4', resolution: 2160, format: 'mp4' }],
+    dubs: [{ type: 0, lanCode: 'esla', lanName: 'esla dub', subjectId: 'lat-id', detailPath: 'inception-lat' }],
+    byDetailPath: { 'inception-lat': { downloads: [{ url: 'https://cdn.example/inception/lat-720.mp4', resolution: 720, format: 'mp4' }] } },
+  });
+  await listen(mock.server);
+  t.after(() => mock.server.close());
+  const base = origin(mock.server);
+  mock.setBase(base);
+
+  const streams = await resolveMovieboxStreams(
+    { type: 'movie', title: 'Inception', year: 2010 },
+    { movieboxH5ApiUrl: base, movieboxDetailApiUrl: base, movieboxSpanish: false, providerTimeoutMs: 5000 },
+  );
+  assert.ok(streams.every((s) => s.language === 'SUB'));
+  assert.ok(streams.some((s) => s.quality === '4K'));
 });
 
 test('resolveMovieboxStreams searches the original English title first for a localized title', async (t) => {
