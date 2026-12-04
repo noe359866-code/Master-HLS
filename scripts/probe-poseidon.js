@@ -75,29 +75,38 @@ async function probeMovie(m) {
   if (!videos) return { title: m.title, verdict: 'sin-videos', status: r.status, via, keys: Object.keys(pp).slice(0, 8) };
   const langs = Object.keys(videos).filter((k) => Array.isArray(videos[k]) && videos[k].length);
   const counts = langs.map((l) => `${l}:${videos[l].length}`).join(',');
-  // Resolve first latino + first spanish player and run the real extractor.
+  // Try ALL embeds across languages; report which servers actually yield streams.
   const extracted = [];
   const players = [];
-  for (const lang of langs.slice(0, 2)) {
-    const first = videos[lang].find((v) => v?.result);
-    if (!first) continue;
-    const p = await resolvePlayer(first.result);
-    players.push(`${lang}:${p.verdict}→${hostOf(p.realUrl || first.result)}${first.cyberlocker ? `(${first.cyberlocker})` : ''}`);
-    if (p.realUrl) {
-      const langCode = /latino/.test(lang) ? 'LAT' : /spanish|castellano|espan/.test(lang) ? 'CAST' : 'SUB';
-      // Direct fetch of the real embed to see if it is reachable / challenged.
-      const direct = await get(p.realUrl);
-      const markers = /sources|\.m3u8|\.mp4|hls|video|eval|function\(p,a,c,k,e,d\)/i.test(direct.body);
+  const serverTally = {};
+  let stubDump = '';
+  for (const lang of langs) {
+    const langCode = /latino/.test(lang) ? 'LAT' : /spanish|castellano|espan/.test(lang) ? 'CAST' : 'SUB';
+    for (const v of videos[lang].slice(0, 4)) {
+      if (!v?.result) continue;
+      const p = await resolvePlayer(v.result);
+      const realHost = hostOf(p.realUrl || v.result);
+      serverTally[realHost] = serverTally[realHost] || { tried: 0, ok: 0 };
+      serverTally[realHost].tried++;
+      if (!p.realUrl) { players.push(`${langCode}:${v.cyberlocker || '?'}→${p.verdict}`); continue; }
       let streams = [];
       let err = '';
       try {
         streams = await extractStreamsFromEmbed(p.realUrl, { referer: `${BASE}/`, language: langCode, timeoutMs: 12_000 });
-      } catch (e) { err = (e?.message || String(e)).slice(0, 60); }
-      const dbg = `embed[${hostOf(p.realUrl)} HTTP ${direct.status} chal=${direct.challenge} ${direct.body.length}B markers=${markers}${err ? ` err=${err}` : ''}]`;
-      players.push(dbg);
-      if (streams.length) extracted.push(`${langCode}:${streams.length}×${streams[0].format || '?'}@${streams[0].quality || 'auto'}(${hostOf(streams[0].url)})`);
+      } catch (e) { err = (e?.message || String(e)).slice(0, 50); }
+      if (streams.length) {
+        serverTally[realHost].ok++;
+        extracted.push(`${langCode}:${streams.length}×${streams[0].format || '?'}@${streams[0].quality || 'auto'}(${realHost})`);
+      } else if (!stubDump) {
+        const d = await get(p.realUrl);
+        stubDump = `${realHost} HTTP ${d.status} ${d.body.length}B final=${hostOf(d.finalUrl)} :: ${d.body.replace(/\s+/g, ' ').slice(0, 180)}`;
+        if (err) stubDump += ` err=${err}`;
+      }
     }
   }
+  const tally = Object.entries(serverTally).map(([h, t]) => `${h}:${t.ok}/${t.tried}`).join(', ');
+  players.push(`tally[${tally}]`);
+  if (stubDump) players.push(`stub[${stubDump}]`);
   return { title: m.title, verdict: 'ok', status: r.status, via, slug: r.finalUrl.replace(BASE, ''), counts, players, extracted };
 }
 
