@@ -9,6 +9,7 @@ import {
   resolveAllStreams,
 } from '../src/providers/index.js';
 import { clearVerifyCache } from '../src/utils/stream.js';
+import './helpers/hosts.js';
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));

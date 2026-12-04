@@ -4,6 +4,7 @@ import test from 'node:test';
 import { getBaseConfig, parseStremioId } from '../src/config.js';
 import { resolveAllStreams } from '../src/providers/index.js';
 import { resolveVideoAppStreams } from '../src/providers/videoapp.js';
+import './helpers/hosts.js';
 
 async function fixture(t, respond) {
   const requests = [];

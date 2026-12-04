@@ -3,6 +3,7 @@ import http from 'node:http';
 import test from 'node:test';
 import { getBaseConfig } from '../src/config.js';
 import { createApp } from '../src/server.js';
+import './helpers/hosts.js';
 
 test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxying', async (t) => {
   let upstreamBase = '';
@@ -77,7 +78,10 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   assert.equal(manifest.name, 'Fanpelis');
   assert.equal(new URL(manifest.logo).pathname, '/assets/logo-small.png');
   assert.equal(new URL(manifest.background).pathname, '/assets/hero.jpg');
+  // Streams only: no site catalogs. With a TMDB key the addon serves TMDB
+  // catalogs (`mh-*`) and the matching `meta`, never a scraper's catalog.
   assert.deepEqual(manifest.resources, ['stream']);
+  assert.deepEqual(manifest.catalogs, []);
   assert.deepEqual(manifest.types, ['movie', 'series']);
   assert.equal(manifest.behaviorHints.configurable, true);
   assert.equal(manifest.behaviorHints.configurationRequired, false);
@@ -159,7 +163,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig lists 17 direct sources and disables dead/download-only defaults cleanly', async (t) => {
+test('getBaseConfig lists 22 direct sources and disables dead/download-only defaults cleanly', async (t) => {
   const defaults = getBaseConfig({});
   for (const flag of [
     'enableFanPelis',
@@ -210,13 +214,14 @@ test('getBaseConfig lists 17 direct sources and disables dead/download-only defa
   // Provider names must NOT leak into the user-facing manifest description.
   for (const name of [
     'FanPelis', 'PelisForte', 'Movienerds', 'Youplex', 'Cuevana3', 'CineCalidad',
-    'PelisJuanita', 'LaMovie', 'VideoApp', 'AnimeFLV', 'AnimeAV1', 'Henaojara',
+    'PelisJuanita', 'LaMovie', 'VideoApp', 'VideoAPI', 'VidRift', 'FlixHQ',
+    'GanoVideo', 'DramaFun', 'AnimeFLV', 'AnimeAV1', 'Henaojara',
     'CiberDocumentales', 'DocumentalesOnline',
   ]) {
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(Object.keys(health.providers).length, 17);
+  assert.equal(Object.keys(health.providers).length, 22);
   assert.equal(health.providers.animeflv, false);
   assert.equal(health.providers.pelisforte, false);
   assert.equal(health.providers.animeav1, true);
@@ -228,6 +233,31 @@ test('getBaseConfig lists 17 direct sources and disables dead/download-only defa
   assert.equal(health.providers.cinecalidad, true);
   assert.equal(health.providers.lamovie, true);
   assert.equal(health.providers.videoapp, true);
+  // Keyless TMDB-keyed players: on by default, no domain allowlist needed.
+  assert.equal(health.providers.videoapi, true);
+  assert.equal(health.providers.vidrift, true);
+  assert.equal(getBaseConfig({ ENABLE_VIDEOAPI: '0' }).enableVideoAPI, false);
+  assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
+  // Heuristic HTML scrapers (Cloudflare mirror / "Capítulo N" numbering): off by default.
+  assert.equal(health.providers.flixhq, false);
+  assert.equal(health.providers.ganovideo, false);
+  assert.equal(health.providers.dramafun, false);
+  // Search-only sites (no TMDB-keyed player) are opt-in even with a mirror URL:
+  // the websites only ever resolve streams, never list their catalog.
+  assert.equal(getBaseConfig({ ENABLE_FLIXHQ: '1' }).enableFlixHQ, true);
+  assert.equal(getBaseConfig({ FLIXHQ_BASE_URL: 'https://mirror.example' }).enableFlixHQ, false);
+  assert.equal(getBaseConfig({ ENABLE_GANOVIDEO: '1' }).enableGanoVideo, true);
+  assert.equal(getBaseConfig({ GANOVIDEO_BASE_URL: 'https://mirror.example' }).enableGanoVideo, false);
+  assert.equal(getBaseConfig({ ENABLE_DRAMAFUN: '1' }).enableDramaFun, true);
+  assert.equal(getBaseConfig({ DRAMAFUN_BASE_URL: 'https://mirror.example' }).enableDramaFun, false);
+  // The TMDB-keyed players stay on: they only answer with a stream.
+  assert.equal(getBaseConfig({}).enableVideoAPI, true);
+  assert.equal(getBaseConfig({}).enableVidRift, true);
+  assert.equal(defaults.videoapiBaseUrl, 'https://videoapi.la');
+  assert.equal(defaults.vidriftBaseUrl, 'https://embed.vidrift.net');
+  assert.equal(defaults.flixhqBaseUrl, 'https://flixhqz.com');
+  assert.equal(defaults.ganovideoBaseUrl, 'https://ganovideo.com');
+  assert.equal(defaults.dramafunBaseUrl, 'https://dah.dramafuntv.com');
   assert.equal(defaults.animeflvBaseUrl, 'https://www4.animeflv.net');
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
   assert.equal(defaults.videoappBaseUrl, 'https://videoapp.mov');

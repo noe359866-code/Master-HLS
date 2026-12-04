@@ -1,4 +1,20 @@
 import { getCatalogKeys } from './catalog.js';
+import { MEDIA_HOST_RULES } from './utils/allowlist.js';
+
+/**
+ * Official media-host allowlist exposed to the configurator and to `/health`,
+ * so an install can be audited without reading the source. Every provider
+ * declares its catalog/player/API origins and the ones that also serve media.
+ */
+export function getMediaAllowlist(providerIds = []) {
+  const wanted = providerIds.length ? new Set(providerIds) : null;
+  return MEDIA_HOST_RULES
+    .filter((rule) => !wanted || wanted.has(rule.id))
+    .map((rule) => ({
+      id: rule.id,
+      hosts: rule.hosts.map((host) => ({ host: host.host, roles: [...(host.roles || [])], subdomains: Boolean(host.subdomains) })),
+    }));
+}
 
 export const CONFIG_LANGS = ['es-MX', 'es-ES', 'en-US', 'pt-BR', 'fr-FR', 'de-DE', 'it-IT'];
 export const CONFIG_REGIONS = ['US', 'MX', 'ES', 'AR', 'CO', 'CL', 'PE', 'BR', 'GB', 'CA', 'DE', 'FR', 'IT'];
@@ -42,6 +58,15 @@ export function parseUserConfig(raw) {
     const valid = new Set(getCatalogKeys());
     out.cats = [...new Set(obj.cats.filter((x) => valid.has(x)))];
   }
+  // Extra media hosts for the playback allowlist (kept short and validated: a
+  // hostname plus optional roles). Anything else is ignored, never trusted.
+  if (typeof obj.hosts === 'string' && obj.hosts.trim() && obj.hosts.length <= 500) {
+    const hosts = obj.hosts
+      .split(/[\n,]+/)
+      .map((part) => part.trim())
+      .filter((part) => /^\.?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::(?:catalog|player|api|video)(?:\|(?:catalog|player|api|video))*)?$/i.test(part));
+    if (hosts.length) out.hosts = hosts.join(',');
+  }
   // Allowlist preserves legacy installation URLs while ignoring retired settings.
   for (const key of ['maxStreams', 'maxStreamsPerProvider']) {
     if (Number.isSafeInteger(obj[key]) && obj[key] > 0) out[key] = obj[key];
@@ -61,5 +86,6 @@ export function mergeConfig(base, user) {
     catalogKeys: Array.isArray(user.cats) ? user.cats : null,
     maxStreams: Math.min(user.maxStreams ?? Infinity, base.maxStreams ?? 15),
     maxStreamsPerProvider: Math.min(user.maxStreamsPerProvider ?? Infinity, base.maxStreamsPerProvider ?? 5),
+    mediaHostAllowlist: [base.mediaHostAllowlist, user.hosts].filter(Boolean).join(','),
   };
 }

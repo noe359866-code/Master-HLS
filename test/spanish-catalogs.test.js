@@ -5,6 +5,7 @@ import { getBaseConfig } from '../src/config.js';
 import { resolveAllStreams } from '../src/providers/index.js';
 import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
+import './helpers/hosts.js';
 
 async function fixture(t, page) {
   const requests = [];

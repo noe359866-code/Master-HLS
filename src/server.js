@@ -5,7 +5,7 @@ import { getCatalogManifest, parseCatalogExtra, resolveCatalog, resolveTmdbMeta 
 import { getBaseConfig, parseStremioId } from './config.js';
 import { renderConfigurePage } from './configure.js';
 import { PLATFORM_TILES, WEB_CSS, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
-import { mergeConfig, parseUserConfig } from './userconfig.js';
+import { getMediaAllowlist, mergeConfig, parseUserConfig } from './userconfig.js';
 import { getProviderMetrics, resolveAllStreams } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
 
@@ -34,6 +34,11 @@ export function buildManifest(config, baseUrl = '') {
     config.enablePelisJuanita ? 'PelisJuanita' : null,
     config.enableLaMovie ? 'LaMovie' : null,
     config.enableVideoApp ? 'VideoApp' : null,
+    config.enableVideoAPI ? 'VideoAPI' : null,
+    config.enableVidRift ? 'VidRift' : null,
+    config.enableFlixHQ ? 'FlixHQ' : null,
+    config.enableGanoVideo ? 'GanoVideo' : null,
+    config.enableDramaFun ? 'DramaFun' : null,
     config.enableAnimeFLV ? 'AnimeFLV' : null,
     config.enableAnimeAV1 ? 'AnimeAV1' : null,
     config.enableHenaojara ? 'Henaojara' : null,
@@ -335,6 +340,11 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         pelisjuanita: baseConfig.enablePelisJuanita,
         lamovie: baseConfig.enableLaMovie,
         videoapp: baseConfig.enableVideoApp,
+        videoapi: baseConfig.enableVideoAPI,
+        vidrift: baseConfig.enableVidRift,
+        flixhq: baseConfig.enableFlixHQ,
+        ganovideo: baseConfig.enableGanoVideo,
+        dramafun: baseConfig.enableDramaFun,
         animeflv: baseConfig.enableAnimeFLV,
         animeav1: baseConfig.enableAnimeAV1,
         henaojara: baseConfig.enableHenaojara,
@@ -347,6 +357,9 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         providerTimeoutMs: baseConfig.providerTimeoutMs,
         verifyTimeoutMs: baseConfig.verifyTimeoutMs,
       },
+      // Only direct media is ever handed out: HLS/MP4 (DASH is downgraded).
+      mediaFormats: ['hls', 'mp4', 'dash->hls|mp4'],
+      mediaAllowlist: getMediaAllowlist(),
       metrics: getProviderMetrics(),
       http: getHttpStats(),
     });

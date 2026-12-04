@@ -47,6 +47,9 @@ export function getBaseConfig(env = process.env) {
     httpGlobalConcurrency: envInt(env.HTTP_GLOBAL_CONCURRENCY, 32, 1),
     httpHostConcurrency: envInt(env.HTTP_HOST_CONCURRENCY, 6, 1),
     logRequests: envBool(env.LOG_REQUESTS, true),
+    // Extra media hosts for the playback allowlist (`host[:role|role]`, comma
+    // separated). Only HLS/MP4 (and DASH downgraded to HLS/MP4) ever pass.
+    mediaHostAllowlist: String(env.MEDIA_HOST_ALLOWLIST || '').trim(),
     enablePelis182: envBool(env.ENABLE_PELIS182, true),
     enableMovieMaster: envBool(env.ENABLE_MOVIEMASTER, true),
     enableSpinFlix: envBool(env.ENABLE_SPINFLIX, true),
@@ -68,6 +71,24 @@ export function getBaseConfig(env = process.env) {
     enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
     enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),
     enableVideoApp: envBool(env.ENABLE_VIDEOAPP, true),
+    // VideoAPI (videoapi.la) serves a public TMDB-keyed player (`/e/movie/{tmdb}`,
+    // `/e/tv/{tmdb}/{temporada}/{episodio}`). It is the same player contract as
+    // VideoApp (it even hands out `videoapp.zip` embeds): it only resolves the
+    // stream for a TMDB id, nothing else.
+    enableVideoAPI: envBool(env.ENABLE_VIDEOAPI, true),
+    // VidRift (vidrift.net) exposes a keyless TMDB-keyed embed
+    // (`embed.vidrift.net/embed/{movie|tv}/…`) that answers with its own
+    // `/api/boot` + `/api/source` JSON. Enabled by default: it needs no key.
+    enableVidRift: envBool(env.ENABLE_VIDRIFT, true),
+    // GanoVideo (ganovideo.com), DramaFun (dah.dramafuntv.com) and FlixHQ
+    // (flixhqz.com) have no TMDB-keyed player: their only entry point is the
+    // site's own search/catalog, which this addon never lists (catalogs come from
+    // TMDB). They stay in the registry but OFF by default, so they only look up
+    // the player for a title TMDB already resolved; opt in with
+    // ENABLE_GANOVIDEO / ENABLE_DRAMAFUN / ENABLE_FLIXHQ=1.
+    enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, false),
+    enableDramaFun: envBool(env.ENABLE_DRAMAFUN, false),
+    enableFlixHQ: envBool(env.ENABLE_FLIXHQ, false),
     enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, Boolean(env.ANIMEFLV_BASE_URL)),
     enableAnimeAV1: envBool(env.ENABLE_ANIMEAV1, true),
     enableHenaojara: envBool(env.ENABLE_HENAOJARA, true),
@@ -100,6 +121,11 @@ export function getBaseConfig(env = process.env) {
     ciberdocumentalesBaseUrl: normalizeOrigin(env.CIBERDOCUMENTALES_BASE_URL, 'https://www.ciberdocumentales.com'),
     documentalesonlineBaseUrl: normalizeOrigin(env.DOCUMENTALESONLINE_BASE_URL, 'https://www.documentales-online.com'),
     videoappBaseUrl: normalizeOrigin(env.VIDEOAPP_BASE_URL, 'https://videoapp.mov'),
+    videoapiBaseUrl: normalizeOrigin(env.VIDEOAPI_BASE_URL, 'https://videoapi.la'),
+    vidriftBaseUrl: normalizeOrigin(env.VIDRIFT_BASE_URL, 'https://embed.vidrift.net'),
+    ganovideoBaseUrl: normalizeOrigin(env.GANOVIDEO_BASE_URL, 'https://ganovideo.com'),
+    dramafunBaseUrl: normalizeOrigin(env.DRAMAFUN_BASE_URL, 'https://dah.dramafuntv.com'),
+    flixhqBaseUrl: normalizeOrigin(env.FLIXHQ_BASE_URL, 'https://flixhqz.com'),
     lamovieBaseUrl: normalizeOrigin(env.LAMOVIE_BASE_URL, 'https://lamovie.org'),
     lamovieApiUrl: normalizeOrigin(env.LAMOVIE_API_URL, ''),
   };
