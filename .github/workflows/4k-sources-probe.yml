@@ -1,0 +1,22 @@
+name: Fuentes 4K en vivo
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/probe-4k-sources.js'
+      - '.github/workflows/4k-sources-probe.yml'
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Sondear vidlink.pro y primesrc.me desde el runner
+        run: node scripts/probe-4k-sources.js
