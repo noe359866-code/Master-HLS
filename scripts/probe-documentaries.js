@@ -1,6 +1,8 @@
 import { appendFile } from 'node:fs/promises';
+import * as cheerio from 'cheerio';
 import { getBaseConfig } from '../src/config.js';
 import { resolveCiberDocumentalesStreams, resolveDocumentalesOnlineStreams } from '../src/providers/documentaries.js';
+import { buildBrowserHeaders, fetchText, getOrigin, resolveUrl } from '../src/utils/http.js';
 import { probe } from './smoke-providers.js';
 
 /* ------------------------------------------------------------------ *\
@@ -44,6 +46,28 @@ function isReachable(run) {
   return run.trace.some((e) => ['html', 'json'].includes(e.kind));
 }
 
+// Bounded structural dump of a search page (paths + heading texts only, no
+// tokens/raw HTML) to diagnose why the card parser may miss the results.
+async function diagnoseSearch(baseUrl, query) {
+  const url = `${baseUrl}/?s=${encodeURIComponent(query)}`;
+  const res = await fetchText(url, { headers: buildBrowserHeaders({ Referer: `${baseUrl}/` }), timeoutMs: 8000, retries: 1 });
+  if (!res.ok || !res.text) return `search ${res.status || 'sin-conexion'}`;
+  const $ = cheerio.load(res.text);
+  const origin = getOrigin(baseUrl);
+  const rootLinks = [];
+  $('a[href]').each((_, el) => {
+    const href = resolveUrl(baseUrl, $(el).attr('href') || '');
+    if (!href) return;
+    try {
+      const u = new URL(href);
+      if (u.origin === origin && /^\/[^/]+\/?$/.test(u.pathname)) rootLinks.push(u.pathname);
+    } catch { /* ignore */ }
+  });
+  const uniq = [...new Set(rootLinks)];
+  const headTexts = $('h2 a, h3 a, article a').map((_, el) => $(el).text().trim()).get().filter(Boolean).slice(0, 6);
+  return `200 | raíz=${uniq.length} article=${$('article').length} h2=${$('h2').length} h3=${$('h3').length} | rutas: ${uniq.slice(0, 8).join(', ')} | títulos: ${headTexts.join(' / ') || '-'}`;
+}
+
 async function main() {
   const config = { ...getBaseConfig({}), providerTimeoutMs: 15_000 };
   const runs = await Promise.all(providers.map(async ([provider, resolver]) => {
@@ -62,6 +86,18 @@ async function main() {
     annotate(verified ? 'notice' : 'warning',
       `${provider} / ${label(media)}: ${reason}, ${found} candidatos, ${verified} verificados. ${trace.map(compact).join(' ~ ')}`);
     lines.push(`| ${provider} | ${label(media)} | ${reason} | ${found} | ${verified} |`);
+  }
+
+  // Structural diagnostics: dump the first-sample search page per provider.
+  lines.push('', '#### Diagnóstico estructural de la búsqueda', '');
+  const baseUrls = {
+    CiberDocumentales: config.ciberdocumentalesBaseUrl,
+    DocumentalesOnline: config.documentalesonlineBaseUrl,
+  };
+  for (const [provider] of providers) {
+    const diag = await diagnoseSearch(baseUrls[provider], samples[0].title);
+    lines.push(`- **${provider}** (\`/?s=${samples[0].title}\`): ${diag}`);
+    annotate('notice', `DIAG ${provider}: ${diag}`);
   }
 
   const anyVerified = flat.some((r) => r.verified > 0);
