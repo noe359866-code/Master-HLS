@@ -21,7 +21,8 @@ const CLIENT_INFO = '{"timezone":"America/Managua"}';
 
 const samples = [
   { type: 'movie', title: 'Inception', year: 2010 },
-  { type: 'movie', title: 'Dune Part Two', year: 2024 },
+  { type: 'movie', title: 'Avatar The Way of Water', year: 2022 },
+  { type: 'movie', title: 'John Wick Chapter 4', year: 2023 },
   { type: 'movie', title: 'Oppenheimer', year: 2023 },
   { type: 'series', title: 'Breaking Bad', year: 2008, season: 1, episode: 2 },
 ];
@@ -108,27 +109,16 @@ async function searchSubject(media, token) {
   if (!r.ok) return { error: r };
   const items = unwrap(r.body).items || [];
   if (!items.length) return { error: { verdict: 'sin-resultados', status: r.status, ms: r.ms } };
-  const norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const want = norm(media.title);
-  let best = null;
-  let bestScore = -1;
-  for (const it of items) {
-    const t = norm(it.title || it.name);
-    let score = 0;
-    if (t === want) score += 4;
-    else if (t.includes(want) || want.includes(t)) score += 2;
-    if (media.year && String(it.releaseDate || '').startsWith(String(media.year))) score += 2;
-    if (score > bestScore) {
-      bestScore = score;
-      best = it;
-    }
-  }
+  // Use the SAME matcher as the integrated provider so the raw probe cannot report a
+  // false positive (e.g. matching "Rebel Moon Part Two" for a "Dune Part Two" query).
+  const match = pickMovieboxSubject(items, media);
+  if (!match) return { error: { verdict: 'sin-coincidencia-titulo', status: r.status, ms: r.ms } };
   return {
     status: r.status,
     ms: r.ms,
-    subjectId: String(best.id || best.subjectId || '') || null,
-    matchedTitle: best.title || best.name || null,
-    lang: best.lanName || best.language || 'Original',
+    subjectId: match.subjectId,
+    matchedTitle: match.title,
+    lang: match.lang,
     resultCount: items.length,
   };
 }
