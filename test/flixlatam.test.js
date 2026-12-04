@@ -121,50 +121,33 @@ test('extractFlixLatamPlayerIframes normalizes pframe players and skips related-
   assert.deepEqual(frames, ['https://embed69.org/f/tt1375666/']);
 });
 
-const inceptionDataLinkHtml = `<html><script>var dataLink=[
-  {"video_language":"LAT","sortedEmbeds":[{"link":"https://cdn.test/inception/master.m3u8","servername":"FlixLatam"}]}
-];</script></html>`;
-const inceptionMeta = { type: 'movie', imdbId: 'tt1375666', title: 'Inception', originalTitle: 'Inception', year: 2010 };
-
-test('resolveFlixLatamStreams resolves via embed69 first without hitting the dead /vidurl/', async (t) => {
+test('resolveFlixLatamStreams falls through a dead /vidurl/ to the embed69 mirror and yields a stream', async (t) => {
+  const dataLinkHtml = `<html><script>var dataLink=[
+    {"video_language":"LAT","sortedEmbeds":[{"link":"https://cdn.test/inception/master.m3u8","servername":"FlixLatam"}]}
+  ];</script></html>`;
   const requests = [];
   t.mock.method(globalThis, 'fetch', (url) => {
     const u = new URL(url);
     requests.push(`${u.host}${u.pathname}`);
+    if (u.pathname.startsWith('/vidurl/')) return Promise.resolve(new Response('', { status: 404 }));
     if (u.host === 'embed69.org') {
-      return Promise.resolve(new Response(inceptionDataLinkHtml, { status: 200, headers: { 'content-type': 'text/html' } }));
+      return Promise.resolve(new Response(dataLinkHtml, { status: 200, headers: { 'content-type': 'text/html' } }));
     }
     return Promise.resolve(new Response('', { status: 404 }));
   });
 
-  const streams = await resolveFlixLatamStreams(inceptionMeta, { flixlatamBaseUrl: BASE, providerTimeoutMs: 12_000 });
+  const streams = await resolveFlixLatamStreams(
+    { type: 'movie', imdbId: 'tt1375666', title: 'Inception', originalTitle: 'Inception', year: 2010 },
+    { flixlatamBaseUrl: BASE, providerTimeoutMs: 12_000 },
+  );
   assert.equal(streams.length, 1);
   assert.equal(streams[0].provider, 'FlixLatam');
   assert.equal(streams[0].url, 'https://cdn.test/inception/master.m3u8');
   assert.equal(streams[0].format, 'hls');
   assert.equal(normalizeLanguage(streams[0].language).code, 'LAT');
-  // embed69 is tried first and succeeds, so the dead /vidurl/ path is never hit.
-  assert.ok(requests.some((r) => r === 'embed69.org/f/tt1375666/'));
-  assert.ok(!requests.some((r) => r.includes('/vidurl/')), 'should skip the dead /vidurl/ when embed69 succeeds');
-});
-
-test('resolveFlixLatamStreams falls back to /vidurl/ when embed69 fails', async (t) => {
-  const requests = [];
-  t.mock.method(globalThis, 'fetch', (url) => {
-    const u = new URL(url);
-    requests.push(`${u.host}${u.pathname}`);
-    if (u.host === 'embed69.org') return Promise.resolve(new Response('', { status: 404 }));
-    if (u.pathname.startsWith('/vidurl/')) {
-      return Promise.resolve(new Response(inceptionDataLinkHtml, { status: 200, headers: { 'content-type': 'text/html' } }));
-    }
-    return Promise.resolve(new Response('', { status: 404 }));
-  });
-
-  const streams = await resolveFlixLatamStreams(inceptionMeta, { flixlatamBaseUrl: BASE, providerTimeoutMs: 12_000 });
-  assert.equal(streams.length, 1);
-  assert.equal(streams[0].url, 'https://cdn.test/inception/master.m3u8');
-  assert.ok(requests.some((r) => r === 'embed69.org/f/tt1375666/'));
+  // It tried the site's /vidurl/ first (404), then the working embed69 mirror.
   assert.ok(requests.some((r) => r.includes('/vidurl/tt1375666')));
+  assert.ok(requests.some((r) => r === 'embed69.org/f/tt1375666/'));
 });
 
 test('resolveFlixLatamStreams rejects incomplete series episodes', async () => {

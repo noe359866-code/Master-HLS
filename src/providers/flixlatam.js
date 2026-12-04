@@ -133,16 +133,8 @@ function buildVidurlCandidates(baseUrl, meta) {
   const urls = [];
   if (meta?.imdbId && /^tt\d{5,12}$/i.test(meta.imdbId)) {
     const imdb = meta.imdbId;
-    // embed69.org/f/{imdb} is the live player backend and resolves directly by IMDb
-    // id; the site's own /vidurl/{imdb}/ path currently 404s (confirmed by the
-    // "FlixLatam en vivo" probe), so try the working mirror first and keep /vidurl/
-    // as a fallback in case the site restores it.
     if (meta.type === 'series') {
       const epPad = String(meta.episode).padStart(2, '0');
-      urls.push({
-        url: `https://embed69.org/f/${imdb}-${meta.season}x${epPad}/`,
-        referer: `${baseUrl}/`,
-      });
       urls.push({
         url: `${baseUrl}/vidurl/${imdb}-${meta.season}x${epPad}/`,
         referer: `${baseUrl}/serie/x`,
@@ -153,14 +145,18 @@ function buildVidurlCandidates(baseUrl, meta) {
           referer: `${baseUrl}/serie/x`,
         });
       }
-    } else {
       urls.push({
-        url: `https://embed69.org/f/${imdb}/`,
+        url: `https://embed69.org/f/${imdb}-${meta.season}x${epPad}/`,
         referer: `${baseUrl}/`,
       });
+    } else {
       urls.push({
         url: `${baseUrl}/vidurl/${imdb}/`,
         referer: `${baseUrl}/pelicula/x`,
+      });
+      urls.push({
+        url: `https://embed69.org/f/${imdb}/`,
+        referer: `${baseUrl}/`,
       });
     }
   }
