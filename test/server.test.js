@@ -168,8 +168,6 @@ test('getBaseConfig lists 17 direct sources and disables dead/download-only defa
     'enableVideoApp',
     'enableAnimeAV1',
     'enableHenaojara',
-    'enableCiberDocumentales',
-    'enableDocumentalesOnline',
   ]) {
     assert.equal(defaults[flag], true, `${flag} should default to true`);
   }
@@ -180,6 +178,12 @@ test('getBaseConfig lists 17 direct sources and disables dead/download-only defa
   // Youplex's backend WAF-blocks datacenter clients (verified via GitHub Actions) -> off default.
   assert.equal(defaults.enableYouplex, false);
   assert.equal(getBaseConfig({ ENABLE_YOUPLEX: '1' }).enableYouplex, true);
+  // Documentary aggregators host their videos on YouTube (confirmed by the live
+  // probe): kept but off by default; opt in with ENABLE_*=1.
+  assert.equal(defaults.enableCiberDocumentales, false);
+  assert.equal(defaults.enableDocumentalesOnline, false);
+  assert.equal(getBaseConfig({ ENABLE_CIBERDOCUMENTALES: '1' }).enableCiberDocumentales, true);
+  assert.equal(getBaseConfig({ ENABLE_DOCUMENTALESONLINE: '1' }).enableDocumentalesOnline, true);
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '1' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ANIMEFLV_BASE_URL: 'https://mirror.example' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '1' }).enablePelisForte, true);
@@ -217,8 +221,8 @@ test('getBaseConfig lists 17 direct sources and disables dead/download-only defa
   assert.equal(health.providers.pelisforte, false);
   assert.equal(health.providers.animeav1, true);
   assert.equal(health.providers.henaojara, true);
-  assert.equal(health.providers.ciberdocumentales, true);
-  assert.equal(health.providers.documentalesonline, true);
+  assert.equal(health.providers.ciberdocumentales, false);
+  assert.equal(health.providers.documentalesonline, false);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
   assert.equal(health.providers.cinecalidad, true);

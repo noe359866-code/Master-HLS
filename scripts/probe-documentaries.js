@@ -2,8 +2,6 @@ import { appendFile } from 'node:fs/promises';
 import * as cheerio from 'cheerio';
 import { getBaseConfig } from '../src/config.js';
 import { resolveCiberDocumentalesStreams, resolveDocumentalesOnlineStreams } from '../src/providers/documentaries.js';
-import { resolveAreaDocumentalStreams } from '../src/providers/areadocumental.js';
-import { resolveDocumaniaTVStreams } from '../src/providers/documaniatv.js';
 import { buildBrowserHeaders, fetchText, getOrigin, resolveUrl } from '../src/utils/http.js';
 import { extractEmbedCandidates } from '../src/utils/embeds.js';
 import { extractMediaUrlsFromText } from '../src/extractors/hosts.js';
@@ -27,15 +25,11 @@ const samples = [
 const providers = [
   ['CiberDocumentales', resolveCiberDocumentalesStreams],
   ['DocumentalesOnline', resolveDocumentalesOnlineStreams],
-  ['AreaDocumental', resolveAreaDocumentalStreams],
-  ['DocumaniaTV', resolveDocumaniaTVStreams],
 ];
 
 const BASE_URLS = {
   CiberDocumentales: 'https://www.ciberdocumentales.com',
   DocumentalesOnline: 'https://www.documentales-online.com',
-  AreaDocumental: 'https://www.area-documental.com',
-  DocumaniaTV: 'https://www.documaniatv.com',
 };
 
 function annotate(level, message) {

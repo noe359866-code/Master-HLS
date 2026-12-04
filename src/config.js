@@ -71,10 +71,13 @@ export function getBaseConfig(env = process.env) {
     enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, Boolean(env.ANIMEFLV_BASE_URL)),
     enableAnimeAV1: envBool(env.ENABLE_ANIMEAV1, true),
     enableHenaojara: envBool(env.ENABLE_HENAOJARA, true),
-    // WordPress documentary aggregators (Castellano, movie-type). They replace
-    // the retired Area-Documental/DocumaniaTV sources; opt out with ENABLE_*=0.
-    enableCiberDocumentales: envBool(env.ENABLE_CIBERDOCUMENTALES, true),
-    enableDocumentalesOnline: envBool(env.ENABLE_DOCUMENTALESONLINE, true),
+    // WordPress documentary aggregators (Castellano, movie-type). The live
+    // GitHub Actions probe confirmed both sites are reachable from datacenter
+    // but host their videos on YouTube (iframes=[youtube.com], no inline media),
+    // which this addon cannot extract. Kept but OFF by default (like Youplex);
+    // opt in with ENABLE_*=1 if a YouTube extractor is ever added.
+    enableCiberDocumentales: envBool(env.ENABLE_CIBERDOCUMENTALES, false),
+    enableDocumentalesOnline: envBool(env.ENABLE_DOCUMENTALESONLINE, false),
     pelis182BaseUrl: normalizeOrigin(env.PELIS182_BASE_URL, 'https://pelis182.net'),
     moviemasterBaseUrl: normalizeOrigin(env.MOVIEMASTER_BASE_URL || env.MOVIEMASTER_DEMO_URL, 'https://demo.moviemaster.lat'),
     moviemasterApiUrl: normalizeOrigin(env.MOVIEMASTER_API_URL, 'https://api.moviemaster.lat'),
