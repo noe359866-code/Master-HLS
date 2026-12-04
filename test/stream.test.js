@@ -66,6 +66,23 @@ test('qualityTier maps resolutions to marketing tiers and labels include them', 
   assert.match(hd.name, /~720p · HD · MP4/);
 });
 
+test('only 4K streams reveal their provider; hosts never leak', () => {
+  // 4K is the exception to the provider-free design: the source is shown.
+  const uhd = toStremioStream({ url: 'https://cdn.test/m.mp4', format: 'mp4', quality: '4K', detectedHeight: 2160, language: 'SUB', provider: 'MovieBox', host: 'SomeCDN' });
+  assert.match(uhd.name, /4K · UHD · MP4 · MovieBox/);
+  assert.ok(!uhd.name.includes('SomeCDN') && !uhd.title.includes('SomeCDN'), 'the host must never be exposed');
+
+  // Every quality below 4K keeps its provider-free label.
+  const fhd = toStremioStream({ url: 'https://cdn.test/m.mp4', format: 'mp4', quality: '1080p', language: 'LAT', provider: 'FlixLatam', host: 'MixDrop' });
+  assert.ok(!fhd.name.includes('FlixLatam') && !fhd.title.includes('FlixLatam'));
+  assert.ok(!fhd.name.includes('MixDrop') && !fhd.title.includes('MixDrop'));
+
+  // A 4K stream with no provider field stays clean (no trailing separator).
+  const noProv = toStremioStream({ url: 'https://cdn.test/m.m3u8', format: 'hls', quality: '4K', detectedHeight: 2160, language: 'SUB' });
+  assert.match(noProv.name, /4K · UHD · HLS/);
+  assert.ok(!/·\s*$/.test(noProv.name));
+});
+
 test('toStremioStream marks estimated quality (~) and estimated weight (≈)', () => {
   // MP4 with only a text-claimed resolution and an exact Content-Length size.
   const mp4 = toStremioStream({ url: 'https://c.test/m.mp4', format: 'mp4', quality: '1080p', language: 'LAT', videoSize: 1_500_000_000 });

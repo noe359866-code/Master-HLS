@@ -168,7 +168,7 @@ function renderLandingPage(req, config) {
       </div>
       <div class="card">
         <h2>Etiquetas diseñadas</h2>
-        <p>Sin nombres de proveedores ni hosts. Nombre: <code>🔵 1080p · FHD · HLS</code> o <code>🟣 4K · UHD · HLS</code>. Detalle: <code>🇲🇽 Latino · 💾 ≈ 1.40 GB</code> más el título. <code>~</code> = calidad estimada; <code>≈</code> = peso aproximado. Orden por idioma y calidad, con topes por proveedor para no inundar la lista.</p>
+        <p>Sin nombres de proveedores ni hosts, excepto en 4K: muestra su fuente, p. ej. <code>🟣 4K · UHD · HLS · MovieBox</code>. Nombre: <code>🔵 1080p · FHD · HLS</code>. Detalle: <code>🇲🇽 Latino · 💾 ≈ 1.40 GB</code> más el título. <code>~</code> = calidad estimada; <code>≈</code> = peso aproximado. Orden por idioma y calidad, con topes por proveedor para no inundar la lista.</p>
       </div>
     </div>
 

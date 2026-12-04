@@ -323,12 +323,12 @@ export function renderQualityShowcase({ preview = true } = {}) {
   ).join('');
   const previewHtml = preview
     ? `<div class="stream-preview" role="img" aria-label="Ejemplo de cómo se ven las etiquetas en Stremio">
-        ${previewRow('q-4k', '🟣 4K · UHD · HLS', '📝 Subtitulado · 💾 ≈ 8.2 GB')}
+        ${previewRow('q-4k', '🟣 4K · UHD · HLS · MovieBox', '📝 Subtitulado · 💾 ≈ 8.2 GB')}
         ${previewRow('q-1080', '🔵 1080p · FHD · HLS', '🇲🇽 Latino · 💾 ≈ 1.40 GB')}
         ${previewRow('q-720', '🟢 ~720p · HD · MP4', '🇪🇸 Castellano · 💾 700 MB')}
       </div>
       <p class="preview-legend"><span><b>~</b> calidad estimada (según el proveedor)</span><span><b>≈</b> peso aproximado</span></p>
-      <p class="preview-caption">Así se leen en Stremio: calidad + tier + formato arriba; idioma y tamaño abajo. Funciona en celular, PC y laptop.</p>`
+      <p class="preview-caption">Así se leen en Stremio: calidad + tier + formato arriba; idioma y tamaño abajo. Solo el 4K muestra su fuente (p. ej. MovieBox); el resto sigue sin proveedor. Funciona en celular, PC y laptop.</p>`
     : '';
   return `<div class="quality-showcase"><div class="quality-grid">${cards}</div>${previewHtml}</div>`;
 }
