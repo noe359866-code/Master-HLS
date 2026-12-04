@@ -23,6 +23,23 @@ function nextData(html) {
 async function main() {
   const out = [];
   const log = (s) => { out.push(s); if (process.env.GITHUB_ACTIONS) console.log(`::notice::${s.replace(/%/g, '%25').replace(/\n/g, '%0A')}`); else console.log(s); };
+  // Decisive: does PoseidonHD2 expose the shared /wp-api/v1 JSON protocol (like Cuevana3)?
+  for (const apiBase of [`${BASE}/wp-api/v1`, `https://api.poseidonhd2.co/wp-api/v1`]) {
+    const u = `${apiBase}/search?${new URLSearchParams({ q: 'Inception', page: '1', postType: 'any', postsPerPage: '24' })}`;
+    const r = await get(u, { headers: { ...H, Accept: 'application/json', Referer: `${BASE}/` } });
+    let posts = null;
+    try { posts = JSON.parse(r.body)?.data?.posts; } catch {}
+    log(`WP-API ${trunc(apiBase)} HTTP ${r.status} ${r.body.length}B posts=${Array.isArray(posts) ? posts.length : 'no-json'} :: ${r.body.replace(/\s+/g, ' ').slice(0, 120)}`);
+    if (Array.isArray(posts) && posts.length) {
+      const p = posts[0];
+      log(`WP-API post0 keys=${Object.keys(p).slice(0, 12).join(',')} _id=${p._id} title=${p.title} type=${p.type || p.postType}`);
+      const pl = await get(`${apiBase}/player?postId=${encodeURIComponent(p._id)}`, { headers: { ...H, Accept: 'application/json', Referer: `${BASE}/` } });
+      let embeds = null;
+      try { embeds = JSON.parse(pl.body)?.data?.embeds; } catch {}
+      log(`WP-API player HTTP ${pl.status} embeds=${Array.isArray(embeds) ? embeds.length : 'no-json'} :: ${Array.isArray(embeds) ? embeds.slice(0, 3).map((e) => `${e.language || e.lang || '?'}:${trunc(e.url || '')}`).join(' | ') : pl.body.slice(0, 100)}`);
+      break;
+    }
+  }
   const s = await get(`${BASE}/search?q=Inception`);
   const link = (s.body.match(/\/pelicula\/\d+\/[a-z0-9-]+/i) || [])[0];
   if (!link) { log(`sin-link search HTTP ${s.status}`); return; }
