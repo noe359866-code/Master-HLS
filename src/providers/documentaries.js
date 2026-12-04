@@ -99,7 +99,7 @@ function scoreCard(card, meta) {
  * pick the best title match, open the post and resolve its player to HLS/MP4.
  */
 function makeDocumentaryResolver({ provider, baseUrl: defaultBase, configKey }) {
-  return async function resolveDocumentaryStreams(meta, config = {}) {
+  return async function resolveDocumentaryStreams(meta, config = {}, { observe } = {}) {
     // Documentaries are standalone films; never substitute a series episode.
     if (meta.type !== 'movie') return [];
 
@@ -112,11 +112,13 @@ function makeDocumentaryResolver({ provider, baseUrl: defaultBase, configKey }) 
     let best = null;
     let bestScore = 0;
     for (const q of queries) {
-      const res = await fetchText(`${baseUrl}/?s=${encodeURIComponent(q)}`, {
+      const searchUrl = `${baseUrl}/?s=${encodeURIComponent(q)}`;
+      const res = await fetchText(searchUrl, {
         headers,
         timeoutMs: Math.min(timeoutMs, 7500),
         retries: 1,
       });
+      observe?.({ stage: 'search', response: res, requestedUrl: searchUrl, matched: false });
       if (!res.ok || !res.text) continue;
       for (const card of parseDocumentaryCards(res.text, baseUrl)) {
         const score = scoreCard(card, meta);
@@ -134,6 +136,7 @@ function makeDocumentaryResolver({ provider, baseUrl: defaultBase, configKey }) 
       timeoutMs: Math.min(timeoutMs, 8500),
       retries: 1,
     });
+    observe?.({ stage: 'detail', response: pageRes, requestedUrl: best.url, matched: true });
     if (!pageRes.ok || !pageRes.text) return [];
 
     return resolvePageStreams(pageRes.text, pageRes.url || best.url, {
