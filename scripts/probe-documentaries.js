@@ -2,6 +2,8 @@ import { appendFile } from 'node:fs/promises';
 import * as cheerio from 'cheerio';
 import { getBaseConfig } from '../src/config.js';
 import { resolveCiberDocumentalesStreams, resolveDocumentalesOnlineStreams } from '../src/providers/documentaries.js';
+import { resolveAreaDocumentalStreams } from '../src/providers/areadocumental.js';
+import { resolveDocumaniaTVStreams } from '../src/providers/documaniatv.js';
 import { buildBrowserHeaders, fetchText, getOrigin, resolveUrl } from '../src/utils/http.js';
 import { extractEmbedCandidates } from '../src/utils/embeds.js';
 import { extractMediaUrlsFromText } from '../src/extractors/hosts.js';
@@ -25,7 +27,16 @@ const samples = [
 const providers = [
   ['CiberDocumentales', resolveCiberDocumentalesStreams],
   ['DocumentalesOnline', resolveDocumentalesOnlineStreams],
+  ['AreaDocumental', resolveAreaDocumentalStreams],
+  ['DocumaniaTV', resolveDocumaniaTVStreams],
 ];
+
+const BASE_URLS = {
+  CiberDocumentales: 'https://www.ciberdocumentales.com',
+  DocumentalesOnline: 'https://www.documentales-online.com',
+  AreaDocumental: 'https://www.area-documental.com',
+  DocumaniaTV: 'https://www.documaniatv.com',
+};
 
 function annotate(level, message) {
   if (!process.env.GITHUB_ACTIONS) return console.log(message);
@@ -117,12 +128,8 @@ async function main() {
 
   // Structural diagnostics: dump the first-sample search page per provider.
   lines.push('', '#### Diagnóstico estructural de la búsqueda', '');
-  const baseUrls = {
-    CiberDocumentales: config.ciberdocumentalesBaseUrl,
-    DocumentalesOnline: config.documentalesonlineBaseUrl,
-  };
   for (const [provider] of providers) {
-    const diag = await diagnoseSearch(baseUrls[provider], samples[0].title);
+    const diag = await diagnoseSearch(BASE_URLS[provider], samples[0].title);
     lines.push(`- **${provider}** (\`/?s=${samples[0].title}\`): ${diag}`);
     annotate('notice', `DIAG ${provider}: ${diag}`);
   }
