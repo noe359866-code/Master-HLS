@@ -1,0 +1,27 @@
+name: Cuevana3 en vivo
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/cuevana-probe.yml'
+      - 'scripts/probe-cuevana.js'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Sondear Cuevana3.eu (página→player→embed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Sondear Cuevana3.eu
+        run: node scripts/probe-cuevana.js
