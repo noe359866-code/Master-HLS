@@ -1,6 +1,6 @@
 import * as cheerio from 'cheerio';
 import { buildBrowserHeaders, fetchText, getOrigin, resolveUrl } from '../utils/http.js';
-import { buildTitleQueries, resolvePageStreams, scoreTitle } from '../utils/embeds.js';
+import { buildTitleQueries, normalizeTitle, resolvePageStreams, scoreTitle } from '../utils/embeds.js';
 
 /* ------------------------------------------------------------------ *\
  * WordPress documentary aggregators (CiberDocumentales, Documentales
@@ -85,6 +85,18 @@ export function parseDocumentaryCards(html, baseUrl) {
 
 function scoreCard(card, meta) {
   let score = scoreTitle(card.title, meta);
+  // Documentary posts are often episodes titled "Series: Episode" or
+  // "Episode (Series)". When the card contains the full requested title as a
+  // substring (and that title is substantial), treat it as a strong match so a
+  // series-name query still resolves one of its episode posts.
+  const cand = normalizeTitle(card.title);
+  for (const t of [meta?.title, meta?.originalTitle, ...(Array.isArray(meta?.titles) ? meta.titles : [])]) {
+    const nt = normalizeTitle(t);
+    if (nt && nt.length >= 8 && nt.split(' ').length >= 2 && cand.includes(nt)) {
+      score = Math.max(score, 80);
+      break;
+    }
+  }
   if (score < 40) return score;
   if (meta.year && card.year) {
     const diff = Math.abs(Number(meta.year) - card.year);

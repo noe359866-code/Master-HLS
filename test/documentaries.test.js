@@ -120,6 +120,23 @@ test('resolveDocumentalesOnlineStreams resolves a movie and tags CAST audio', as
   assert.equal(streams[0].format, 'mp4');
 });
 
+test('resolveCiberDocumentalesStreams matches an episode post from a series-name query', async (t) => {
+  const server = documentaryServer(t, {
+    slug: '/el-hombre-y-la-tierra-mi-amiga-la-nutria/',
+    title: 'El Hombre y la Tierra: Mi Amiga la Nutria',
+    mediaPath: '/video/master.m3u8',
+  });
+  await listen(server);
+  const base = origin(server);
+  const streams = await resolveCiberDocumentalesStreams(
+    { type: 'movie', title: 'El Hombre y la Tierra', titles: ['El Hombre y la Tierra'] },
+    { ciberdocumentalesBaseUrl: base, providerTimeoutMs: 8000 },
+  );
+  assert.ok(streams.length >= 1, 'a series-name query should resolve one of its episode posts');
+  assert.equal(streams[0].url, `${base}/video/master.m3u8`);
+  assert.equal(streams[0].provider, 'CiberDocumentales');
+});
+
 test('documentary resolvers ignore series requests', async () => {
   const meta = { type: 'series', title: 'X', season: 1, episode: 1 };
   assert.deepEqual(await resolveCiberDocumentalesStreams(meta, {}), []);
