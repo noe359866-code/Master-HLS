@@ -60,11 +60,15 @@ export function getBaseConfig(env = process.env) {
     enableCuevana3: envBool(env.ENABLE_CUEVANA3, true),
     enableFanPelis: envBool(env.ENABLE_FANPELIS, true),
     enablePelisForte: envBool(env.ENABLE_PELISFORTE, Boolean(env.PELISFORTE_BASE_URL)),
-    // MovieNerds (movienerds.site) is a client-side React SPA: the served watch
-    // page is an empty `<div id="root">` shell with no player/iframe/media in the
-    // HTML, so this HTML scraper resolves nothing. Disabled by default like the
-    // other dead sources; opt in with ENABLE_MOVIENERDS=1 or a working mirror.
-    enableMovienerds: envBool(env.ENABLE_MOVIENERDS, Boolean(env.MOVIENERDS_BASE_URL)),
+    // MovieBox (moviebox.ph / aoneroom) exposes plain JSON APIs (no browser WAF)
+    // and resolves 2160p 4K original-audio MP4s + esla (LAT) / es (CAST) dubs.
+    enableMovieBox: envBool(env.ENABLE_MOVIEBOX, true),
+    movieboxSpanish: envBool(env.MOVIEBOX_SPANISH, true),
+    // FlixLatam (flixlatam.com / embed69.org) resolves movies and series in LAT/CAST/SUB
+    // with Anubis PoW + AES-CBC link decryption.
+    enableFlixLatam: envBool(env.ENABLE_FLIXLATAM, true),
+    // FrikiSeries (frikiserie.com) specializes in classic/retro animated series in LAT.
+    enableFrikiSeries: envBool(env.ENABLE_FRIKISERIES ?? env.ENABLE_FRIKISERIE, true),
     // Youplex's scraper backend (api.youplex.site) sits behind a WAF that returns 403
     // to datacenter/non-browser clients even with valid HMAC signing + browser headers
     // (confirmed via the "Youplex en vivo" GitHub Actions probe). It only resolves from
@@ -82,8 +86,9 @@ export function getBaseConfig(env = process.env) {
     enableVideoAPI: envBool(env.ENABLE_VIDEOAPI, true),
     // VidRift (vidrift.net) exposes a keyless TMDB-keyed embed
     // (`embed.vidrift.net/embed/{movie|tv}/…`) that answers with its own
-    // `/api/boot` + `/api/source` JSON. Enabled by default: it needs no key.
-    enableVidRift: envBool(env.ENABLE_VIDRIFT, true),
+    // `/api/boot` + `/api/source` JSON, but datacenter egresses receive 403.
+    // Off by default; opt in with ENABLE_VIDRIFT=1 on a non-blocked network.
+    enableVidRift: envBool(env.ENABLE_VIDRIFT, false),
     // GanoVideo (ganovideo.com), DramaFun (dah.dramafuntv.com) and FlixHQ
     // (flixhqz.com) have no TMDB-keyed player: their only entry point is the
     // site's own search/catalog, which this addon never lists (catalogs come from
@@ -96,13 +101,6 @@ export function getBaseConfig(env = process.env) {
     enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, Boolean(env.ANIMEFLV_BASE_URL)),
     enableAnimeAV1: envBool(env.ENABLE_ANIMEAV1, true),
     enableHenaojara: envBool(env.ENABLE_HENAOJARA, true),
-    // WordPress documentary aggregators (Castellano, movie-type). The live
-    // GitHub Actions probe confirmed both sites are reachable from datacenter
-    // but host their videos on YouTube (iframes=[youtube.com], no inline media),
-    // which this addon cannot extract. Kept but OFF by default (like Youplex);
-    // opt in with ENABLE_*=1 if a YouTube extractor is ever added.
-    enableCiberDocumentales: envBool(env.ENABLE_CIBERDOCUMENTALES, false),
-    enableDocumentalesOnline: envBool(env.ENABLE_DOCUMENTALESONLINE, false),
     pelis182BaseUrl: normalizeOrigin(env.PELIS182_BASE_URL, 'https://pelis182.net'),
     moviemasterBaseUrl: normalizeOrigin(env.MOVIEMASTER_BASE_URL || env.MOVIEMASTER_DEMO_URL, 'https://demo.moviemaster.lat'),
     moviemasterApiUrl: normalizeOrigin(env.MOVIEMASTER_API_URL, 'https://api.moviemaster.lat'),
@@ -112,7 +110,10 @@ export function getBaseConfig(env = process.env) {
     fanpelisBaseUrl: normalizeOrigin(env.FANPELIS_BASE_URL, 'https://fanpelis.to'),
     fanpelisApiUrl: normalizeOrigin(env.FANPELIS_API_URL, ''),
     pelisforteBaseUrl: normalizeOrigin(env.PELISFORTE_BASE_URL, 'https://www2.pelisforte.se'),
-    movienerdsBaseUrl: normalizeOrigin(env.MOVIENERDS_BASE_URL, 'https://movienerds.site'),
+    movieboxH5ApiUrl: normalizeOrigin(env.MOVIEBOX_H5_API_URL, 'https://h5-api.aoneroom.com'),
+    movieboxDetailApiUrl: normalizeOrigin(env.MOVIEBOX_DETAIL_API_URL, 'https://h5.aoneroom.com'),
+    flixlatamBaseUrl: normalizeOrigin(env.FLIXLATAM_BASE_URL, 'https://flixlatam.com'),
+    frikiserieBaseUrl: normalizeOrigin(env.FRIKISERIE_BASE_URL || env.FRIKISERIES_BASE_URL, 'https://www.frikiserie.com'),
     youplexBaseUrl: normalizeOrigin(env.YOUPLEX_BASE_URL, 'https://www.youplex.site'),
     youplexApiUrl: normalizeOrigin(env.YOUPLEX_API_URL, 'https://api.youplex.site'),
     youplexScraperSecret: String(env.YOUPLEX_SCRAPER_SECRET || '').trim(),
@@ -122,8 +123,6 @@ export function getBaseConfig(env = process.env) {
     animeflvBaseUrl: normalizeOrigin(env.ANIMEFLV_BASE_URL, 'https://www4.animeflv.net'),
     animeav1BaseUrl: normalizeOrigin(env.ANIMEAV1_BASE_URL, 'https://animeav1.com'),
     henaojaraBaseUrl: normalizeOrigin(env.HENAOJARA_BASE_URL, 'https://ww1.henaojara.net'),
-    ciberdocumentalesBaseUrl: normalizeOrigin(env.CIBERDOCUMENTALES_BASE_URL, 'https://www.ciberdocumentales.com'),
-    documentalesonlineBaseUrl: normalizeOrigin(env.DOCUMENTALESONLINE_BASE_URL, 'https://www.documentales-online.com'),
     videoappBaseUrl: normalizeOrigin(env.VIDEOAPP_BASE_URL, 'https://videoapp.mov'),
     videoapiBaseUrl: normalizeOrigin(env.VIDEOAPI_BASE_URL, 'https://videoapi.la'),
     vidriftBaseUrl: normalizeOrigin(env.VIDRIFT_BASE_URL, 'https://embed.vidrift.net'),
@@ -146,7 +145,7 @@ export function getBaseConfig(env = process.env) {
  *   - tmdb:series:1396:1:1
  *   - tmdb:tv:1396:1:1
  */
-export function parseStremioId(type, rawId) {
+export function parseStremioId(type, rawId, { requireEpisode = true } = {}) {
   if (type !== 'movie' && type !== 'series') {
     return null;
   }
@@ -172,9 +171,12 @@ export function parseStremioId(type, rawId) {
   if (/^tt\d{5,12}$/i.test(parts[0])) {
     imdbId = parts[0].toLowerCase();
     if (type === 'series') {
-      if (parts.length < 3) return null;
-      season = Number.parseInt(parts[1], 10);
-      episode = Number.parseInt(parts[2], 10);
+      if (parts.length >= 3) {
+        season = Number.parseInt(parts[1], 10);
+        episode = Number.parseInt(parts[2], 10);
+      } else if (requireEpisode || parts.length > 1) {
+        return null;
+      }
     } else if (parts.length > 1) {
       return null;
     }
@@ -189,9 +191,12 @@ export function parseStremioId(type, rawId) {
     idx += 1;
 
     if (type === 'series') {
-      if (parts.length < idx + 2) return null;
-      season = Number.parseInt(parts[idx], 10);
-      episode = Number.parseInt(parts[idx + 1], 10);
+      if (parts.length >= idx + 2) {
+        season = Number.parseInt(parts[idx], 10);
+        episode = Number.parseInt(parts[idx + 1], 10);
+      } else if (requireEpisode || parts.length > idx) {
+        return null;
+      }
     } else if (parts.length > idx) {
       return null;
     }
@@ -199,7 +204,7 @@ export function parseStremioId(type, rawId) {
     return null;
   }
 
-  if (type === 'series') {
+  if (type === 'series' && (requireEpisode || season !== null || episode !== null)) {
     if (!Number.isInteger(season) || season < 0 || !Number.isInteger(episode) || episode < 1) {
       return null;
     }

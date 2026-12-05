@@ -246,6 +246,46 @@ test('resolveFanPelisStreams resolves via /api/rest/ JSON and upgrades videoapp.
   );
 });
 
+test('resolveFanPelisStreams falls back to HTML when /api/rest/player returns empty embeds', async (t) => {
+  let base = '';
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, base || 'http://127.0.0.1');
+    const json = (data) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: false, data }));
+    };
+    if (u.pathname === '/api/rest/search') {
+      return json({
+        posts: [{ _id: 501, title: 'Matrix (1999)', original_title: 'The Matrix', type: 'movies', release_date: '1999-03-31' }],
+      });
+    }
+    if (u.pathname === '/api/rest/player') return json({ embeds: [] });
+    if (req.url.startsWith('/?s=')) {
+      res.writeHead(200, HTML);
+      return res.end(`<article><a href="${base}/peliculas/matrix-1999"><h3>Matrix</h3><span>1999</span></a></article>`);
+    }
+    if (u.pathname === '/peliculas/matrix-1999') {
+      res.writeHead(200, HTML);
+      return res.end(`<iframe src="${base}/embed/matrix"></iframe>`);
+    }
+    if (u.pathname === '/embed/matrix') {
+      res.writeHead(200, HTML);
+      return res.end(`<video src="https://cdn.fan.example/matrix-html.m3u8"></video>`);
+    }
+    res.writeHead(404).end();
+  });
+  await listen(server);
+  t.after(() => server.close());
+  base = origin(server);
+
+  const streams = await resolveFanPelisStreams(
+    { type: 'movie', title: 'Matrix', year: 1999 },
+    { fanpelisBaseUrl: base, providerTimeoutMs: 5000 },
+  );
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, 'https://cdn.fan.example/matrix-html.m3u8');
+});
+
 /* ------------------------------ PelisForte ------------------------------ */
 
 test('parsePelisForteCards strips branding and reads year', () => {

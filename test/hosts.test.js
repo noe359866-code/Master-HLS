@@ -146,3 +146,70 @@ test('Okru extractor falls back to hlsManifestUrl when videos array is empty', a
   assert.equal(streams[0].format, 'hls');
   assert.equal(streams[0].url, 'https://vd2.mycdn.me/hls/stream.m3u8?sig=abc');
 });
+
+test('StreamWish/VidHide extractors resolve extensionless hls4 links, .txt playlists and reverse-typed HLS sources', async (t) => {
+  let base = '';
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    if (req.url === '/streamwish/e/1') {
+      res.end(`<script>var links = {"hls4":"/stream/token-123","hls2":"https://cdn.sw.example/alt.txt"};</script>`);
+      return;
+    }
+    if (req.url === '/typed-reverse') {
+      res.end(`<script>var cfg = {type:"application/x-mpegURL", file:"${base}/hls/no-ext-stream"};</script>`);
+      return;
+    }
+    if (req.url === '/pct-encoded') {
+      res.end(`<script>var p = decodeURIComponent("https%3A%2F%2Fcdn.pct.example%2Fvideo%2Fmaster.m3u8%3Ft%3D1");</script>`);
+      return;
+    }
+    res.end('');
+  });
+  const port = await listen(server);
+  base = `http://127.0.0.1:${port}`;
+  t.after(() => server.close());
+
+  const sw = await extractStreamsFromEmbed(`${base}/streamwish/e/1`, { host: 'StreamWish' });
+  assert.equal(sw.length, 2);
+  assert.equal(sw[0].format, 'hls');
+  assert.equal(sw[0].url, `${base}/stream/token-123`);
+  assert.equal(sw[1].url, 'https://cdn.sw.example/alt.txt');
+
+  const rev = await extractStreamsFromEmbed(`${base}/typed-reverse`, { host: 'Embed' });
+  assert.equal(rev.length, 1);
+  assert.equal(rev[0].format, 'hls');
+  assert.equal(rev[0].url, `${base}/hls/no-ext-stream`);
+
+  const pct = await extractStreamsFromEmbed(`${base}/pct-encoded`, { host: 'Embed' });
+  assert.equal(pct.length, 1);
+  assert.equal(pct[0].format, 'hls');
+  assert.equal(pct[0].url, 'https://cdn.pct.example/video/master.m3u8?t=1');
+});
+
+test('generic extractor follows JS redirects and 2-hop wrapper iframes to reach HLS', async (t) => {
+  let base = '';
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    if (req.url === '/redir') {
+      res.end(`<script>window.location.replace("${base}/wrap");</script>`);
+      return;
+    }
+    if (req.url === '/wrap') {
+      res.end(`<iframe data-src="${base}/player"></iframe>`);
+      return;
+    }
+    if (req.url === '/player') {
+      res.end(`<script>var player = {hls:"https://cdn.example/hop/master.m3u8"};</script>`);
+      return;
+    }
+    res.end('');
+  });
+  const port = await listen(server);
+  base = `http://127.0.0.1:${port}`;
+  t.after(() => server.close());
+
+  const streams = await extractStreamsFromEmbed(`${base}/redir`, { host: 'Embed' });
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].format, 'hls');
+  assert.equal(streams[0].url, 'https://cdn.example/hop/master.m3u8');
+});

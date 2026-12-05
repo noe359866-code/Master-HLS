@@ -233,6 +233,74 @@ test('server exposes catalog + meta resources and routes when TMDB key is set', 
   assert.equal(meta.meta.imdb_id, 'tt0137523');
 });
 
+test('server resolves /meta/series for tmdb: and tt: IDs without episode suffix and avoids caching null meta', async (t) => {
+  const { base } = await startTmdb(t, (path, params) => {
+    if (path === '/find/tt0903747') return { tv_results: [{ id: 1396 }] };
+    if (path === '/tv/1396') {
+      if (params.append_to_response?.includes('season/1')) {
+        return {
+          'season/1': { episodes: [{ episode_number: 1, name: 'Pilot' }] },
+          'season/2': { episodes: [{ episode_number: 1, name: 'S2E1' }] },
+          'season/3': { episodes: [{ episode_number: 1, name: 'S3E1' }] },
+          'season/4': { episodes: [{ episode_number: 1, name: 'S4E1' }] },
+          'season/5': { episodes: [{ episode_number: 1, name: 'S5E1' }] },
+        };
+      }
+      return {
+        ...TV_DETAIL,
+        seasons: [1, 2, 3, 4, 5].map((n) => ({ season_number: n })),
+      };
+    }
+    return null;
+  });
+
+  const baseConfig = { ...getBaseConfig({}), tmdbApiKey: 'test', tmdbApiBase: base, enableCatalogs: true, logRequests: false };
+  const app = createApp({ baseConfig });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+
+  // Series meta by tmdb:<id> (catalog item click in Stremio)
+  const resSeries = await fetch(`${url}/meta/series/tmdb:1396.json`);
+  assert.equal(resSeries.headers.get('cache-control'), 'public, max-age=21600');
+  const bodySeries = await resSeries.json();
+  assert.equal(bodySeries.meta.id, 'tmdb:1396');
+  assert.equal(bodySeries.meta.videos.length, 5);
+  assert.equal(bodySeries.meta.videos[4].id, 'tmdb:1396:5:1');
+
+  // Series meta by IMDb tt<id>
+  clearCatalogCaches();
+  const resImdb = await fetch(`${url}/meta/series/tt0903747.json`);
+  const bodyImdb = await resImdb.json();
+  assert.equal(bodyImdb.meta.id, 'tmdb:1396');
+
+  // Unknown item returns meta: null with Cache-Control: no-store
+  const resMissing = await fetch(`${url}/meta/movie/tmdb:99999999.json`);
+  assert.equal(resMissing.headers.get('cache-control'), 'no-store');
+  const bodyMissing = await resMissing.json();
+  assert.equal(bodyMissing.meta, null);
+
+  // Empty catalog response uses Cache-Control: no-store
+  const resEmptyCat = await fetch(`${url}/catalog/movie/mh-buscar.json`);
+  assert.equal(resEmptyCat.headers.get('cache-control'), 'no-store');
+});
+
+test('resolveTmdbMeta retries with lightweight append_to_response if full TMDB detail fails', async (t) => {
+  const { base, requests } = await startTmdb(t, (path, params) => {
+    if (path === '/movie/550') {
+      if (params.append_to_response?.includes('images')) return null;
+      return { id: 550, title: 'Fight Club', external_ids: { imdb_id: 'tt0137523' } };
+    }
+    return null;
+  });
+  const { meta } = await resolveTmdbMeta({ type: 'movie', tmdbId: '550' }, cfg(base));
+  assert.equal(meta.id, 'tmdb:550');
+  assert.equal(meta.imdb_id, 'tt0137523');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].params.append_to_response, 'external_ids');
+});
+
 test('server hides catalog/meta resources without a TMDB key', async (t) => {
   const baseConfig = { ...getBaseConfig({}), tmdbApiKey: '', logRequests: false };
   const app = createApp({ baseConfig });

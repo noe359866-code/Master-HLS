@@ -150,7 +150,7 @@ export function parseDetailPage(html, pageUrl, baseUrl = 'https://pelis182.net')
         const iframeUrl = parseIframeFromAttr($(btn).attr('data-iframe'), baseUrl);
         if (!iframeUrl) return;
         let { season, episode } = parseEpisodeNumbers(label, effSeason, idx + 1);
-        const key = `${season}:${episode}`;
+        const key = `${season}:${episode}:${iframeUrl}`;
         if (!seenPairs.has(key)) {
           seenPairs.add(key);
           episodes.push({ season, episode, label, url: iframeUrl });
@@ -315,12 +315,9 @@ export async function resolvePelis182Streams(meta, config) {
 
   let embeds = [];
   if (meta.type === 'series') {
-    const ep = detail.episodes.find(
-      (item) => item.season === meta.season && item.episode === meta.episode,
-    );
-    if (ep) {
-      embeds = [{ label: ep.label || 'Pelis182', url: ep.url }];
-    }
+    embeds = detail.episodes
+      .filter((item) => item.season === meta.season && item.episode === meta.episode)
+      .map((ep) => ({ label: ep.label || 'Pelis182', url: ep.url }));
   } else {
     embeds = detail.movieEmbeds;
   }
@@ -328,14 +325,21 @@ export async function resolvePelis182Streams(meta, config) {
   if (embeds.length === 0) return [];
 
   const extracted = await Promise.allSettled(
-    embeds.slice(0, 6).map((embed) =>
-      extractStreamsFromEmbed(embed.url, {
+    embeds.slice(0, 6).map((embed) => {
+      const hint = `${embed.label || ''} ${detail.title || ''}`;
+      let embedLang = 'No identificado';
+      if (/\b(?:dual|multi)\b/i.test(hint)) embedLang = 'DUAL';
+      else if (/\b(?:castellano|español\s*españa|esp)\b/i.test(hint)) embedLang = 'CAST';
+      else if (/\b(?:subtitulad[oa]?|sub|vose)\b/i.test(hint)) embedLang = 'SUB';
+      else if (/\b(?:ingl[eé]s|english|eng)\b/i.test(hint)) embedLang = 'ENG';
+      else if (/\b(?:latino|latam|lat)\b/i.test(hint)) embedLang = 'LAT';
+      return extractStreamsFromEmbed(embed.url, {
         host: /paulinito/i.test(embed.url) ? 'Paulinito' : embed.label,
-        language: 'LAT',
+        language: embedLang,
         referer: detailUrl,
         timeoutMs: 8000,
-      }),
-    ),
+      });
+    }),
   );
 
   const out = [];

@@ -2,10 +2,16 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
 import {
+  decodeDotBase64Link,
   decodeJuicyCodes,
+  decryptAesCbc,
   decryptBysePlayback,
   decryptVoeF7Payload,
   evaluateJsConcatSubstrings,
+  extractAnubisChallenge,
+  resolveEmbed69Html,
+  solveAnubisChallenge,
+  solvePow,
   unpackAllDeanEdwards,
 } from '../src/utils/crypto.js';
 
@@ -65,4 +71,55 @@ test('decryptBysePlayback decrypts AES-256-GCM Filemoon/Byse playback JSON', () 
 test('evaluateJsConcatSubstrings resolves Streamtape botlink expressions', () => {
   const expr = `'//streamtape.com/get_' + ('xxvideo?id=123'.substring(2))`;
   assert.equal(evaluateJsConcatSubstrings(expr), '//streamtape.com/get_video?id=123');
+});
+
+test('resolveEmbed69Html solves PoW + AES-CBC, LINK_CHALLENGE, dot-base64 and .ODDIV links', () => {
+  const challenge = 'testchal';
+  const salt = 'testsalt';
+  const aesKey = solvePow(challenge, 2, salt);
+  assert.ok(aesKey instanceof Buffer);
+  assert.equal(aesKey.length, 32);
+
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv('aes-256-cbc', aesKey, iv);
+  const encrypted = Buffer.concat([
+    iv,
+    cipher.update('https://morencius.com/embed/abc123', 'utf8'),
+    cipher.final(),
+  ]).toString('base64');
+
+  const dotPayload = Buffer.from(JSON.stringify({ link: 'https://voe.sx/e/xyz987' }), 'utf8').toString('base64url');
+  const dotLink = `hdr.${dotPayload}.sig`;
+
+  const html = `
+    <script>
+      const POW_CHALLENGE = '${challenge}';
+      const POW_DIFFICULTY = 2;
+      const POW_SALT = '${salt}';
+      const dataLink = [
+        {
+          "video_language": "LAT",
+          "sortedEmbeds": [
+            { "servername": "vidhide", "link": "${encrypted}" },
+            { "servername": "voe", "link": "${dotLink}" },
+            { "servername": "download", "link": "https://mega.nz/file/ignored" }
+          ]
+        }
+      ];
+    </script>
+  `;
+
+  const servers = resolveEmbed69Html(html);
+  assert.equal(servers.length, 2);
+  assert.equal(servers[0].url, 'https://morencius.com/embed/abc123');
+  assert.equal(servers[0].language, 'LAT');
+  assert.equal(servers[1].url, 'https://voe.sx/e/xyz987');
+
+  const anubisHtml = `<script id="anubis_challenge">{"challenge":{"id":"ch-1","randomData":"seed42","difficulty":2}}</script>`;
+  const extracted = extractAnubisChallenge(anubisHtml);
+  assert.deepEqual(extracted, { id: 'ch-1', randomData: 'seed42', difficulty: 2 });
+  const solved = solveAnubisChallenge(extracted.randomData, extracted.difficulty);
+  assert.ok(solved && solved.hash.startsWith('00'));
+  assert.equal(decodeDotBase64Link('not-three-parts'), null);
+  assert.equal(decryptAesCbc('invalid', Buffer.alloc(32)), null);
 });

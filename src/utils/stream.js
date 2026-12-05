@@ -44,6 +44,9 @@ export function classifyMediaUrl(url, declaredType = '') {
     return null;
   }
 
+  const typeHint = String(declaredType || '').toLowerCase();
+  const hasHlsHint = /(?:mpegurl|hls|m3u8)/i.test(typeHint);
+
   // Explicitly reject non-stream extensions
   if (/\.(?:html?|php|js|css|jpe?g|png|gif|webp|svg|vtt|srt|ass|zip|rar|torrent|mkv|avi|flv|wmv|ts|m4s)$/i.test(pathname)) {
     // Exception: streamtape get_video?id=...&stream=1 is MP4 even if no extension, and php endpoints are rejected unless explicitly streamtape
@@ -54,24 +57,26 @@ export function classifyMediaUrl(url, declaredType = '') {
 
   // Only media extensions/paths may pass: a `.jpg`/`.html`/`.zip` URL can
   // never become a stream even if a provider declares it as one.
+  // Allow `.txt` ONLY when an extractor explicitly declares HLS (several CDNs
+  // serve `#EXTM3U` master playlists under `.txt`, verified live before delivery).
   if (pathname && !MEDIA_EXTENSION_ALLOWLIST.test(pathname) && /\.(?:[a-z0-9]{2,5})$/.test(pathname)) {
-    return null;
+    if (!(hasHlsHint && /\.txt$/i.test(pathname))) {
+      return null;
+    }
   }
 
-  const typeHint = String(declaredType || '').toLowerCase();
-
   if (
-    /\.m3u8(?:$|\?)/i.test(pathname + search) ||
+    /\.m3u8(?:$|[/?#&;])/i.test(pathname + search) ||
     /\/m3u8(?:\/|$)/i.test(pathname) ||
     /\(format=m3u8/i.test(pathname) ||
     /(?:^|[?&])(?:format|type|output|protocol)=(?:m3u8|hls)\b/i.test(search) ||
-    /(?:mpegurl|hls|m3u8)/i.test(typeHint)
+    hasHlsHint
   ) {
     return 'hls';
   }
 
   if (
-    /\.mp4(?:$|\?)/i.test(pathname + search) ||
+    /\.mp4(?:$|[/?#&;])/i.test(pathname + search) ||
     /video\/mp4/i.test(typeHint) ||
     typeHint === 'mp4' ||
     /streamtape\.[^/]+\/get_video/i.test(trimmed)
@@ -80,7 +85,7 @@ export function classifyMediaUrl(url, declaredType = '') {
   }
 
   if (
-    /\.mpd(?:$|\?)/i.test(pathname + search) ||
+    /\.mpd(?:$|[/?#&;])/i.test(pathname + search) ||
     /\/dash(?:\/|$)/i.test(pathname) ||
     /(?:^|[?&])(?:format|type|output|protocol)=(?:mpd|dash)\b/i.test(search) ||
     /dash\+xml|mpeg-dash|application\/dash/i.test(typeHint)
@@ -98,17 +103,25 @@ export function isMediaContentType(raw) {
 
 export function normalizeLanguage(rawLang = '') {
   const s = String(rawLang || '').trim().toLowerCase();
-  if (!s) return { code: 'LAT', label: '🇲🇽 Latino' };
-  if (/dual|multi(?:audio|lenguaje)?/.test(s)) {
+  if (!s || /^(?:no\s+identificado|unknown|und|n\/[da]|sin\s+idioma)$/i.test(s)) {
+    return { code: 'UNK', label: '🎧 Audio N/D' };
+  }
+  if (/\b(?:dual|multi(?:audio|lenguaje)?)\b/.test(s) || (/latino/.test(s) && /ingl[eé]s|english/.test(s))) {
     return { code: 'DUAL', label: '🌐 Dual' };
   }
-  if (/lat|es-419|mx|español latino|audio latino/.test(s)) {
+  if (/\b(?:lat|latino|latam|es-419|es-mx|mx)\b|espa[nñ]ol\s*latino|audio\s*latino/.test(s)) {
     return { code: 'LAT', label: '🇲🇽 Latino' };
   }
-  if (/esp|cast|es-es|castellano|spain/.test(s)) {
+  if (/\b(?:esp|cast|cas|es-es|castellano|spain|espa[nñ]a)\b/.test(s)) {
     return { code: 'CAST', label: '🇪🇸 Castellano' };
   }
-  if (/sub|vose|eng|ingl[eé]s|jap|kor|orig/.test(s)) {
+  if (/\b(?:sub|subtitulad[oa]?|vose)\b/.test(s)) {
+    return { code: 'SUB', label: '📝 Subtitulado' };
+  }
+  if (/\b(?:en|eng|en-us|en-gb|english|ingl[eé]s)\b/.test(s)) {
+    return { code: 'ENG', label: '🇺🇸 Inglés' };
+  }
+  if (/\b(?:vo|jap|japanese|japon[eé]s|kor|korean|coreano|orig|original)\b/.test(s)) {
     return { code: 'SUB', label: '📝 Subtitulado' };
   }
   return { code: s.toUpperCase().slice(0, 8), label: `🎧 ${rawLang.trim()}` };
@@ -217,6 +230,78 @@ function parseHlsDuration(text) {
   let m;
   while ((m = re.exec(body)) !== null) seconds += Number(m[1]) || 0;
   return { seconds, live: !/#EXT-X-ENDLIST/i.test(body) };
+}
+
+function classifyAudioTrackTags(tags) {
+  let hasLat = false;
+  let hasCast = false;
+  let hasEsp = false;
+  let hasEng = false;
+  let hasOther = false;
+
+  for (const raw of tags) {
+    const t = String(raw || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+    if (!t || t === 'und') continue;
+    if (/\b(?:es-419|es-mx|lat|latino|latam|latin)\b/.test(t)) {
+      hasLat = true;
+    } else if (/\b(?:es-es|cast|castellano|spain|espana)\b/.test(t)) {
+      hasCast = true;
+    } else if (/^(?:es|spa|spanish|espanol)$/.test(t) || /\b(?:spanish|espanol)\b/.test(t)) {
+      hasEsp = true;
+    } else if (/^(?:en|eng|en-us|en-gb)$/.test(t) || /\b(?:english|ingles)\b/.test(t)) {
+      hasEng = true;
+    } else {
+      hasOther = true;
+    }
+  }
+
+  const hasSpanish = hasLat || hasCast || hasEsp;
+  if (hasSpanish && hasEng) return 'DUAL';
+  if (hasLat) return 'LAT';
+  if (hasCast) return 'CAST';
+  if (hasEsp) return 'LAT';
+  if (hasEng && !hasOther) return 'ENG';
+  return '';
+}
+
+/** Detect audio language(s) declared in HLS `#EXT-X-MEDIA:TYPE=AUDIO` tags. */
+export function detectHlsAudioLanguage(text = '') {
+  const tags = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!/^#EXT-X-MEDIA:/i.test(trimmed) || !/TYPE=AUDIO/i.test(trimmed)) continue;
+    const lang = trimmed.match(/LANGUAGE="([^"]+)"/i)?.[1] || '';
+    const name = trimmed.match(/NAME="([^"]+)"/i)?.[1] || '';
+    if (lang || name) tags.push(`${lang} ${name}`.trim());
+  }
+  return classifyAudioTrackTags(tags);
+}
+
+/** Detect audio language(s) declared in DASH `<AdaptationSet>` audio tags. */
+export function detectDashAudioLanguage(xml = '') {
+  const tags = [];
+  for (const m of String(xml || '').matchAll(/<AdaptationSet\b([^>]*)>/gi)) {
+    const attrs = m[1];
+    if (!/contentType="audio"|mimeType="audio\//i.test(attrs)) continue;
+    const lang = attrs.match(/\blang="([^"]+)"/i)?.[1] || '';
+    if (lang) tags.push(lang);
+  }
+  return classifyAudioTrackTags(tags);
+}
+
+function resolveVerifiedLanguage(currentLang, detectedLanguage) {
+  if (!detectedLanguage) return currentLang;
+  const currentCode = normalizeLanguage(currentLang).code;
+  if (currentCode === 'UNK') return detectedLanguage;
+  if (detectedLanguage === 'DUAL') return 'DUAL';
+  if (detectedLanguage === 'ENG' && currentCode !== 'ENG' && currentCode !== 'SUB') {
+    return 'ENG';
+  }
+  return currentLang;
 }
 
 /** Rough bitrate (bits/s) by resolution, used only when a playlist omits BANDWIDTH. */
@@ -331,7 +416,13 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
     const cached = verifyCache.get(cacheKey);
     if (cached) {
       if (cached.dead) return null;
-      return { ...candidate, ...cached.facts, format: kind, verified: true };
+      return {
+        ...candidate,
+        ...cached.facts,
+        language: resolveVerifiedLanguage(candidate.language, cached.facts.detectedLanguage),
+        format: kind,
+        verified: true,
+      };
     }
   }
 
@@ -353,6 +444,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
 
       const manifestUrl = res.url || candidate.url;
       const declaredHeight = parseDashMaxHeight(res.text) || candidate.detectedHeight || 0;
+      const dashLang = detectDashAudioLanguage(res.text);
 
       // 1. The packager may also publish HLS/MP4 renditions: use those.
       const playable = pickPlayableFromDash(res.text, manifestUrl);
@@ -361,32 +453,53 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
         if (declaredHeight && !next.detectedHeight) next.detectedHeight = declaredHeight;
         const verified = await verifyCandidateStream(next, timeoutMs, { bypassCache: true });
         if (verified) {
+          const detectedLanguage = verified.detectedLanguage || dashLang;
           const facts = {
             finalUrl: verified.finalUrl || playable.url,
             detectedHeight: verified.detectedHeight || declaredHeight,
+            ...(detectedLanguage ? { detectedLanguage } : {}),
             ...(verified.videoSize ? { videoSize: verified.videoSize, videoSizeEstimated: verified.videoSizeEstimated } : {}),
           };
           verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
-          return { ...candidate, ...facts, format: verified.format, verified: true };
+          return {
+            ...candidate,
+            ...facts,
+            language: resolveVerifiedLanguage(candidate.language, detectedLanguage),
+            format: verified.format,
+            verified: true,
+          };
         }
         return markDead();
       }
 
       // 2. No HLS/MP4 rendition: keep the manifest itself, but flag it as DASH
       //    so the UI says so and the client falls back to its DASH support.
-      const facts = { finalUrl: manifestUrl, detectedHeight: declaredHeight, dashOnly: true };
+      const facts = {
+        finalUrl: manifestUrl,
+        detectedHeight: declaredHeight,
+        dashOnly: true,
+        ...(dashLang ? { detectedLanguage: dashLang } : {}),
+      };
       verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
-      return { ...candidate, ...facts, format: 'dash', verified: true };
+      return {
+        ...candidate,
+        ...facts,
+        language: resolveVerifiedLanguage(candidate.language, dashLang),
+        format: 'dash',
+        verified: true,
+      };
     }
 
     if (kind === 'hls') {
       const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000 });
       if (!res.ok) return res.status === 0 ? null : markDead();
-      if (!/^#EXTM3U(?:\r?\n|$)/.test(res.text)) return markDead();
+      const playlistText = String(res.text || '').replace(/^\uFEFF/, '').trimStart();
+      if (!/^#EXTM3U(?:\r?\n|$)/.test(playlistText)) return markDead();
 
       const playlistUrl = res.url || candidate.url;
-      const variants = parseHlsVariants(res.text);
-      let detectedHeight = parseMaxHeightFromM3u8(res.text) || candidate.detectedHeight || 0;
+      const variants = parseHlsVariants(playlistText);
+      let detectedHeight = parseMaxHeightFromM3u8(playlistText) || candidate.detectedHeight || 0;
+      const detectedLanguage = detectHlsAudioLanguage(playlistText);
       let videoSize = 0;
 
       if (variants.length > 0) {
@@ -398,15 +511,16 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
         const variantUrl = resolveUrl(playlistUrl, best.uri);
         if (variantUrl && best.bandwidth > 0) {
           const vres = await fetchText(variantUrl, { headers, timeoutMs: Math.min(timeoutMs, 4000), retries: 0, maxBytes: 1_000_000 });
-          if (vres.ok && /^#EXTM3U/.test(vres.text)) {
-            const { seconds, live } = parseHlsDuration(vres.text);
+          const variantText = String(vres.text || '').replace(/^\uFEFF/, '').trimStart();
+          if (vres.ok && /^#EXTM3U/.test(variantText)) {
+            const { seconds, live } = parseHlsDuration(variantText);
             if (!live && seconds > 0) videoSize = Math.round((best.bandwidth / 8) * seconds);
           }
         }
       } else {
         // Media playlist: sum the segment durations directly and estimate the
         // bitrate from the resolution when the playlist omits BANDWIDTH.
-        const { seconds, live } = parseHlsDuration(res.text);
+        const { seconds, live } = parseHlsDuration(playlistText);
         if (!live && seconds > 0) {
           const bw = bitrateForHeight(detectedHeight || qualityScore(candidate.quality));
           videoSize = Math.round((bw / 8) * seconds);
@@ -416,10 +530,17 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
       const facts = {
         finalUrl: playlistUrl,
         detectedHeight,
+        ...(detectedLanguage ? { detectedLanguage } : {}),
         ...(videoSize > 0 ? { videoSize, videoSizeEstimated: true } : {}),
       };
       verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
-      return { ...candidate, ...facts, format: 'hls', verified: true };
+      return {
+        ...candidate,
+        ...facts,
+        language: resolveVerifiedLanguage(candidate.language, detectedLanguage),
+        format: 'hls',
+        verified: true,
+      };
     }
 
     // MP4 verification: HEAD first, fallback to Range GET

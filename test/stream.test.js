@@ -4,8 +4,11 @@ import test from 'node:test';
 import { limitCandidates } from '../src/providers/index.js';
 import {
   clearVerifyCache,
+  detectDashAudioLanguage,
+  detectHlsAudioLanguage,
   detectQuality,
   formatBytes,
+  normalizeLanguage,
   qualityEvidence,
   qualityScore,
   qualityTier,
@@ -352,4 +355,82 @@ test('toStremioStream formats title icons, subtitle badges, and playback status 
   );
   assert.match(episode.title, /^📺 Breaking Bad · S01E01 — Pilot\n/);
   assert.match(episode.title, /⚠ DASH/);
+});
+
+test('normalizeLanguage never labels unknown or English streams as Latino', () => {
+  assert.deepEqual(normalizeLanguage(''), { code: 'UNK', label: '🎧 Audio N/D' });
+  assert.deepEqual(normalizeLanguage('No identificado'), { code: 'UNK', label: '🎧 Audio N/D' });
+  assert.deepEqual(normalizeLanguage('en'), { code: 'ENG', label: '🇺🇸 Inglés' });
+  assert.deepEqual(normalizeLanguage('English'), { code: 'ENG', label: '🇺🇸 Inglés' });
+  assert.deepEqual(normalizeLanguage('Inglés'), { code: 'ENG', label: '🇺🇸 Inglés' });
+  assert.deepEqual(normalizeLanguage('SUB'), { code: 'SUB', label: '📝 Subtitulado' });
+  assert.deepEqual(normalizeLanguage('LAT'), { code: 'LAT', label: '🇲🇽 Latino' });
+  assert.deepEqual(normalizeLanguage('CAST'), { code: 'CAST', label: '🇪🇸 Castellano' });
+  assert.deepEqual(normalizeLanguage('DUAL'), { code: 'DUAL', label: '🌐 Dual' });
+  // Word boundaries prevent substrings like "template" from triggering LAT.
+  assert.equal(normalizeLanguage('template').code, 'TEMPLATE');
+});
+
+test('verifyCandidateStream inspects HLS and DASH audio tracks to correct false Latino tags', async (t) => {
+  clearVerifyCache();
+  assert.equal(
+    detectHlsAudioLanguage('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="en",NAME="English"\n'),
+    'ENG',
+  );
+  assert.equal(
+    detectHlsAudioLanguage(
+      '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="es-419",NAME="Latino"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="en",NAME="English"\n',
+    ),
+    'DUAL',
+  );
+  assert.equal(
+    detectDashAudioLanguage('<MPD><Period><AdaptationSet contentType="audio" lang="en"></AdaptationSet></Period></MPD>'),
+    'ENG',
+  );
+
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+    if (req.url === '/master-en.m3u8') {
+      res.end(
+        '#EXTM3U\n'
+        + '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="aud-en.m3u8"\n'
+        + '#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080,AUDIO="aud"\n1080.m3u8\n',
+      );
+      return;
+    }
+    res.end('#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg0.ts\n#EXT-X-ENDLIST\n');
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  const mislabeled = await verifyCandidateStream(
+    { url: `http://127.0.0.1:${port}/master-en.m3u8`, format: 'hls', language: 'LAT' },
+    3000,
+  );
+  assert.equal(mislabeled.language, 'ENG');
+  const stremio = toStremioStream(mislabeled);
+  assert.match(stremio.title, /🇺🇸 Inglés/);
+  assert.ok(!stremio.title.includes('Latino'));
+
+  // Cached verification preserves resolution even for an untagged candidate.
+  const cached = await verifyCandidateStream(
+    { url: `http://127.0.0.1:${port}/master-en.m3u8`, format: 'hls', language: '' },
+    3000,
+  );
+  assert.equal(cached.language, 'ENG');
+});
+
+test('verifyCandidateStream accepts BOM-prefixed HLS playlists and .m3u8 inside query params', async (t) => {
+  clearVerifyCache();
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+    res.end('\uFEFF#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg0.ts\n#EXT-X-ENDLIST\n');
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  const url = `http://127.0.0.1:${port}/proxy?url=https://origin.test/master.m3u8&token=abc`;
+  const verified = await verifyCandidateStream({ url }, 3000);
+  assert.ok(verified);
+  assert.equal(verified.format, 'hls');
 });

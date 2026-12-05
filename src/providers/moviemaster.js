@@ -31,7 +31,8 @@ function isBlockedHostUrl(url) {
 
 function langString(raw) {
   if (!raw) return '';
-  return normalizeLanguage(raw).code;
+  const code = normalizeLanguage(raw).code;
+  return code === 'UNK' ? '' : code;
 }
 
 function normalizeText(value) {
@@ -254,17 +255,21 @@ async function fetchSitePass(passEndpoint, pageUrl, { timeoutMs = 5000, cookie =
   return String(res.data.pass || res.data.token || '').trim();
 }
 
-function mapServerLang(rawLang, fallback = 'Latino') {
+function mapServerLang(rawLang, fallback = 'No identificado') {
   const up = String(rawLang || '').trim().toUpperCase();
   if (up === 'LAT' || up === 'LATINO') return 'Latino';
   if (up === 'ESP' || up === 'CAST' || up === 'CASTELLANO') return 'Castellano';
-  if (up === 'SUB' || up === 'SUBTITULADO' || up === 'ENG' || up === 'ENGLISH' || up === 'ORIGINAL') {
+  if (up === 'SUB' || up === 'SUBTITULADO' || up === 'ORIGINAL') {
     return 'Subtitulado';
   }
+  if (up === 'ENG' || up === 'ENGLISH' || up === 'INGLES' || up === 'INGLÉS' || up === 'EN') {
+    return 'Inglés';
+  }
+  if (up === 'DUAL') return 'Dual';
   return langString(rawLang) || fallback;
 }
 
-const LANG_ORDER = ['Latino', 'Castellano', 'Subtitulado'];
+const LANG_ORDER = ['Latino', 'Dual', 'Castellano', 'Subtitulado', 'Inglés'];
 
 /**
  * Shared MovieMaster API resolver (`GET /servers` -> `GET /video`).
@@ -374,7 +379,7 @@ async function resolveMovieMasterApiServers(
     seenKeys.add(dedupeKey);
 
     const isEmbed = declaredType === 'iframe' || declaredType === 'embed';
-    const language = mapServerLang(s.lang, langString(langHint) || 'Latino');
+    const language = mapServerLang(s.lang, langString(langHint) || 'No identificado');
     const langRank = LANG_ORDER.indexOf(language);
     const penalty = (isEmbed ? 4 : 0) + (s.mode === 'proxy' ? 2 : 0) + (s.detras ? 1 : 0);
     valid.push({
@@ -731,11 +736,14 @@ export function scoreSearchCandidate(candidate, media) {
   return { score, titleScore };
 }
 
-function inferLangFromContext(text, fallback = 'Latino') {
+function inferLangFromContext(text, fallback = 'No identificado') {
   const s = String(text || '').toLowerCase();
-  if (/\b(esp|cast|castellano|es-es|espa[nñ]ol)\b/i.test(s)) return 'Castellano';
-  if (/\b(sub|subtitulado|vose|eng|english|original)\b/i.test(s)) return 'Subtitulado';
-  if (/\b(lat|latino|es-419|es-mx)\b/i.test(s)) return 'Latino';
+  if (/\b(?:dual|multi(?:audio|lenguaje)?)\b/i.test(s)) return 'Dual';
+  if (/\b(?:esp|cast|castellano|es-es|espa[nñ]ol)\b/i.test(s)) return 'Castellano';
+  if (/\b(?:sub|subtitulad[oa]?|vose)\b/i.test(s)) return 'Subtitulado';
+  if (/\b(?:eng|english|ingl[eé]s|en-us|en-gb|en)\b/i.test(s)) return 'Inglés';
+  if (/\b(?:orig|original|vo)\b/i.test(s)) return 'Subtitulado';
+  if (/\b(?:lat|latino|latam|es-419|es-mx)\b/i.test(s)) return 'Latino';
   return fallback;
 }
 
@@ -857,7 +865,7 @@ export function extractMovieMasterPageData(html, pageUrl, apiBaseUrl = API_BASE_
       format,
       host: 'MovieMaster',
       provider: 'MovieMaster',
-      language: mapServerLang(lang, inferLangFromContext(lang, 'Latino')),
+      language: mapServerLang(lang, inferLangFromContext(lang, 'No identificado')),
       quality: detectQuality(url, quality),
       headers: pageOrigin ? { Referer: `${pageOrigin}/`, Origin: pageOrigin } : {},
     });
@@ -949,7 +957,7 @@ export function extractMovieMasterPageData(html, pageUrl, apiBaseUrl = API_BASE_
           id: sourceId,
           kind,
           host,
-          language: elemLang || activeFacadeLang || 'Latino',
+          language: elemLang || activeFacadeLang || 'No identificado',
           fallbackEmbeds,
         });
       }
@@ -988,8 +996,8 @@ async function resolveMoneyPlayerSources(
   const pageOrigin = getOrigin(pageUrl);
   const resolvedEmbedUrls = new Set();
   const ordered = [...sources].sort((a, b) => {
-    const ia = LANG_ORDER.indexOf(mapServerLang(a.language, 'Latino'));
-    const ib = LANG_ORDER.indexOf(mapServerLang(b.language, 'Latino'));
+    const ia = LANG_ORDER.indexOf(mapServerLang(a.language, 'No identificado'));
+    const ib = LANG_ORDER.indexOf(mapServerLang(b.language, 'No identificado'));
     return (ia >= 0 ? ia : 9) - (ib >= 0 ? ib : 9);
   });
 
@@ -1009,7 +1017,7 @@ async function resolveMoneyPlayerSources(
     if (!res.ok || !res.data || res.data.ok === false) return [];
 
     const out = [];
-    const language = mapServerLang(src.language, 'Latino');
+    const language = mapServerLang(src.language, 'No identificado');
     const baseHeaders = {
       'User-Agent': DEFAULT_USER_AGENT,
       ...(pageOrigin ? { Referer: `${pageOrigin}/`, Origin: pageOrigin } : {}),
@@ -1086,7 +1094,7 @@ function collectStreamsFromObject(node, context, out, seen, baseUrl) {
         format,
         host: 'MovieMaster',
         provider: 'MovieMaster',
-        language: langString(context.language) || 'Latino',
+        language: langString(context.language) || 'No identificado',
         quality: detectQuality(resolved, context.quality),
         headers: origin ? { Referer: `${origin}/`, Origin: origin } : {},
       });
@@ -1172,7 +1180,7 @@ export function extractFromMovieMasterPlayerText(text, playerUrl) {
           format,
           host: 'MovieMaster',
           provider: 'MovieMaster',
-          language: inferLangFromContext(ctx, langString(langHint) || 'Latino'),
+          language: inferLangFromContext(ctx, langString(langHint) || 'No identificado'),
           quality: detectQuality(url, ctx),
           headers: origin ? { Referer: `${origin}/`, Origin: origin } : {},
         });
@@ -1214,7 +1222,7 @@ export function extractFromMovieMasterPlayerText(text, playerUrl) {
           format,
           host: 'MovieMaster',
           provider: 'MovieMaster',
-          language: inferLangFromContext(label, langString(langHint) || 'Latino'),
+          language: inferLangFromContext(label, langString(langHint) || 'No identificado'),
           quality: detectQuality(resolved, label),
           headers: origin ? { Referer: `${origin}/`, Origin: origin } : {},
         });
@@ -1307,7 +1315,10 @@ export async function resolvePlayerUrl(
       return resStreams.map((s) => ({
         ...s,
         provider: providerName,
-        language: s.language || embed.language || langString(langHint) || 'Latino',
+        language:
+          s.language && s.language !== 'No identificado'
+            ? s.language
+            : embed.language || langString(langHint) || 'No identificado',
         quality: s.quality || embed.quality || '',
       }));
     });
@@ -1511,7 +1522,7 @@ async function resolveCatalogPageStreams(
       return res.map((s) => ({
         ...s,
         provider: 'MovieMaster',
-        language: s.language || emb.language || 'Latino',
+        language: s.language && s.language !== 'No identificado' ? s.language : emb.language || 'No identificado',
         quality: s.quality || emb.quality || '',
       }));
     });

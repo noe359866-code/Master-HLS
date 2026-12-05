@@ -19,7 +19,7 @@ import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
 
 const PROVIDER = 'GanoVideo';
 const DEFAULT_BASE = 'https://ganovideo.com';
-const LANGUAGE = 'LAT';
+const LANGUAGE = 'No identificado';
 
 /**
  * Parse catalog/search cards into `{ url, title, year, type }`.
@@ -104,7 +104,7 @@ export function pickGanoVideoEpisode(html, media, baseUrl = DEFAULT_BASE) {
     const text = `${inner} ${href}`.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
     const seasonMatch = text.match(/temporada\s*(\d+)|\/temporada[-/](\d+)/i);
     const episodeMatch = text.match(/cap[ií]tulo\s*(\d+)|\/capitulo[-/](\d+)|episodio\s*(\d+)/i);
-    const foundSeason = Number(seasonMatch?.[1] || seasonMatch?.[2] || season);
+    const foundSeason = Number(seasonMatch?.[1] || seasonMatch?.[2] || 1);
     const foundEpisode = Number(episodeMatch?.[1] || episodeMatch?.[2] || episodeMatch?.[3] || 0);
     if (foundSeason !== season || foundEpisode !== episode) continue;
     const url = resolveUrl(baseUrl, href);
@@ -151,16 +151,27 @@ export async function resolveGanoVideoStreams(media, config = {}, { observe } = 
   observe?.({ stage: 'detail', requestedUrl: pageUrl, response: detail });
   if (!detail.ok || !detail.text) return [];
 
+  let targetPage = detail;
   if (media.type === 'series') {
-    const episodeUrl = pickGanoVideoEpisode(detail.text, media, pageUrl);
+    const episodeUrl = pickGanoVideoEpisode(detail.text, media, detail.url || pageUrl);
     if (!episodeUrl) return [];
-    pageUrl = episodeUrl;
+    const episodePage = await fetchText(episodeUrl, {
+      headers: buildBrowserHeaders({ Referer: detail.url || pageUrl }),
+      timeoutMs,
+      retries: 0,
+    });
+    observe?.({ stage: 'episode', requestedUrl: episodeUrl, response: episodePage });
+    if (!episodePage.ok || !episodePage.text) return [];
+    pageUrl = episodePage.url || episodeUrl;
+    targetPage = episodePage;
+  } else {
+    pageUrl = detail.url || pageUrl;
   }
 
   // 1. The player/source links the page publishes.
   const out = [];
   const seen = new Set();
-  for (const source of parseGanoVideoSources(detail.text, pageUrl, { hostRules }).slice(0, 4)) {
+  for (const source of parseGanoVideoSources(targetPage.text, pageUrl, { hostRules }).slice(0, 4)) {
     const player = await fetchText(source, {
       headers: buildBrowserHeaders({ Referer: pageUrl }),
       timeoutMs: Math.min(timeoutMs, 7000),
@@ -183,23 +194,8 @@ export async function resolveGanoVideoStreams(media, config = {}, { observe } = 
   }
   if (out.length) return out;
 
-  // 2. The detail page itself may already carry the player.
-  if (pageUrl !== best.url) {
-    const episodePage = await fetchText(pageUrl, { headers: buildBrowserHeaders({ Referer: best.url }), timeoutMs, retries: 0 });
-    observe?.({ stage: 'episode', requestedUrl: pageUrl, response: episodePage });
-    if (episodePage.ok && episodePage.text) {
-      return resolvePageStreams(episodePage.text, episodePage.url || pageUrl, {
-        provider: PROVIDER,
-        language: LANGUAGE,
-        referer: pageUrl,
-        timeoutMs: Math.min(timeoutMs, 8000),
-        maxEmbeds: 5,
-      });
-    }
-    return [];
-  }
-
-  return resolvePageStreams(detail.text, detail.url || pageUrl, {
+  // 2. The watch/episode page itself may already carry the player.
+  return resolvePageStreams(targetPage.text, pageUrl, {
     provider: PROVIDER,
     language: LANGUAGE,
     referer: pageUrl,

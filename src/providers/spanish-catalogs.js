@@ -154,15 +154,16 @@ export async function resolveCineCalidadStreams(media, config = {}, { observe } 
     const wpBase = /^https?:\/\/(?:www\.)?cinecalidad\.org$/i.test(configuredBase)
       ? configuredBase
       : 'https://cinecalidad.org';
+    const hasHtmlFallback = !/^https?:\/\/(?:www\.)?cinecalidad\.org$/i.test(configuredBase);
     const streams = await resolveWpApiStreams(media, {
       baseUrl: wpBase,
       apiUrl: apiUrl || `${wpBase}/wp-api/v1`,
       provider: 'CineCalidad',
-      timeoutMs: config.providerTimeoutMs,
+      timeoutMs: hasHtmlFallback ? Math.min(config.providerTimeoutMs || 15_000, 7500) : config.providerTimeoutMs,
       observe,
     });
     if (streams.length || remainingBudgetMs() < 1500) return streams;
-    if (/^https?:\/\/(?:www\.)?cinecalidad\.org$/i.test(configuredBase)) return [];
+    if (!hasHtmlFallback) return [];
   }
 
   return resolveCineCalidadHtmlStreams(media, config, { observe });

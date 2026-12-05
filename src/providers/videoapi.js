@@ -18,7 +18,20 @@ import { classifyMediaUrl, isBlacklistedUrl } from '../utils/stream.js';
 
 const PROVIDER = 'VideoAPI';
 const DEFAULT_BASE = 'https://videoapi.la';
-const LANGUAGE = 'LAT';
+const DEFAULT_LANGUAGE = 'No identificado';
+
+function inferVideoApiLanguage(html, playerUrl) {
+  try {
+    const qLang = new URL(playerUrl).searchParams.get('lang');
+    if (qLang && qLang.trim()) return qLang.trim();
+  } catch { /* ignore */ }
+  const text = String(html || '');
+  const jsLang = text.match(/["']?(?:lang|language|idioma|audio)["']?\s*:\s*["']([^"']{2,30})["']/i)?.[1];
+  if (jsLang && /^(?:lat|latino|castellano|esp|sub|subtitulado|eng|english|ingl[eé]s|en|es|dual)/i.test(jsLang.trim())) {
+    return jsLang.trim();
+  }
+  return DEFAULT_LANGUAGE;
+}
 
 /** Build the player URL for a TMDB id, or null when the media is unsupported. */
 export function buildVideoApiUrl(media, baseUrl = DEFAULT_BASE) {
@@ -48,7 +61,7 @@ export async function resolveVideoApiPlayer(
   const origin = getOrigin(playerUrl);
 
   if (classifyMediaUrl(playerUrl)) {
-    return (await extractStreamsFromEmbed(playerUrl, { referer: `${origin}/`, language: LANGUAGE, timeoutMs }))
+    return (await extractStreamsFromEmbed(playerUrl, { referer: `${origin}/`, language: DEFAULT_LANGUAGE, timeoutMs }))
       .map((stream) => ({ ...stream, provider }));
   }
 
@@ -61,6 +74,7 @@ export async function resolveVideoApiPlayer(
     observe?.({ stage: 'player', requestedUrl: playerUrl, response });
     if (!response.ok || !response.text) continue;
 
+    const inferredLanguage = inferVideoApiLanguage(response.text, response.url || playerUrl);
     const streams = [];
 
     // 1. The player inlines a JWPlayer/VideoJS/Playerjs config with the master
@@ -70,7 +84,7 @@ export async function resolveVideoApiPlayer(
       streams.push({
         ...media,
         host: PROVIDER,
-        language: LANGUAGE,
+        language: inferredLanguage,
         headers: { Referer: referer, Origin: origin },
         subtitles: [],
       });
@@ -83,7 +97,7 @@ export async function resolveVideoApiPlayer(
         ...(await extractStreamsFromEmbed(playerUrl, {
           host: PROVIDER,
           referer,
-          language: LANGUAGE,
+          language: inferredLanguage,
           timeoutMs,
         })),
       );
@@ -95,7 +109,7 @@ export async function resolveVideoApiPlayer(
         ...stream,
         provider,
         host: stream.host || PROVIDER,
-        language: stream.language || LANGUAGE,
+        language: stream.language && stream.language !== 'No identificado' ? stream.language : inferredLanguage,
       }));
     }
   }

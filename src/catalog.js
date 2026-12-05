@@ -1,6 +1,7 @@
 import { tmdbFetch } from './tmdb.js';
 import { fulfilledValues, mapLimit } from './utils/async.js';
 import { TtlCache } from './utils/cache.js';
+import { fetchJson } from './utils/http.js';
 
 const IMG = 'https://image.tmdb.org/t/p';
 const catalogCache = new TtlCache({ maxEntries: 600, defaultTtlMs: 30 * 60 * 1000 });
@@ -231,29 +232,93 @@ function pickTrailers(videos) {
   return list.slice(0, 3).map((v) => ({ title: v.name || 'Tráiler', ytId: v.key }));
 }
 
+function mapSeasonEpisodes(tmdbId, seasonNumber, episodes) {
+  return (Array.isArray(episodes) ? episodes : []).map((ep) => ({
+    id: `tmdb:${tmdbId}:${seasonNumber}:${ep.episode_number}`,
+    title: ep.name || `Episodio ${ep.episode_number}`,
+    season: seasonNumber,
+    episode: ep.episode_number,
+    released: ep.air_date ? `${ep.air_date}T00:00:00.000Z` : undefined,
+    thumbnail: img(ep.still_path, 'w300'),
+    overview: ep.overview || undefined,
+  }));
+}
+
 async function buildSeriesVideos(tmdbId, detail, config) {
-  const seasons = (detail.seasons || []).filter((s) => Number.isInteger(s.season_number) && s.season_number >= 1);
+  const rawSeasons = Array.isArray(detail.seasons) ? detail.seasons : [];
+  let seasons = rawSeasons.filter((s) => Number.isInteger(s.season_number) && s.season_number >= 1);
+  if (seasons.length === 0) {
+    seasons = rawSeasons.filter((s) => Number.isInteger(s.season_number) && s.season_number >= 0);
+  }
   const lang = config.catalogLanguage || 'es-MX';
   const capped = seasons.slice(0, 40);
-  const groups = await mapLimit(capped, 5, async (s) => {
-    const data = await tmdbFetch(`/tv/${tmdbId}/season/${s.season_number}`, config.tmdbApiKey, { language: lang }, 6000, config.tmdbApiBase);
-    return (data?.episodes || []).map((ep) => ({
-      id: `tmdb:${tmdbId}:${s.season_number}:${ep.episode_number}`,
-      title: ep.name || `Episodio ${ep.episode_number}`,
-      season: s.season_number,
-      episode: ep.episode_number,
-      released: ep.air_date ? `${ep.air_date}T00:00:00.000Z` : undefined,
-      thumbnail: img(ep.still_path, 'w300'),
-      overview: ep.overview || undefined,
-    }));
+  if (capped.length === 0) return [];
+
+  const collected = [];
+  const missing = [];
+
+  // For multi-season series/anime (>4 seasons), batch up to 20 seasons per TMDB
+  // append_to_response request instead of firing 20-40 separate HTTP calls.
+  if (capped.length > 4) {
+    for (let i = 0; i < capped.length; i += 20) {
+      const chunk = capped.slice(i, i + 20);
+      const append = chunk.map((s) => `season/${s.season_number}`).join(',');
+      const batch = await tmdbFetch(
+        `/tv/${tmdbId}`,
+        config.tmdbApiKey,
+        { language: lang, append_to_response: append },
+        8000,
+        config.tmdbApiBase,
+      );
+      for (const s of chunk) {
+        const seasonData = batch?.[`season/${s.season_number}`];
+        if (Array.isArray(seasonData?.episodes)) {
+          collected.push(...mapSeasonEpisodes(tmdbId, s.season_number, seasonData.episodes));
+        } else {
+          missing.push(s);
+        }
+      }
+    }
+  } else {
+    missing.push(...capped);
+  }
+
+  if (missing.length > 0) {
+    const groups = await mapLimit(missing, 5, async (s) => {
+      const data = await tmdbFetch(
+        `/tv/${tmdbId}/season/${s.season_number}`,
+        config.tmdbApiKey,
+        { language: lang },
+        6000,
+        config.tmdbApiBase,
+      );
+      return mapSeasonEpisodes(tmdbId, s.season_number, data?.episodes);
+    });
+    collected.push(...fulfilledValues(groups));
+  }
+
+  return collected.sort((a, b) => a.season - b.season || a.episode - b.episode);
+}
+
+async function fetchCinemetaMeta(type, imdbId, config = {}) {
+  if (!imdbId) return null;
+  const base = String(config.cinemetaBase || 'https://v3-cinemeta.strem.io').replace(/\/+$/, '');
+  const cmRes = await fetchJson(`${base}/meta/${type}/${imdbId}.json`, {
+    timeoutMs: 4500,
+    retries: 0,
   });
-  return fulfilledValues(groups).sort((a, b) => a.season - b.season || a.episode - b.episode);
+  return cmRes.ok && cmRes.data?.meta ? cmRes.data.meta : null;
 }
 
 /** Full TMDB metadata for a catalog item (tmdb: id), incl. series episodes. */
 export async function resolveTmdbMeta(target, config = {}) {
-  if (!config.tmdbApiKey) return { meta: null };
   const type = target.type === 'series' ? 'series' : 'movie';
+  if (!config.tmdbApiKey) {
+    if (target.imdbId) {
+      return { meta: await fetchCinemetaMeta(type, target.imdbId, config) };
+    }
+    return { meta: null };
+  }
   const media = type === 'series' ? 'tv' : 'movie';
   const lang = config.catalogLanguage || 'es-MX';
   const base = config.tmdbApiBase;
@@ -264,6 +329,9 @@ export async function resolveTmdbMeta(target, config = {}) {
     const find = await tmdbFetch(`/find/${target.imdbId}`, key, { external_source: 'imdb_id', language: lang }, 5000, base);
     const first = (type === 'series' ? find?.tv_results : find?.movie_results)?.[0];
     tmdbId = first?.id ? String(first.id) : null;
+    if (!tmdbId) {
+      return { meta: await fetchCinemetaMeta(type, target.imdbId, config) };
+    }
   }
   if (!tmdbId) return { meta: null };
 
@@ -274,12 +342,24 @@ export async function resolveTmdbMeta(target, config = {}) {
   const append = type === 'series'
     ? 'external_ids,images,videos,credits,content_ratings'
     : 'external_ids,images,videos,credits,release_dates';
-  const detail = await tmdbFetch(`/${media}/${tmdbId}`, key, {
+  let detail = await tmdbFetch(`/${media}/${tmdbId}`, key, {
     language: lang,
     include_image_language: 'es,en,null',
     append_to_response: append,
   }, 7000, base);
-  if (!detail?.id) return { meta: null };
+  if (!detail?.id) {
+    // Fallback with minimal append_to_response in case images/videos timed out
+    detail = await tmdbFetch(`/${media}/${tmdbId}`, key, {
+      language: lang,
+      append_to_response: 'external_ids',
+    }, 6000, base);
+  }
+  if (!detail?.id) {
+    if (target.imdbId) {
+      return { meta: await fetchCinemetaMeta(type, target.imdbId, config) };
+    }
+    return { meta: null };
+  }
 
   const name = detail.title || detail.name || detail.original_title || detail.original_name;
   const year = yearOf(detail.release_date || detail.first_air_date);

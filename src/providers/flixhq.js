@@ -31,7 +31,7 @@ import { classifyMediaUrl } from '../utils/stream.js';
 
 const PROVIDER = 'FlixHQ';
 const DEFAULT_BASE = 'https://flixhqz.com';
-const LANGUAGE = 'LAT';
+const LANGUAGE = 'ENG';
 
 /** Route templates for the `/ajax/*` endpoints, in probe order. */
 export const AJAX_ROUTES = {
@@ -201,13 +201,11 @@ async function resolveServerFragment(baseUrl, card, media, { timeoutMs }) {
 
   const headers = (origin) => buildApiHeaders({ Referer: card.url || `${origin}/` });
   const seasons = await fetchFlixHQSeasonIds(baseUrl, card.id, { headers, timeoutMs });
-  const season = seasons.find((entry) => entry.number === Number(media.season))
-    || seasons[Math.max(0, Number(media.season) - 1)];
+  const season = seasons.find((entry) => entry.number === Number(media.season));
   if (!season) return { response: { ok: false, status: 0, text: '' }, url: '' };
 
   const episodes = await fetchFlixHQEpisodeIds(baseUrl, season.id, { headers, timeoutMs });
-  const episode = episodes.find((entry) => entry.number === Number(media.episode))
-    || episodes[Math.max(0, Number(media.episode) - 1)];
+  const episode = episodes.find((entry) => entry.number === Number(media.episode));
   if (!episode) return { response: { ok: false, status: 0, text: '' }, url: '' };
 
   return fetchRouted(AJAX_ROUTES.seriesServers, episode.id, { baseUrl, headers, timeoutMs });
@@ -264,7 +262,11 @@ export async function resolveFlixHQStreams(media, config = {}, { observe } = {})
       });
       for (const stream of extracted) {
         if (!classifyMediaUrl(stream.url, stream.format)) continue;
-        streams.push({ ...stream, provider: PROVIDER, language: stream.language || LANGUAGE });
+        streams.push({
+          ...stream,
+          provider: PROVIDER,
+          language: stream.language && stream.language !== 'No identificado' ? stream.language : LANGUAGE,
+        });
       }
     }
   }

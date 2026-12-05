@@ -16,9 +16,13 @@ function normalizeFanPelisLanguage(rawLang = '') {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+  if (!plain) return 'No identificado';
+  if (/dual|multi/.test(plain) || (/latino/.test(plain) && /ingles|english/.test(plain))) return 'DUAL';
   if (/castellano|\bespana\b|\besp\b/.test(plain)) return 'CAST';
   if (/subtitulad|\bsub\b|vose/.test(plain) && !/dual|latino/.test(plain)) return 'SUB';
-  return 'LAT';
+  if (/\b(?:english|ingles|eng|en)\b/.test(plain)) return 'ENG';
+  if (/\b(?:latino|latam|lat|espanol)\b/.test(plain)) return 'LAT';
+  return 'No identificado';
 }
 
 function extractApiYear(post) {
@@ -102,7 +106,7 @@ export function parseFanPelisCards(html, baseUrl = BASE_URL) {
     const kind = path.match(/^\/(peliculas|series|animes)\/[^/]+\/?$/i)?.[1];
     if (!kind) return;
 
-    const card = $(el).closest('article, .card, li, div');
+    const card = $(el).closest('article, .card, li');
     const title =
       $(el).find('h2, h3, h4, .title').first().text().trim() ||
       $(el).attr('title')?.trim() ||
@@ -222,7 +226,7 @@ async function extractFanPelisEmbedStreams(embed, { baseUrl, videoappBaseUrl, ti
   return streams.map((s) => ({
     ...s,
     provider: 'FanPelis',
-    language: s.language || language,
+    language: s.language && s.language !== 'No identificado' ? s.language : language,
     quality: s.quality || quality || '',
   }));
 }
@@ -332,7 +336,6 @@ export async function resolveFanPelisStreams(meta, config = {}) {
   // 1. Fast JSON API (`/api/rest/search` -> `/api/rest/episodes` -> `/api/rest/player`)
   const apiResult = await resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs);
   if (apiResult.streams.length > 0) return apiResult.streams;
-  if (apiResult.apiAvailable) return [];
 
   // 2. HTML fallback (`/?s=...` -> card page -> episode page -> embedded players)
   const headers = buildBrowserHeaders({ Referer: `${baseUrl}/` });
@@ -373,7 +376,7 @@ export async function resolveFanPelisStreams(meta, config = {}) {
 
     const streams = await resolvePageStreams(pageRes.text, pageRes.url || targetUrl, {
       provider: 'FanPelis',
-      language: 'LAT',
+      language: 'No identificado',
       referer: pageRes.url || targetUrl,
       timeoutMs: Math.min(timeoutMs, 8000),
       maxEmbeds: 6,

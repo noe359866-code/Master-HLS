@@ -64,9 +64,37 @@ export function parseAnimeAV1Info(html) {
 }
 
 function extractServerBlock(script, lang) {
-  const embedsBody = String(script || '').match(/embeds\s*:\s*\{((?:\s*\w+\s*:\s*\[[\s\S]*?\],?\s*)*)\}/)?.[1];
+  const embedsBody = String(script || '').match(/["']?embeds["']?\s*:\s*\{((?:\s*["']?\w+["']?\s*:\s*\[[\s\S]*?\],?\s*)*)\}/)?.[1];
   if (!embedsBody) return '';
-  return embedsBody.match(new RegExp(`\\b${lang}\\s*:\\s*(\\[[\\s\\S]*?\\])`))?.[1] || '';
+  return embedsBody.match(new RegExp(`["']?\\b${lang}\\b["']?\\s*:\\s*(\\[[\\s\\S]*?\\])`))?.[1] || '';
+}
+
+function extractObjectChunks(arrayLiteral) {
+  const text = String(arrayLiteral || '');
+  const chunks = [];
+  let depth = 0;
+  let start = -1;
+  let quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '{') {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === '}') {
+      if (depth > 0 && --depth === 0 && start >= 0) {
+        chunks.push(text.slice(start, i + 1));
+        start = -1;
+      }
+    }
+  }
+  return chunks;
 }
 
 export function parseAnimeAV1Servers(html) {
@@ -75,7 +103,7 @@ export function parseAnimeAV1Servers(html) {
     $('script')
       .map((_, el) => $(el).html() || '')
       .get()
-      .find((s) => s.includes('embeds:') || s.includes('kit.start(')) || String(html || '');
+      .find((s) => /["']?embeds["']?\s*:/.test(s) || s.includes('kit.start(')) || String(html || '');
 
   const out = [];
   for (const [key, language] of [
@@ -84,9 +112,9 @@ export function parseAnimeAV1Servers(html) {
   ]) {
     const block = extractServerBlock(script, key);
     if (!block) continue;
-    for (const chunk of block.split('},')) {
-      const name = squash(chunk.match(/server\s*:\s*["']([^"']+)["']/)?.[1]);
-      const code = squash(chunk.match(/url\s*:\s*["']([^"']+)["']/)?.[1]);
+    for (const chunk of extractObjectChunks(block)) {
+      const name = squash(chunk.match(/["']?server["']?\s*:\s*["']([^"']+)["']/)?.[1]);
+      const code = squash(chunk.match(/["']?url["']?\s*:\s*["']([^"']+)["']/)?.[1]);
       if (!code || UNSUPPORTED_SERVER_RE.test(name)) continue;
       out.push({ name: name || 'Embed', code, url: '', language });
     }

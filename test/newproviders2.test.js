@@ -94,6 +94,7 @@ test('VideoAPI sends the player origin as Referer/Origin and returns the inline 
   assert.equal(streams[0].url, `${base}/hls/550/master.m3u8`);
   assert.equal(streams[0].format, 'hls');
   assert.equal(streams[0].provider, 'VideoAPI');
+  assert.equal(streams[0].language, 'No identificado');
   assert.equal(requests[0].url, '/e/movie/550');
   assert.equal(requests[0].origin, base);
 });
@@ -192,6 +193,7 @@ test('resolveVidRiftStreams reads pre-warmed streams plus subtitle tracks from t
   );
   assert.equal(streams.length, 2);
   assert.equal(streams[0].url, `${base}/api/orion/abc123/master.m3u8`);
+  assert.equal(streams[0].language, 'ENG');
   assert.equal(streams[0].subtitles.length, 2);
   assert.equal(streams[0].subtitles[0].url, `${base}/subs/abc/es.vtt`);
   assert.equal(streams[0].subtitles[0].lang, 'es');
@@ -305,6 +307,7 @@ test('resolveFlixHQStreams searches, lists servers and resolves the embed link',
   assert.equal(streams.length, 1);
   assert.equal(streams[0].url, 'https://cdn.example/the-hide/master.m3u8');
   assert.equal(streams[0].provider, 'FlixHQ');
+  assert.equal(streams[0].language, 'ENG');
 });
 
 test('resolveFlixHQStreams picks the requested season and episode for a series', async (t) => {
@@ -422,6 +425,41 @@ test('resolveGanoVideoStreams follows the /play hop and resolves the player', as
   assert.equal(streams[0].provider, 'GanoVideo');
 });
 
+test('GanoVideo fetches the series episode page before resolving /play sources and rejects unseasoned S1 links for S2', async (t) => {
+  assert.equal(
+    pickGanoVideoEpisode('<a href="/series/duna/cap-1/">Capitulo 1</a>', { season: 2, episode: 1 }, 'https://ganovideo.com'),
+    '',
+  );
+
+  const { base } = await fixture(t, (req, res) => {
+    const url = new URL(req.url, 'http://fixture');
+    if (url.pathname === '/') {
+      res.writeHead(200, HTML);
+      return res.end('<a href="/series/duna/"><h3>Duna 2024 SERIE</h3></a>');
+    }
+    if (url.pathname === '/series/duna/') {
+      res.writeHead(200, HTML);
+      return res.end('<a href="/series/duna/temporada-2-cap-3/">Temporada 2 Capitulo 3</a>');
+    }
+    if (url.pathname === '/series/duna/temporada-2-cap-3/') {
+      res.writeHead(200, HTML);
+      return res.end('<a href="/play/duna-s2e3/opcion-1/">Ver</a>');
+    }
+    if (url.pathname === '/play/duna-s2e3/opcion-1/') {
+      res.writeHead(200, HTML);
+      return res.end('<video src="https://cdn.example/duna/s2e3.m3u8"></video>');
+    }
+    res.writeHead(404).end();
+  });
+
+  const streams = await resolveGanoVideoStreams(
+    { type: 'series', title: 'Duna', year: 2024, season: 2, episode: 3 },
+    { ganovideoBaseUrl: base, mediaHostAllowlist: '127.0.0.1:catalog|player|api|video' },
+  );
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, 'https://cdn.example/duna/s2e3.m3u8');
+});
+
 /* -------------------------------- DramaFun ------------------------------- */
 
 const DRAMAFUN_SERIES = `
@@ -527,6 +565,8 @@ test('the orchestrator runs VideoAPI and VidRift and records metrics', async (t)
   const config = {
     ...getBaseConfig({}),
     tmdbApiKey: '',
+    enableVideoAPI: true,
+    enableVidRift: true,
     videoapiBaseUrl: base,
     vidriftBaseUrl: base,
     mediaHostAllowlist: '127.0.0.1:catalog|player|api|video',
