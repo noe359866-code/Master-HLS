@@ -8,7 +8,6 @@ import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
 import { resolveVideoAppStreams } from '../src/providers/videoapp.js';
 import { resolveVideoAPIStreams } from '../src/providers/videoapi.js';
 import { resolveFlixLatamStreams } from '../src/providers/flixlatam.js';
-import { resolveFrikiSerieStreams } from '../src/providers/frikiserie.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
 
@@ -16,10 +15,6 @@ const samples = [
   { type: 'movie', title: 'Interstellar', titles: ['Interestelar'], year: 2014, tmdbId: 157336, imdbId: 'tt0816692' },
   { type: 'movie', title: 'Inception', titles: ['El origen'], year: 2010, tmdbId: 27205, imdbId: 'tt1375666' },
   { type: 'series', title: 'Breaking Bad', year: 2008, tmdbId: 1396, imdbId: 'tt0903747', season: 1, episode: 1 },
-];
-
-const retroAnimeSamples = [
-  { type: 'series', title: 'Initial D', year: 1998, season: 1, episode: 1 },
 ];
 
 function transportError(response) {
@@ -129,7 +124,6 @@ async function main() {
     ['VideoApp', resolveVideoAppStreams],
     ['VideoAPI', resolveVideoAPIStreams],
     ['FlixLatam', resolveFlixLatamStreams],
-    ['FrikiSeries', resolveFrikiSerieStreams, retroAnimeSamples],
   ];
   const selection = providers;
   const runs = await Promise.all(selection.map(async ([provider, resolver, titles = samples]) => {
@@ -148,7 +142,7 @@ async function main() {
   }
   // Require a media verification for each content type supported by the provider.
   const failed = runs.filter((run) => {
-    const expectedTypes = ({ CineCalidad: ['movie'], FrikiSeries: ['series'] })[run[0].provider] || ['movie', 'series'];
+    const expectedTypes = ({ CineCalidad: ['movie'] })[run[0].provider] || ['movie', 'series'];
     return !expectedTypes.every((type) => run.some((item) => item.media.type === type && item.verified > 0));
   });
   if (failed.length) {

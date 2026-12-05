@@ -147,13 +147,13 @@ test('configured stream endpoint only returns direct results, even for old P2P-o
   let upstreamUrl;
   const api = http.createServer((req, res) => {
     const path = new URL(req.url, upstreamUrl).pathname;
-    res.setHeader('Content-Type', 'application/json');
     if (path === '/e/movie/921234') {
       hits.direct++;
-      return res.end(JSON.stringify({ sources: Array.from({ length: 4 }, (_, i) => ({
-        lang: 'latino', type: 'mp4', url: `${upstreamUrl}/file/${i}/1080p.mp4`,
-      })) }));
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.end(`<html><body>${Array.from({ length: 4 }, (_, i) =>
+        `<video src="${upstreamUrl}/file/${i}/1080p.mp4"></video>`).join('')}</body></html>`);
     }
+    res.setHeader('Content-Type', 'application/json');
     if (path.endsWith('/stream/movie/tt9212345.json')) {
       hits.p2p++;
       return res.end(JSON.stringify({ streams: Array.from({ length: 4 }, (_, i) => ({
@@ -183,12 +183,11 @@ test('configured stream endpoint only returns direct results, even for old P2P-o
   const baseConfig = getBaseConfig({});
   for (const key of Object.keys(baseConfig)) if (key.startsWith('enable')) baseConfig[key] = false;
   Object.assign(baseConfig, {
-    enableMovieMaster: true,
+    enableVideoApp: true,
     // Even legacy in-memory settings cannot reactivate the removed provider.
     enableP2P: true,
     tmdbApiKey: 'test-key',
-    moviemasterBaseUrl: upstreamUrl,
-    moviemasterApiUrl: upstreamUrl,
+    videoappBaseUrl: upstreamUrl,
     torrentioBaseUrl: upstreamUrl,
     verifyStreams: false,
     logRequests: false,

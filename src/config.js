@@ -52,10 +52,9 @@ export function getBaseConfig(env = process.env) {
     mediaHostAllowlist: String(env.MEDIA_HOST_ALLOWLIST || '').trim(),
     // When true, drop streams whose final CDN host is not in MEDIA_HOST_RULES /
     // MEDIA_HOST_ALLOWLIST. Disabled by default so rotating CDNs used by
-    // SpinFlix, Cuevana3, MovieMaster, Pelis182 and embed extractors work.
+    // SpinFlix, Cuevana3, Pelis182 and embed extractors work.
     strictMediaHostAllowlist: envBool(env.STRICT_MEDIA_HOST_ALLOWLIST, false),
     enablePelis182: envBool(env.ENABLE_PELIS182, true),
-    enableMovieMaster: envBool(env.ENABLE_MOVIEMASTER, true),
     enableSpinFlix: envBool(env.ENABLE_SPINFLIX, true),
     enableCuevana3: envBool(env.ENABLE_CUEVANA3, true),
     enableFanPelis: envBool(env.ENABLE_FANPELIS, true),
@@ -63,8 +62,6 @@ export function getBaseConfig(env = process.env) {
     // FlixLatam (flixlatam.com / embed69.org) resolves movies and series in LAT/CAST/SUB
     // with Anubis PoW + AES-CBC link decryption.
     enableFlixLatam: envBool(env.ENABLE_FLIXLATAM, true),
-    // FrikiSeries (frikiserie.com) specializes in classic/retro animated series in LAT.
-    enableFrikiSeries: envBool(env.ENABLE_FRIKISERIES ?? env.ENABLE_FRIKISERIE, true),
     // Youplex's scraper backend (api.youplex.site) sits behind a WAF that returns 403
     // to datacenter/non-browser clients even with valid HMAC signing + browser headers
     // (confirmed via the "Youplex en vivo" GitHub Actions probe). It only resolves from
@@ -96,10 +93,7 @@ export function getBaseConfig(env = process.env) {
     enableFlixHQ: envBool(env.ENABLE_FLIXHQ, false),
     enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, Boolean(env.ANIMEFLV_BASE_URL)),
     enableAnimeAV1: envBool(env.ENABLE_ANIMEAV1, true),
-    enableHenaojara: envBool(env.ENABLE_HENAOJARA, true),
     pelis182BaseUrl: normalizeOrigin(env.PELIS182_BASE_URL, 'https://pelis182.net'),
-    moviemasterBaseUrl: normalizeOrigin(env.MOVIEMASTER_BASE_URL || env.MOVIEMASTER_DEMO_URL, 'https://demo.moviemaster.lat'),
-    moviemasterApiUrl: normalizeOrigin(env.MOVIEMASTER_API_URL, 'https://api.moviemaster.lat'),
     spinflixApiUrl: normalizeOrigin(env.SPINFLIX_API_URL, 'https://lamoviebot.tvymas.workers.dev'),
     cuevana3BaseUrl: normalizeOrigin(env.CUEVANA3_BASE_URL, 'https://cuevanas3.pro'),
     cuevana3ApiUrl: normalizeOrigin(env.CUEVANA3_API_URL, 'https://cuevanas3.pro/wp-api/v1'),
@@ -107,7 +101,6 @@ export function getBaseConfig(env = process.env) {
     fanpelisApiUrl: normalizeOrigin(env.FANPELIS_API_URL, ''),
     pelisforteBaseUrl: normalizeOrigin(env.PELISFORTE_BASE_URL, 'https://www2.pelisforte.se'),
     flixlatamBaseUrl: normalizeOrigin(env.FLIXLATAM_BASE_URL, 'https://flixlatam.com'),
-    frikiserieBaseUrl: normalizeOrigin(env.FRIKISERIE_BASE_URL || env.FRIKISERIES_BASE_URL, 'https://www.frikiserie.com'),
     youplexBaseUrl: normalizeOrigin(env.YOUPLEX_BASE_URL, 'https://www.youplex.site'),
     youplexApiUrl: normalizeOrigin(env.YOUPLEX_API_URL, 'https://api.youplex.site'),
     youplexScraperSecret: String(env.YOUPLEX_SCRAPER_SECRET || '').trim(),
@@ -116,7 +109,6 @@ export function getBaseConfig(env = process.env) {
     pelisjuanitaBaseUrl: normalizeOrigin(env.PELISJUANITA_BASE_URL, 'https://pelisjuanita.org'),
     animeflvBaseUrl: normalizeOrigin(env.ANIMEFLV_BASE_URL, 'https://www4.animeflv.net'),
     animeav1BaseUrl: normalizeOrigin(env.ANIMEAV1_BASE_URL, 'https://animeav1.com'),
-    henaojaraBaseUrl: normalizeOrigin(env.HENAOJARA_BASE_URL, 'https://ww1.henaojara.net'),
     videoappBaseUrl: normalizeOrigin(env.VIDEOAPP_BASE_URL, 'https://videoapp.mov'),
     videoapiBaseUrl: normalizeOrigin(env.VIDEOAPI_BASE_URL, 'https://videoapi.la'),
     vidriftBaseUrl: normalizeOrigin(env.VIDRIFT_BASE_URL, 'https://embed.vidrift.net'),

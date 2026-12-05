@@ -13,11 +13,6 @@ import {
   pickCuevanaPost,
   resolveCuevana3Streams,
 } from '../src/providers/cuevana3.js';
-import {
-  extractFromMovieMasterPlayerText,
-  parseMovieMasterSearch,
-  resolveMovieMasterStreams,
-} from '../src/providers/moviemaster.js';
 import { parseCatalogCards, parseDetailPage, resolvePelis182Streams } from '../src/providers/pelis182.js';
 import {
   normalizeSpinFlixLang,
@@ -158,93 +153,6 @@ test('resolvePelis182Streams extracts HLS stream from mock Pelis182 + embed serv
   assert.equal(streams[0].provider, 'Pelis182');
   assert.equal(streams[0].format, 'hls');
   assert.equal(streams[0].url, 'https://cdn.9bg.net/fight/video.m3u8');
-});
-
-test('MovieMaster resolves official iframe player API and catalog search fallback', async (t) => {
-  let baseUrl = '';
-  let sawIframeHeader = false;
-
-  const server = http.createServer((req, res) => {
-    if (req.url === '/e/movie/603') {
-      sawIframeHeader =
-        req.headers['sec-fetch-dest'] === 'iframe' &&
-        String(req.headers.referer || '').startsWith(baseUrl);
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`
-        <script>
-          const sources = [
-            {"lang":"LAT","quality":"1080p","url":"https://cdn.moviemaster.example/matrix/lat.m3u8"},
-            {"lang":"SUB","quality":"720p","url":"https://cdn.moviemaster.example/matrix/sub.mp4"}
-          ];
-        </script>
-      `);
-      return;
-    }
-    if (req.url.startsWith('/search?q=')) {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`
-        <div class="grid">
-          <a href="/series/attack-on-titan">
-            <h3>Attack on Titan</h3>
-            <span>2013</span>
-          </a>
-        </div>
-      `);
-      return;
-    }
-    if (req.url === '/series/attack-on-titan/season/1/episode/2') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<iframe src="${baseUrl}/e/tv/1429/1/2"></iframe>`);
-      return;
-    }
-    if (req.url === '/e/tv/1429/1/2') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<script>fetch("/api/sources/1429/1/2");</script>`);
-      return;
-    }
-    if (req.url === '/api/sources/1429/1/2') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ streams: [{ lang: 'ESP', url: 'https://cdn.moviemaster.example/aot/s1e2.m3u8' }] }));
-      return;
-    }
-    res.writeHead(404).end();
-  });
-
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
-  baseUrl = `http://127.0.0.1:${server.address().port}`;
-
-  // Unit helper checks
-  const parsedSearch = parseMovieMasterSearch('<a href="/movie/matrix-1999"><h3>The Matrix</h3></a>', baseUrl);
-  assert.equal(parsedSearch.length, 1);
-  assert.equal(parsedSearch[0].year, 1999);
-
-  const playerText = extractFromMovieMasterPlayerText(
-    '<video><source src="https://cdn.example/video.mp4" label="LAT" size="1080" /></video>',
-    `${baseUrl}/e/movie/1`,
-  );
-  assert.equal(playerText.directStreams.length, 1);
-  assert.equal(playerText.directStreams[0].format, 'mp4');
-
-  // 1. Direct TMDB player endpoint (/e/movie/603)
-  const movieStreams = await resolveMovieMasterStreams(
-    { type: 'movie', tmdbId: '603', title: 'The Matrix', year: 1999 },
-    { moviemasterBaseUrl: baseUrl, moviemasterApiUrl: baseUrl, providerTimeoutMs: 5000 },
-  );
-  assert.equal(sawIframeHeader, true);
-  assert.equal(movieStreams.length, 2);
-  assert.equal(movieStreams[0].provider, 'MovieMaster');
-  assert.equal(movieStreams[0].format, 'hls');
-  assert.equal(movieStreams[1].format, 'mp4');
-
-  // 2. Catalog search fallback without tmdbId -> episode page -> iframe -> /api/sources/...
-  const seriesStreams = await resolveMovieMasterStreams(
-    { type: 'series', title: 'Attack on Titan', season: 1, episode: 2, year: 2013 },
-    { moviemasterBaseUrl: baseUrl, moviemasterApiUrl: baseUrl, providerTimeoutMs: 5000 },
-  );
-  assert.equal(seriesStreams.length, 1);
-  assert.equal(seriesStreams[0].provider, 'MovieMaster');
-  assert.equal(seriesStreams[0].url, 'https://cdn.moviemaster.example/aot/s1e2.m3u8');
 });
 
 test('SpinFlix resolves movie and series HLS streams via LaMovieBot API', async (t) => {

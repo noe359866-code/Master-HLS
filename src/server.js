@@ -23,13 +23,11 @@ function getPublicBaseUrl(req, config) {
 export function buildManifest(config, baseUrl = '') {
   const activeProviders = [
     config.enablePelis182 ? 'Pelis182' : null,
-    config.enableMovieMaster ? 'MovieMaster' : null,
     config.enableSpinFlix ? 'SpinFlix' : null,
     config.enableCuevana3 ? 'Cuevana3' : null,
     config.enableFanPelis ? 'FanPelis' : null,
     config.enablePelisForte ? 'PelisForte' : null,
     config.enableFlixLatam ? 'FlixLatam' : null,
-    config.enableFrikiSeries ? 'FrikiSeries' : null,
     config.enableYouplex ? 'Youplex' : null,
     config.enableCineCalidad ? 'CineCalidad' : null,
     config.enablePelisJuanita ? 'PelisJuanita' : null,
@@ -42,7 +40,6 @@ export function buildManifest(config, baseUrl = '') {
     config.enableDramaFun ? 'DramaFun' : null,
     config.enableAnimeFLV ? 'AnimeFLV' : null,
     config.enableAnimeAV1 ? 'AnimeAV1' : null,
-    config.enableHenaojara ? 'Henaojara' : null,
   ].filter(Boolean);
 
   const catalogsEnabled = Boolean(config.enableCatalogs && config.tmdbApiKey);
@@ -355,13 +352,11 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       directStreamsOnly: true,
       providers: {
         pelis182: baseConfig.enablePelis182,
-        moviemaster: baseConfig.enableMovieMaster,
         spinflix: baseConfig.enableSpinFlix,
         cuevana3: baseConfig.enableCuevana3,
         fanpelis: baseConfig.enableFanPelis,
         pelisforte: baseConfig.enablePelisForte,
         flixlatam: baseConfig.enableFlixLatam,
-        frikiseries: baseConfig.enableFrikiSeries,
         youplex: baseConfig.enableYouplex,
         cinecalidad: baseConfig.enableCineCalidad,
         pelisjuanita: baseConfig.enablePelisJuanita,
@@ -374,7 +369,6 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         dramafun: baseConfig.enableDramaFun,
         animeflv: baseConfig.enableAnimeFLV,
         animeav1: baseConfig.enableAnimeAV1,
-        henaojara: baseConfig.enableHenaojara,
       },
       limits: {
         maxStreams: baseConfig.maxStreams,
