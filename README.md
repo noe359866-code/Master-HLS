@@ -151,6 +151,7 @@ Cada usuario configura su propio addon sin tocar el servidor: abre `https://tu-d
 - **Tipos** (películas/series) y **catálogos exactos**: estrenos, en cines, tendencias, populares, acción, drama, una fila por plataforma (Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+, Crunchyroll) y búsqueda.
 - **Selección rápida de catálogos**: Esenciales (Estrenos, En cines, Tendencias y Buscar), Todos o Ninguno. Puedes ajustar cada grupo y ver cuántos catálogos quedan activos por tipo. Las instalaciones existentes conservan los mismos IDs y selecciones.
 - **Resultados**: máximo total y por fuente, dentro de los límites `MAX_STREAMS` y `MAX_STREAMS_PER_PROVIDER` del servidor.
+- **App y tiempo de espera**: eliges dónde vas a reproducir (Stremio, Nuvio, Wuplay u Otras apps) y el addon ajusta el presupuesto por proveedor a lo que esa app aguanta antes de mostrar «sin resultados» (18 s, 12 s, 10 s y 15 s respectivamente), recortando también la verificación de enlaces para que la respuesta llegue a tiempo. Puedes afinar el tiempo con el contador en segundos; nunca supera `PROVIDER_TIMEOUT_MS` del servidor. La selección viaja en tu URL como `app` y `timeout` (segundos).
 
 La página genera una URL personal `https://tu-dominio/{config}/manifest.json` que se instala en Stremio (Addons → pegar URL → Install). Nada se guarda en el servidor: toda la configuración vive en la URL. Reabrir `/{config}/configure` precarga tus elecciones para editarlas.
 
@@ -168,7 +169,7 @@ Los enlaces de instalación anteriores siguen funcionando. Se conservan los lím
 | `TMDB_API_BASE` | `https://api.themoviedb.org/3` | Base de la API TMDB (solo para proxy propio) |
 | `VERIFY_STREAMS` | `1` | Verificar que cada URL responde antes de entregarla |
 | `VERIFY_TIMEOUT_MS` | `5500` | Timeout por URL durante la verificación |
-| `PROVIDER_TIMEOUT_MS` | `18000` | Presupuesto máximo por proveedor (cancela lo pendiente) |
+| `PROVIDER_TIMEOUT_MS` | `18000` | Presupuesto máximo por proveedor (cancela lo pendiente) y techo del tiempo que cada usuario elige en `/configure` |
 | `STREAM_CACHE_TTL_MS` | `1800000` | TTL de la caché de streams resueltos |
 | `MAX_STREAMS` | `15` | Máximo de streams entregados a Stremio |
 | `MAX_STREAMS_PER_PROVIDER` | `5` | Máximo de streams por proveedor |

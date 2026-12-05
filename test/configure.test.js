@@ -75,6 +75,14 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   assert.equal(heroAsset.headers.get('content-type'), 'image/webp');
   await heroAsset.arrayBuffer();
   assert.match(page, /id="maxStreams" type="number" min="1" max="15"/);
+  // Client app picker: each app carries its own time budget.
+  assert.match(page, /name="clientApp" value="stremio" checked/);
+  assert.match(page, /name="clientApp" value="nuvio"/);
+  assert.match(page, /name="clientApp" value="wuplay"/);
+  assert.match(page, /name="clientApp" value="otras"/);
+  assert.match(page, /id="timeout" type="number" min="5" max="18"/);
+  assert.match(page, /id="summaryApp"/);
+  assert.match(page, /id="appHint"/);
   assert.match(page, /id="maxStreamsPerProvider" type="number" min="1" max="5"/);
   assert.doesNotThrow(() => new Script(page.match(/<script>([\s\S]+?)<\/script>/)[1]));
   assert.match(page, /themoviedb\.org/);
@@ -117,6 +125,13 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   assert.match(prefill, /"maxStreams":4/);
   assert.doesNotMatch(prefill, /legacy\.example/);
 
+  // 5b. Re-opening with a chosen app prefills the picker and its budget.
+  const appCfg = encodeUserConfig({ app: 'wuplay', timeout: 8 });
+  const appPrefill = await (await fetch(`${base}/${appCfg}/configure`)).text();
+  assert.match(appPrefill, /"app":"wuplay"/);
+  assert.match(appPrefill, /"timeout":8/);
+  assert.match(appPrefill, /const TIMEOUT_MAX = 18;/);
+
   // 6. Invalid config segments 404 instead of silently using defaults.
   const bad = await fetch(`${base}/bm90LWpzb24/manifest.json`);
   assert.equal(bad.status, 404);
@@ -132,6 +147,33 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   assert.doesNotMatch(landing, /P2P|Torrentio|MediaFusion|Comet/i);
   assert.match(page, /Listo para usar sin API Key de TMDB/);
   assert.match(page, /id="summaryTmdb"/);
+});
+
+test('the client app sets the time budget and never exceeds the server limit', () => {
+  const base = getBaseConfig({});
+  const merged = (prefs, from = base) => mergeConfig(from, parseUserConfig(encodeUserConfig(prefs)));
+
+  // Stremio keeps the server budget; the shorter apps shrink it (and the link check with it).
+  assert.equal(merged({ app: 'stremio' }).providerTimeoutMs, base.providerTimeoutMs);
+  assert.equal(merged({ app: 'nuvio' }).providerTimeoutMs, 12_000);
+  assert.equal(merged({ app: 'wuplay' }).providerTimeoutMs, 10_000);
+  assert.equal(merged({ app: 'otras' }).providerTimeoutMs, 15_000);
+  for (const app of ['nuvio', 'wuplay', 'otras']) {
+    assert.ok(merged({ app }).verifyTimeoutMs < base.verifyTimeoutMs, `${app} must shrink verification`);
+  }
+
+  // Seconds fine-tune the preset, clamped to the server ceiling.
+  assert.equal(merged({ app: 'nuvio', timeout: 8 }).providerTimeoutMs, 8_000);
+  assert.equal(merged({ timeout: 9 }).providerTimeoutMs, 9_000);
+  assert.equal(merged({ timeout: 30 }).providerTimeoutMs, base.providerTimeoutMs);
+  const short = getBaseConfig({ PROVIDER_TIMEOUT_MS: '7000' });
+  assert.equal(merged({ app: 'stremio' }, short).providerTimeoutMs, 7_000);
+  assert.equal(merged({ timeout: 20 }, short).providerTimeoutMs, 7_000);
+
+  // Unknown apps and out-of-range seconds are ignored, so old URLs keep working.
+  assert.deepEqual(parseUserConfig(encodeUserConfig({ app: 'kodi', timeout: 300 })), {});
+  assert.deepEqual(parseUserConfig(encodeUserConfig({ app: 'nuvio', timeout: 2 })), { app: 'nuvio' });
+  assert.equal(mergeConfig(base, null).providerTimeoutMs, base.providerTimeoutMs);
 });
 
 test('per-user playback limits cannot exceed the server limits', () => {

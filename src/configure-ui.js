@@ -128,6 +128,35 @@ export const CONFIGURE_CSS = `
   .setup .limit-stepper input { width: 3.3em; min-height: 34px; padding: 0; border: 0; border-radius: 0; appearance: textfield; background: none; text-align: center; font-variant-numeric: tabular-nums; font-weight: 650; }
   .limit-stepper input::-webkit-inner-spin-button, .limit-stepper input::-webkit-outer-spin-button { appearance: none; margin: 0; }
   .setup-help { margin: 11px 0 0; color: var(--subtle); }
+  .app-block { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+  .app-block > .field { margin-bottom: 9px; }
+  .app-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr)); gap: 9px; }
+  .app-option {
+    display: flex; align-items: center; gap: 9px; min-height: 52px; padding: 10px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.095); border-radius: 13px;
+    background: rgba(10, 16, 24, 0.72); cursor: pointer;
+    transition: border-color 0.14s ease, background 0.14s ease;
+  }
+  .app-option:hover { border-color: rgba(255, 255, 255, 0.22); }
+  .app-option:has(input:checked) { border-color: rgba(0, 168, 225, 0.55); background: rgba(0, 168, 225, 0.12); }
+  .app-option input {
+    appearance: none; flex: 0 0 auto; width: 15px; height: 15px; min-height: 0; margin: 0;
+    border: 1px solid rgba(255, 255, 255, 0.38); border-radius: 50%; background: transparent;
+  }
+  .app-option input:checked {
+    border-color: var(--accent);
+    background: radial-gradient(circle, var(--accent) 0 46%, transparent 47%);
+  }
+  .app-copy { display: flex; flex-direction: column; gap: 2px; line-height: 1.15; }
+  .app-copy strong { font-size: .87rem; font-weight: 650; }
+  .app-copy small { color: var(--subtle); font-size: .68rem; }
+  .app-option em {
+    margin-left: auto; font-style: normal; font-size: .74rem; color: var(--subtle);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .app-option:has(input:checked) em { color: var(--accent-hover); }
+  .app-block .limits-grid { margin-top: 10px; grid-template-columns: minmax(0, 1fr); }
+  .limit-unit { display: flex; align-items: center; padding-right: 9px; color: var(--subtle); font-size: .78rem; }
   .quality-block { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--border); }
   .quality-block > .field { margin-bottom: 12px; }
   .setup .preview-row { background: rgba(10, 16, 24, 0.72); border-color: rgba(255, 255, 255, 0.09); }

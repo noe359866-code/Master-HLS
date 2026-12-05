@@ -1,4 +1,11 @@
 import { getCatalogOptions } from './catalog.js';
+import {
+  CLIENT_APPS,
+  DEFAULT_CLIENT_APP,
+  TIMEOUT_MAX_MS,
+  TIMEOUT_MIN_MS,
+  getClientAppPresets,
+} from './clientapps.js';
 import { CONFIGURE_CSS } from './configure-ui.js';
 import { CONFIG_LANGS, CONFIG_REGIONS } from './userconfig.js';
 import { WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
@@ -39,6 +46,7 @@ const ICON_PATHS = {
   link: '<path d="m10 13 4-4M8 16l-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m5-1 1-1a3 3 0 0 1 4 4l-4 4a3 3 0 0 1-4 0"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   external: '<path d="M14 4h6v6m0-6-9 9m7-1v7H5V6h7"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
 };
 
 function icon(name) {
@@ -56,9 +64,28 @@ function limitControl(id, label, caption, max) {
   </div>`;
 }
 
+function timeoutControl(maxSeconds) {
+  return `<div class="limit-tile timeout-tile">
+    <div><label class="field" for="timeout">Tiempo máximo de espera</label><small>Segundos que espera tu app por los enlaces</small></div>
+    <div class="limit-stepper">
+      <button type="button" data-adjust="timeout" data-step="-1" aria-label="Reducir el tiempo de espera">−</button>
+      <input id="timeout" type="number" min="${Math.round(TIMEOUT_MIN_MS / 1000)}" max="${maxSeconds}" step="1" inputmode="numeric" aria-describedby="appHint" />
+      <span class="limit-unit" aria-hidden="true">s</span>
+      <button type="button" data-adjust="timeout" data-step="1" aria-label="Aumentar el tiempo de espera">+</button>
+    </div>
+  </div>`;
+}
+
 /** Render the personal installer; preferences are encoded in its URL. */
 export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults, hasServerTmdb = false, version = '' }) {
   const groups = getCatalogOptions();
+  const timeoutMaxSec = Math.max(
+    Math.round(TIMEOUT_MIN_MS / 1000),
+    Math.min(
+      Math.round(TIMEOUT_MAX_MS / 1000),
+      Math.floor((playbackDefaults.providerTimeoutMs ?? 18_000) / 1000),
+    ),
+  );
   const options = groups.flatMap(({ items }) => items);
   const initialJson = jsonForScript(initial || {});
   const langOptions = CONFIG_LANGS.map(
@@ -125,6 +152,20 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
             ${limitControl('maxStreamsPerProvider', 'Máximo por fuente', 'Por proveedor de enlaces', playbackDefaults.maxStreamsPerProvider)}
           </div>
           <p class="setup-help">Puedes ver menos enlaces según la disponibilidad.</p>
+          <div class="app-block">
+            <p class="field">¿En qué app lo vas a usar?</p>
+            <div class="app-picker" role="radiogroup" aria-label="App donde usarás Fanpelis">
+              ${CLIENT_APPS.map((app) => `<label class="app-option">
+                <input type="radio" name="clientApp" value="${esc(app.id)}"${app.id === DEFAULT_CLIENT_APP ? ' checked' : ''} />
+                <span class="app-copy"><strong>${esc(app.label)}</strong><small>${esc(app.caption)}</small></span>
+                <em data-app-time="${esc(app.id)}">${Math.round(app.timeoutMs / 1000)} s</em>
+              </label>`).join('')}
+            </div>
+            <div class="limits-grid">
+              ${timeoutControl(timeoutMaxSec)}
+            </div>
+            <p class="setup-help" id="appHint">Cada app corta la búsqueda a su manera; el tiempo se ajusta a la que elijas y nunca supera el límite del servidor.</p>
+          </div>
           <div class="quality-block">
             <p class="field">Calidades de video disponibles</p>
             ${renderQualityShowcase()}
@@ -204,6 +245,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         <dl class="setup-summary">
           <div><dt>${icon('play')} Reproducción</dt><dd>Directos · HLS, MP4 y DASH</dd></div>
           <div><dt>${icon('list')} Tope de resultados</dt><dd id="summaryResults">—</dd></div>
+          <div><dt>${icon('clock')} App y tiempo</dt><dd id="summaryApp">—</dd></div>
           <div><dt>${icon('grid')} Catálogos elegidos</dt><dd id="summaryCatalogs" aria-live="polite">—</dd></div>
           <div><dt>${icon('link')} API de TMDB</dt><dd id="summaryTmdb">${hasServerTmdb ? 'Activa (servidor)' : 'Opcional (no requerida)'}</dd></div>
         </dl>
@@ -229,6 +271,11 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
     const HAS_SERVER_TMDB = ${jsonForScript(Boolean(hasServerTmdb))};
     const PLAYBACK = ${jsonForScript(playbackDefaults)};
     const LIMITS = ['maxStreams', 'maxStreamsPerProvider'];
+    const APPS = ${jsonForScript(getClientAppPresets())};
+    const DEFAULT_APP = ${jsonForScript(DEFAULT_CLIENT_APP)};
+    const TIMEOUT_MIN = ${Math.round(TIMEOUT_MIN_MS / 1000)};
+    const TIMEOUT_MAX = ${timeoutMaxSec};
+    const TIMEOUT_FLOOR = Math.min(TIMEOUT_MIN, TIMEOUT_MAX);
     const CATALOGS = ${jsonForScript(Object.fromEntries(options.map(({ key, types }) => [key, types])))};
     const PRESETS = ${jsonForScript({
       essential: options.filter((option) => option.essential).map(({ key }) => key),
@@ -249,7 +296,29 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         document.querySelectorAll('.cat').forEach((c) => { c.checked = INITIAL.cats.includes(c.value); });
       }
       LIMITS.forEach((key) => { $(key).value = String(Math.min(INITIAL[key] ?? PLAYBACK[key], PLAYBACK[key])); });
+      const app = APPS.some((entry) => entry.id === INITIAL.app) ? INITIAL.app : DEFAULT_APP;
+      document.querySelectorAll('input[name="clientApp"]').forEach((radio) => { radio.checked = radio.value === app; });
+      $('timeout').value = String(clampTimeout(INITIAL.timeout ?? appPreset(app).timeoutSec));
     })();
+
+    function currentApp() {
+      return document.querySelector('input[name="clientApp"]:checked')?.value || DEFAULT_APP;
+    }
+
+    function appPreset(id) {
+      return APPS.find((entry) => entry.id === id) || APPS[0];
+    }
+
+    // Preset in seconds, already capped by the server budget shown in the UI.
+    function presetSeconds(id) {
+      return Math.min(appPreset(id).timeoutSec, TIMEOUT_MAX);
+    }
+
+    function clampTimeout(value) {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return presetSeconds(currentApp());
+      return Math.max(TIMEOUT_FLOOR, Math.min(TIMEOUT_MAX, Math.round(n)));
+    }
 
     function b64url(str) {
       const bytes = new TextEncoder().encode(str);
@@ -280,6 +349,10 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         const value = resultLimit(key);
         if (value !== PLAYBACK[key]) cfg[key] = value;
       }
+      const app = currentApp();
+      const seconds = clampTimeout($('timeout').valueAsNumber);
+      if (app !== DEFAULT_APP) cfg.app = app;
+      if (seconds !== presetSeconds(app)) cfg.timeout = seconds;
       return cfg;
     }
 
@@ -289,6 +362,16 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
       const url = hasCfg ? BASE + '/' + b64url(JSON.stringify(cfg)) + '/manifest.json' : BASE + '/manifest.json';
       $('urlBox').value = url;
       $('summaryResults').textContent = resultLimit('maxStreams');
+      const app = appPreset(currentApp());
+      const seconds = clampTimeout($('timeout').valueAsNumber);
+      $('summaryApp').textContent = app.label + ' · ' + seconds + ' s';
+      $('appHint').textContent = seconds === presetSeconds(app.id)
+        ? app.note
+        : 'Tiempo personalizado de ' + app.label + ': ' + seconds + ' s (máximo ' + TIMEOUT_MAX + ' s del servidor).';
+      document.querySelectorAll('[data-adjust="timeout"]').forEach((btn) => {
+        const atBoundary = Number(btn.dataset.step) < 0 ? seconds <= TIMEOUT_FLOOR : seconds >= TIMEOUT_MAX;
+        btn.setAttribute('aria-disabled', String(atBoundary));
+      });
       const types = new Set(cfg.types || ['movie', 'series']);
       const countRows = (key) => CATALOGS[key].filter((type) => types.has(type)).length;
       const activeOptions = cfg.cats ?? PRESETS.all;
@@ -345,6 +428,24 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         $(key).value = String(resultLimit(key) + Number(btn.dataset.step));
         update();
       });
+    });
+    document.querySelectorAll('input[name="clientApp"]').forEach((radio) => {
+      radio.addEventListener('change', () => {
+        if (!radio.checked) return;
+        $('timeout').value = String(presetSeconds(radio.value));
+        update();
+      });
+    });
+    document.querySelectorAll('[data-adjust="timeout"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.getAttribute('aria-disabled') === 'true') return;
+        $('timeout').value = String(clampTimeout($('timeout').valueAsNumber + Number(btn.dataset.step)));
+        update();
+      });
+    });
+    $('timeout').addEventListener('change', () => {
+      $('timeout').value = String(clampTimeout($('timeout').valueAsNumber));
+      update();
     });
     $('copyBtn').addEventListener('click', async () => {
       const field = $('urlBox');

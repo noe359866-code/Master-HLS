@@ -212,6 +212,8 @@ test('getBaseConfig lists 22 direct sources and disables dead/datacenter-blocked
   assert.equal(health.providers.pelisforte, false);
   assert.equal(health.providers.flixlatam, true);
   assert.equal(health.providers.animeav1, true);
+  assert.deepEqual(health.clientApps.map((app) => app.id), ['stremio', 'nuvio', 'wuplay', 'otras']);
+  assert.equal(health.clientApps[0].timeoutMs, 18000);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
   assert.equal(health.providers.cinecalidad, true);

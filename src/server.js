@@ -3,6 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { getCatalogManifest, parseCatalogExtra, resolveCatalog, resolveTmdbMeta } from './catalog.js';
 import { getBaseConfig, parseStremioId } from './config.js';
+import { getClientAppPresets } from './clientapps.js';
 import { renderConfigurePage } from './configure.js';
 import { PLATFORM_TILES, WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
 import { getMediaAllowlist, mergeConfig, parseUserConfig } from './userconfig.js';
@@ -376,6 +377,8 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         providerTimeoutMs: baseConfig.providerTimeoutMs,
         verifyTimeoutMs: baseConfig.verifyTimeoutMs,
       },
+      // Time budget each client app (Stremio, Nuvio, Wuplay, …) gets from /configure.
+      clientApps: getClientAppPresets().map(({ id, label, timeoutMs }) => ({ id, label, timeoutMs })),
       // Only direct media is ever handed out: HLS/MP4 (DASH is downgraded).
       mediaFormats: ['hls', 'mp4', 'dash->hls|mp4'],
       mediaAllowlist: getMediaAllowlist(),
@@ -418,6 +421,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         playbackDefaults: {
           maxStreams: baseConfig.maxStreams ?? 15,
           maxStreamsPerProvider: baseConfig.maxStreamsPerProvider ?? 5,
+          providerTimeoutMs: baseConfig.providerTimeoutMs ?? 18_000,
         },
         hasServerTmdb: Boolean(baseConfig.tmdbApiKey),
         version: ADDON_VERSION,
