@@ -3,8 +3,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { getCatalogManifest, parseCatalogExtra, resolveCatalog, resolveTmdbMeta } from './catalog.js';
 import { getBaseConfig, parseStremioId } from './config.js';
+import { getClientAppPresets } from './clientapps.js';
 import { renderConfigurePage } from './configure.js';
-import { PLATFORM_TILES, WEB_CSS, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
+import { PLATFORM_TILES, WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
 import { getMediaAllowlist, mergeConfig, parseUserConfig } from './userconfig.js';
 import { getProviderMetrics, resolveAllStreams } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
@@ -23,14 +24,11 @@ function getPublicBaseUrl(req, config) {
 export function buildManifest(config, baseUrl = '') {
   const activeProviders = [
     config.enablePelis182 ? 'Pelis182' : null,
-    config.enableMovieMaster ? 'MovieMaster' : null,
     config.enableSpinFlix ? 'SpinFlix' : null,
     config.enableCuevana3 ? 'Cuevana3' : null,
     config.enableFanPelis ? 'FanPelis' : null,
     config.enablePelisForte ? 'PelisForte' : null,
-    config.enableMovieBox ? 'MovieBox' : null,
     config.enableFlixLatam ? 'FlixLatam' : null,
-    config.enableFrikiSeries ? 'FrikiSeries' : null,
     config.enableYouplex ? 'Youplex' : null,
     config.enableCineCalidad ? 'CineCalidad' : null,
     config.enablePelisJuanita ? 'PelisJuanita' : null,
@@ -43,7 +41,6 @@ export function buildManifest(config, baseUrl = '') {
     config.enableDramaFun ? 'DramaFun' : null,
     config.enableAnimeFLV ? 'AnimeFLV' : null,
     config.enableAnimeAV1 ? 'AnimeAV1' : null,
-    config.enableHenaojara ? 'Henaojara' : null,
   ].filter(Boolean);
 
   const catalogsEnabled = Boolean(config.enableCatalogs && config.tmdbApiKey);
@@ -116,6 +113,7 @@ function renderLandingPage(req, config) {
       <div class="row">
         <a class="btn btn-cinema" href="${escapeHtml(stremioUrl)}">▶ Instalar en Stremio</a>
         <a class="btn btn-primary" href="/configure">Personalizar addon</a>
+        ${renderDiscordCta()}
         <button class="btn btn-glass" type="button" onclick="copyManifest(this)">Copiar URL</button>
       </div>
       <div id="manifestBox" class="urlbox" style="margin-top: 22px;">${escapeHtml(manifestUrl)}</div>
@@ -355,14 +353,11 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       directStreamsOnly: true,
       providers: {
         pelis182: baseConfig.enablePelis182,
-        moviemaster: baseConfig.enableMovieMaster,
         spinflix: baseConfig.enableSpinFlix,
         cuevana3: baseConfig.enableCuevana3,
         fanpelis: baseConfig.enableFanPelis,
         pelisforte: baseConfig.enablePelisForte,
-        moviebox: baseConfig.enableMovieBox,
         flixlatam: baseConfig.enableFlixLatam,
-        frikiseries: baseConfig.enableFrikiSeries,
         youplex: baseConfig.enableYouplex,
         cinecalidad: baseConfig.enableCineCalidad,
         pelisjuanita: baseConfig.enablePelisJuanita,
@@ -375,7 +370,6 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         dramafun: baseConfig.enableDramaFun,
         animeflv: baseConfig.enableAnimeFLV,
         animeav1: baseConfig.enableAnimeAV1,
-        henaojara: baseConfig.enableHenaojara,
       },
       limits: {
         maxStreams: baseConfig.maxStreams,
@@ -383,6 +377,8 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         providerTimeoutMs: baseConfig.providerTimeoutMs,
         verifyTimeoutMs: baseConfig.verifyTimeoutMs,
       },
+      // Time budget each client app (Stremio, Nuvio, Wuplay, …) gets from /configure.
+      clientApps: getClientAppPresets().map(({ id, label, timeoutMs }) => ({ id, label, timeoutMs })),
       // Only direct media is ever handed out: HLS/MP4 (DASH is downgraded).
       mediaFormats: ['hls', 'mp4', 'dash->hls|mp4'],
       mediaAllowlist: getMediaAllowlist(),
@@ -425,6 +421,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         playbackDefaults: {
           maxStreams: baseConfig.maxStreams ?? 15,
           maxStreamsPerProvider: baseConfig.maxStreamsPerProvider ?? 5,
+          providerTimeoutMs: baseConfig.providerTimeoutMs ?? 18_000,
         },
         hasServerTmdb: Boolean(baseConfig.tmdbApiKey),
         version: ADDON_VERSION,

@@ -1,3 +1,10 @@
+import {
+  CLIENT_APP_IDS,
+  TIMEOUT_MAX_MS,
+  TIMEOUT_MIN_MS,
+  getClientApp,
+  verifyBudgetFor,
+} from './clientapps.js';
 import { getCatalogKeys } from './catalog.js';
 import { MEDIA_HOST_RULES } from './utils/allowlist.js';
 
@@ -71,12 +78,27 @@ export function parseUserConfig(raw) {
   for (const key of ['maxStreams', 'maxStreamsPerProvider']) {
     if (Number.isSafeInteger(obj[key]) && obj[key] > 0) out[key] = obj[key];
   }
+  // Client app (Stremio, Nuvio, Wuplay, …) picks the time budget; `timeout`
+  // (seconds) is the optional fine-tuning on top of that preset.
+  if (CLIENT_APP_IDS.includes(obj.app)) out.app = obj.app;
+  if (Number.isSafeInteger(obj.timeout)) {
+    const seconds = obj.timeout;
+    if (seconds * 1000 >= TIMEOUT_MIN_MS && seconds * 1000 <= TIMEOUT_MAX_MS) out.timeout = seconds;
+  }
   return out;
 }
 
 /** Merge a validated user config over the server base config. */
 export function mergeConfig(base, user) {
   if (!user) return base;
+  // The app preset (or the user's own seconds) can only shorten the server
+  // budget, never exceed it: the deployment stays protected.
+  const serverMax = base.providerTimeoutMs ?? 18_000;
+  const floor = Math.min(TIMEOUT_MIN_MS, serverMax);
+  const requested = user.timeout ? user.timeout * 1000 : (getClientApp(user.app)?.timeoutMs ?? 0);
+  const providerTimeoutMs = requested
+    ? Math.max(floor, Math.min(requested, serverMax))
+    : base.providerTimeoutMs;
   return {
     ...base,
     tmdbApiKey: user.tmdb || base.tmdbApiKey,
@@ -86,6 +108,12 @@ export function mergeConfig(base, user) {
     catalogKeys: Array.isArray(user.cats) ? user.cats : null,
     maxStreams: Math.min(user.maxStreams ?? Infinity, base.maxStreams ?? 15),
     maxStreamsPerProvider: Math.min(user.maxStreamsPerProvider ?? Infinity, base.maxStreamsPerProvider ?? 5),
+    // Verification shrinks with the budget so the whole response still fits in
+    // the time the chosen app is willing to wait.
+    providerTimeoutMs,
+    verifyTimeoutMs: providerTimeoutMs === base.providerTimeoutMs
+      ? base.verifyTimeoutMs
+      : verifyBudgetFor(providerTimeoutMs, base.verifyTimeoutMs ?? 5_500),
     mediaHostAllowlist: [base.mediaHostAllowlist, user.hosts].filter(Boolean).join(','),
   };
 }

@@ -12,13 +12,11 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   const upstream = http.createServer((req, res) => {
     if (req.url === '/e/movie/550') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<script>
-        const sources = [
-          {"server":"CleanHLS","lang":"latino","type":"hls","url":"${upstreamBase}/cdn/master.m3u8"},
-          {"server":"CleanMP4","lang":"latino","type":"mp4","url":"${upstreamBase}/cdn/movie.mp4"},
-          {"server":"DeadHLS","lang":"latino","type":"hls","url":"${upstreamBase}/cdn/dead.m3u8"}
-        ];
-      </script>`);
+      res.end(`<html><body>
+        <video src="${upstreamBase}/cdn/master.m3u8"></video>
+        <video src="${upstreamBase}/cdn/movie.mp4"></video>
+        <video src="${upstreamBase}/cdn/dead.m3u8"></video>
+      </body></html>`);
       return;
     }
     if (req.url === '/cdn/master.m3u8') {
@@ -46,14 +44,13 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   const baseConfig = {
     ...getBaseConfig({}),
     tmdbApiKey: '',
-    moviemasterBaseUrl: upstreamBase,
-    moviemasterApiUrl: upstreamBase,
-    enableMovieMaster: true,
+    videoappBaseUrl: upstreamBase,
+    enableVideoApp: true,
     verifyStreams: true,
   };
   // Only the fixture-backed provider may run: no other source touches the network.
   for (const key of Object.keys(baseConfig)) {
-    if (key.startsWith('enable') && key !== 'enableMovieMaster') baseConfig[key] = false;
+    if (key.startsWith('enable') && key !== 'enableVideoApp') baseConfig[key] = false;
   }
 
   const app = createApp({ baseConfig });
@@ -100,7 +97,7 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   assert.equal(hlsStream.url, `${upstreamBase}/cdn/master.m3u8`);
   assert.equal(mp4Stream.url, `${upstreamBase}/cdn/movie.mp4`);
   assert.equal(hlsStream.behaviorHints.notWebReady, true);
-  assert.equal(hlsStream.behaviorHints.proxyHeaders.request.Referer, `${upstreamBase}/`);
+  assert.equal(hlsStream.behaviorHints.proxyHeaders.request.Referer, `${upstreamBase}/e/movie/550`);
 
   // 4. Proxy endpoints are disabled (404)
   const proxyRes = await fetch(`${addonBase}/proxy/hls`);
@@ -117,7 +114,6 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
     ...getBaseConfig({}),
     tmdbApiKey: '',
     enablePelis182: false,
-    enableMovieMaster: false,
     enableSpinFlix: false,
     enableCuevana3: false,
     enableFanPelis: false,
@@ -126,9 +122,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
     enableLaMovie: false,
     enableVideoApp: false,
     enablePelisForte: false,
-    enableMovieBox: false,
     enableFlixLatam: false,
-    enableFrikiSeries: false,
     logRequests: false,
   };
   const app = createApp({ baseConfig });
@@ -172,11 +166,8 @@ test('getBaseConfig lists 22 direct sources and disables dead/datacenter-blocked
     'enableCineCalidad',
     'enableLaMovie',
     'enableVideoApp',
-    'enableMovieBox',
     'enableFlixLatam',
-    'enableFrikiSeries',
     'enableAnimeAV1',
-    'enableHenaojara',
   ]) {
     assert.equal(defaults[flag], true, `${flag} should default to true`);
   }
@@ -190,14 +181,10 @@ test('getBaseConfig lists 22 direct sources and disables dead/datacenter-blocked
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '1' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ANIMEFLV_BASE_URL: 'https://mirror.example' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '1' }).enablePelisForte, true);
-  assert.equal(getBaseConfig({ ENABLE_MOVIEBOX: '0' }).enableMovieBox, false);
   assert.equal(getBaseConfig({ ENABLE_FLIXLATAM: '0' }).enableFlixLatam, false);
-  assert.equal(getBaseConfig({ ENABLE_FRIKISERIES: '0' }).enableFrikiSeries, false);
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
   assert.equal(defaults.pelisforteBaseUrl, 'https://www2.pelisforte.se');
-  assert.equal(defaults.movieboxH5ApiUrl, 'https://h5-api.aoneroom.com');
   assert.equal(defaults.flixlatamBaseUrl, 'https://flixlatam.com');
-  assert.equal(defaults.frikiserieBaseUrl, 'https://www.frikiserie.com');
   assert.equal(defaults.youplexBaseUrl, 'https://www.youplex.site');
   assert.equal(defaults.youplexApiUrl, 'https://api.youplex.site');
   assert.equal(defaults.cinecalidadBaseUrl, 'https://www.cinecalidad.am');
@@ -213,21 +200,20 @@ test('getBaseConfig lists 22 direct sources and disables dead/datacenter-blocked
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   // Provider names must NOT leak into the user-facing manifest description.
   for (const name of [
-    'FanPelis', 'PelisForte', 'MovieBox', 'FlixLatam', 'FrikiSeries', 'Youplex', 'Cuevana3', 'CineCalidad',
+    'FanPelis', 'PelisForte', 'FlixLatam', 'Youplex', 'Cuevana3', 'CineCalidad',
     'PelisJuanita', 'LaMovie', 'VideoApp', 'VideoAPI', 'VidRift', 'FlixHQ',
-    'GanoVideo', 'DramaFun', 'AnimeFLV', 'AnimeAV1', 'Henaojara',
+    'GanoVideo', 'DramaFun', 'AnimeFLV', 'AnimeAV1',
   ]) {
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(Object.keys(health.providers).length, 22);
+  assert.equal(Object.keys(health.providers).length, 18);
   assert.equal(health.providers.animeflv, false);
   assert.equal(health.providers.pelisforte, false);
-  assert.equal(health.providers.moviebox, true);
   assert.equal(health.providers.flixlatam, true);
-  assert.equal(health.providers.frikiseries, true);
   assert.equal(health.providers.animeav1, true);
-  assert.equal(health.providers.henaojara, true);
+  assert.deepEqual(health.clientApps.map((app) => app.id), ['stremio', 'nuvio', 'wuplay', 'otras']);
+  assert.equal(health.clientApps[0].timeoutMs, 18000);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
   assert.equal(health.providers.cinecalidad, true);

@@ -15,10 +15,6 @@ import { resolveAnimeFLVStreams } from './animeflv.js';
 import { resolveCuevana3Streams } from './cuevana3.js';
 import { resolveFanPelisStreams } from './fanpelis.js';
 import { resolveFlixLatamStreams } from './flixlatam.js';
-import { resolveFrikiSerieStreams } from './frikiserie.js';
-import { resolveHenaojaraStreams } from './henaojara.js';
-import { resolveMovieboxStreams } from './moviebox.js';
-import { resolveMovieMasterStreams } from './moviemaster.js';
 import { resolvePelis182Streams } from './pelis182.js';
 import { resolvePelisForteStreams } from './pelisforte.js';
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
@@ -39,7 +35,7 @@ const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000
  * Allowlist decision for one extracted candidate: playable format (HLS/MP4/DASH)
  * and, when `strictHosts` is enabled, a host on the media allowlist (see
  * `utils/allowlist.js`). Rotating CDN hosts used by SpinFlix, Cuevana3,
- * MovieMaster, Pelis182 and third-party extractors pass format checks without
+ * Pelis182 and third-party extractors pass format checks without
  * requiring every dynamic CDN domain to be pre-registered.
  */
 export function allowlistCandidate(candidate, { rules = buildMediaHostRules(), strictHosts = true } = {}) {
@@ -194,14 +190,11 @@ export function clearStreamCache() {
 
 const PROVIDER_RESOLVERS = [
   ['Pelis182', 'enablePelis182', resolvePelis182Streams],
-  ['MovieMaster', 'enableMovieMaster', resolveMovieMasterStreams],
   ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams],
   ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],
   ['FanPelis', 'enableFanPelis', resolveFanPelisStreams],
   ['PelisForte', 'enablePelisForte', resolvePelisForteStreams],
-  ['MovieBox', 'enableMovieBox', resolveMovieboxStreams],
   ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
-  ['FrikiSeries', 'enableFrikiSeries', resolveFrikiSerieStreams],
   ['Youplex', 'enableYouplex', resolveYouplexStreams],
   ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
@@ -214,7 +207,6 @@ const PROVIDER_RESOLVERS = [
   ['DramaFun', 'enableDramaFun', resolveDramaFunStreams],
   ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams],
   ['AnimeAV1', 'enableAnimeAV1', resolveAnimeAV1Streams],
-  ['Henaojara', 'enableHenaojara', resolveHenaojaraStreams],
 ];
 
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {

@@ -16,20 +16,19 @@ function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 }
 
-function onlyMovieMaster(base, extra = {}) {
+function onlyVideoApp(base, extra = {}) {
   const config = {
     ...getBaseConfig({}),
     tmdbApiKey: '',
-    moviemasterBaseUrl: base,
-    moviemasterApiUrl: base,
-    enableMovieMaster: true,
+    videoappBaseUrl: base,
+    enableVideoApp: true,
     verifyStreams: false,
     logRequests: false,
     providerTimeoutMs: 5000,
     ...extra,
   };
   for (const key of Object.keys(config)) {
-    if (key.startsWith('enable') && key !== 'enableMovieMaster') config[key] = false;
+    if (key.startsWith('enable') && key !== 'enableVideoApp') config[key] = false;
   }
   return config;
 }
@@ -41,14 +40,10 @@ test('resolveAllStreams applies per-provider and total caps and records metrics'
 
   const server = http.createServer((req, res) => {
     if (req.url === '/e/movie/550') {
-      const sources = Array.from({ length: 6 }, (_, i) => ({
-        server: `S${i}`,
-        lang: 'latino',
-        type: 'hls',
-        url: `https://cdn.example.com/${i}/master.m3u8`,
-      }));
+      const videos = Array.from({ length: 6 }, (_, i) =>
+        `<video src="https://cdn.example.com/${i}/master.m3u8"></video>`).join('');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<script>const sources = ${JSON.stringify(sources)};</script>`);
+      res.end(`<html><body>${videos}</body></html>`);
       return;
     }
     res.writeHead(404).end();
@@ -56,7 +51,7 @@ test('resolveAllStreams applies per-provider and total caps and records metrics'
   const port = await listen(server);
   t.after(() => server.close());
 
-  const config = onlyMovieMaster(`http://127.0.0.1:${port}`, {
+  const config = onlyVideoApp(`http://127.0.0.1:${port}`, {
     maxStreams: 10,
     maxStreamsPerProvider: 2,
   });
@@ -65,17 +60,17 @@ test('resolveAllStreams applies per-provider and total caps and records metrics'
 
   assert.equal(result.streams.length, 2);
   assert.equal(result.diagnostics.rawCandidates, 6);
-  assert.equal(result.diagnostics.providers.MovieMaster.found, 6);
+  assert.equal(result.diagnostics.providers.VideoApp.found, 6);
 
   const metrics = getProviderMetrics();
-  assert.equal(metrics.MovieMaster.calls, 1);
-  assert.equal(metrics.MovieMaster.ok, 1);
-  assert.ok(metrics.MovieMaster.avgMs >= 0);
+  assert.equal(metrics.VideoApp.calls, 1);
+  assert.equal(metrics.VideoApp.ok, 1);
+  assert.ok(metrics.VideoApp.avgMs >= 0);
 
   // Second call hits the stream cache (no extra provider call).
   const again = await resolveAllStreams(target, config);
   assert.equal(again.diagnostics.cacheHit, true);
-  assert.equal(getProviderMetrics().MovieMaster.calls, 1);
+  assert.equal(getProviderMetrics().VideoApp.calls, 1);
 });
 
 test('provider timeout cancels pending work and is reported in diagnostics', async (t) => {
@@ -94,7 +89,7 @@ test('provider timeout cancels pending work and is reported in diagnostics', asy
   const port = await listen(server);
   t.after(() => server.close());
 
-  const config = onlyMovieMaster(`http://127.0.0.1:${port}`, { providerTimeoutMs: 300 });
+  const config = onlyVideoApp(`http://127.0.0.1:${port}`, { providerTimeoutMs: 300 });
   const target = parseStremioId('movie', 'tmdb:999');
 
   const started = Date.now();
@@ -102,12 +97,12 @@ test('provider timeout cancels pending work and is reported in diagnostics', asy
   const elapsed = Date.now() - started;
 
   assert.deepEqual(result.streams, []);
-  assert.equal(result.diagnostics.providers.MovieMaster.timedOut, true);
-  assert.match(result.diagnostics.providers.MovieMaster.error, /Timeout/);
+  assert.equal(result.diagnostics.providers.VideoApp.timedOut, true);
+  assert.match(result.diagnostics.providers.VideoApp.error, /Timeout/);
   assert.ok(elapsed < 1500, `provider timeout should bound the request, took ${elapsed}ms`);
 
   const metrics = getProviderMetrics();
-  assert.equal(metrics.MovieMaster.timeouts, 1);
+  assert.equal(metrics.VideoApp.timeouts, 1);
 });
 
 test('resolveAllStreams resolves rotating CDN hosts by default and enforces strictMediaHostAllowlist when enabled', async (t) => {
@@ -119,22 +114,11 @@ test('resolveAllStreams resolves rotating CDN hosts by default and enforces stri
 
   const server = http.createServer((req, res) => {
     if (req.url === '/e/movie/550') {
-      const sources = [
-        {
-          server: 'StreamWish',
-          lang: 'latino',
-          type: 'hls',
-          url: 'https://cdn.strwish.com/hls2/01/550/master.m3u8',
-        },
-        {
-          server: 'Orion',
-          lang: 'latino',
-          type: 'hls',
-          url: 'https://cdn.vidrift.net/relay/550/master.m3u8',
-        },
-      ];
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<script>const sources = ${JSON.stringify(sources)};</script>`);
+      res.end('<html><body>'
+        + '<video src="https://cdn.strwish.com/hls2/01/550/master.m3u8"></video>'
+        + '<video src="https://cdn.vidrift.net/relay/550/master.m3u8"></video>'
+        + '</body></html>');
       return;
     }
     res.writeHead(404).end();
@@ -147,17 +131,17 @@ test('resolveAllStreams resolves rotating CDN hosts by default and enforces stri
   // Default: rotating CDN hosts (like StreamWish/Vimeos/Cuevana3/SpinFlix) are accepted.
   const defaultRes = await resolveAllStreams(
     target,
-    onlyMovieMaster(`http://127.0.0.1:${port}`),
+    onlyVideoApp(`http://127.0.0.1:${port}`),
   );
   assert.equal(defaultRes.streams.length, 2);
-  assert.equal(defaultRes.diagnostics.providers.MovieMaster.found, 2);
+  assert.equal(defaultRes.diagnostics.providers.VideoApp.found, 2);
 
   // Opt-in strict mode: only MEDIA_HOST_RULES / MEDIA_HOST_ALLOWLIST hosts pass.
   const strictRes = await resolveAllStreams(
     target,
-    onlyMovieMaster(`http://127.0.0.1:${port}`, { strictMediaHostAllowlist: true }),
+    onlyVideoApp(`http://127.0.0.1:${port}`, { strictMediaHostAllowlist: true }),
   );
   assert.equal(strictRes.streams.length, 1);
   assert.equal(strictRes.streams[0].url, 'https://cdn.vidrift.net/relay/550/master.m3u8');
-  assert.equal(strictRes.diagnostics.providers.MovieMaster.rejectedHosts, 1);
+  assert.equal(strictRes.diagnostics.providers.VideoApp.rejectedHosts, 1);
 });
