@@ -68,15 +68,26 @@ export function getBaseConfig(env = process.env) {
     // a browser/residential egress, so it is off by default; opt in with ENABLE_YOUPLEX=1
     // when routing through a working egress (e.g. a residential/HTTPS proxy).
     enableYouplex: envBool(env.ENABLE_YOUPLEX, false),
-    enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, true),
-    enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
-    enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),
-    enableVideoApp: envBool(env.ENABLE_VIDEOAPP, true),
+    // --- Proveedores curados por defecto -------------------------------------
+    // El plan gratis de Render (512 MB, 0.1 CPU, 750 h/mes compartidas) no aguanta
+    // 11 scrapeos en paralelo: las peticiones se pisan, la verificación se queda sin
+    // presupuesto y el servicio puede acabar suspendido por volumen de tráfico
+    // saliente. El conjunto por defecto se limita a las fuentes con más aciertos en
+    // producción (Pelis182, FlixLatam), el catálogo base (Cuevana3, FanPelis,
+    // SpinFlix) y el anime (AnimeAV1).
+    // CineCalidad, PelisJuanita, LaMovie, VideoApp y VideoAPI comparten el mismo
+    // reproductor (videoapp.mov / WP-API) y entregan 0 streams hoy, tanto en el
+    // sondeo en vivo como en el despliegue real; quedan apagados por defecto.
+    // Todos siguen disponibles activándolos con `ENABLE_*=1`.
+    enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, false),
+    enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, false),
+    enableLaMovie: envBool(env.ENABLE_LAMOVIE, false),
+    enableVideoApp: envBool(env.ENABLE_VIDEOAPP, false),
     // VideoAPI (videoapi.la) serves a public TMDB-keyed player (`/e/movie/{tmdb}`,
     // `/e/tv/{tmdb}/{temporada}/{episodio}`). It is the same player contract as
     // VideoApp (it even hands out `videoapp.zip` embeds): it only resolves the
     // stream for a TMDB id, nothing else.
-    enableVideoAPI: envBool(env.ENABLE_VIDEOAPI, true),
+    enableVideoAPI: envBool(env.ENABLE_VIDEOAPI, false),
     // VidRift (vidrift.net) exposes a keyless TMDB-keyed embed
     // (`embed.vidrift.net/embed/{movie|tv}/…`) that answers with its own
     // `/api/boot` + `/api/source` JSON, but datacenter egresses receive 403.

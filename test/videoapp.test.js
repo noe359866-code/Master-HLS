@@ -24,8 +24,9 @@ test('VideoApp resolves the supplied TMDB movie through the addon and verifies i
     if (path === '/interestelar.m3u8') return res.end('#EXTM3U\n#EXT-X-VERSION:3\n');
     res.writeHead(404).end();
   });
-  const config = getBaseConfig({ VIDEOAPP_BASE_URL: base });
-  for (const key of Object.keys(config)) if (key.startsWith('enable') && key !== 'enableVideoApp') config[key] = false;
+  const config = getBaseConfig({ VIDEOAPP_BASE_URL: base, ENABLE_VIDEOAPP: '1' });
+  for (const key of Object.keys(config)) if (key.startsWith('enable')) config[key] = false;
+  config.enableVideoApp = true;
   const result = await resolveAllStreams(parseStremioId('movie', 'tmdb:157336'), config, { bypassCache: true });
   assert.equal(result.diagnostics.providers.VideoApp.found, 1);
   assert.equal(result.diagnostics.verifiedCandidates, 1);
