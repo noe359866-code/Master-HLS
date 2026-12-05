@@ -437,7 +437,6 @@ export function renderNav({ active = 'home', installHref = '/configure' } = {}) 
       <div class="nav-links">
         ${link('/', 'Inicio', 'home')}
         ${link('/configure', 'Configurar', 'configure')}
-        ${link('/#estado', 'Estado', 'status')}
         <a href="${DISCORD_URL}" target="_blank" rel="noopener">Discord</a>
       </div>
       <a class="nav-cta" href="${esc(installHref)}">Instalar</a>
