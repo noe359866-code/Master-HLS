@@ -72,10 +72,12 @@ test('LaMovie is registered and ignores related titles when extracting its playe
 });
 
 test('new sources can be disabled independently and require real search metadata', async (t) => {
-  const config = getBaseConfig({ ENABLE_CINECALIDAD: '0', ENABLE_LAMOVIE: '0', PELISJUANITA_BASE_URL: 'https://fixture.test/' });
+  const config = getBaseConfig({ ENABLE_CINECALIDAD: '0', ENABLE_LAMOVIE: '0', ENABLE_PELISJUANITA: '1', PELISJUANITA_BASE_URL: 'https://fixture.test/' });
   assert.equal(config.enableCineCalidad, false);
   assert.equal(config.enableLaMovie, false);
   assert.equal(config.enablePelisJuanita, true);
+  // PelisJuanita shares the failing videoapp.mov player, so it is opt-in now.
+  assert.equal(getBaseConfig({}).enablePelisJuanita, false);
   assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '0' }).enablePelisJuanita, false);
   assert.equal(config.pelisjuanitaBaseUrl, 'https://fixture.test');
   const fetchMock = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected request'); });

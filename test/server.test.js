@@ -159,17 +159,28 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig lists 22 direct sources and disables dead/datacenter-blocked defaults cleanly', async (t) => {
+test('getBaseConfig keeps the curated defaults on and the rest opt-in', async (t) => {
   const defaults = getBaseConfig({});
   for (const flag of [
+    'enablePelis182',
+    'enableSpinFlix',
+    'enableCuevana3',
     'enableFanPelis',
-    'enableCineCalidad',
-    'enableLaMovie',
-    'enableVideoApp',
     'enableFlixLatam',
     'enableAnimeAV1',
   ]) {
     assert.equal(defaults[flag], true, `${flag} should default to true`);
+  }
+  // Same videoapp.mov / WP-API player family: 0 streams in the live smoke and in
+  // the real deployment, so they are opt-in to keep the free Render plan lean.
+  for (const flag of [
+    'enableCineCalidad',
+    'enablePelisJuanita',
+    'enableLaMovie',
+    'enableVideoApp',
+    'enableVideoAPI',
+  ]) {
+    assert.equal(defaults[flag], false, `${flag} should default to false`);
   }
   assert.equal(defaults.enableAnimeFLV, false);
   assert.equal(defaults.enablePelisForte, false);
@@ -216,11 +227,12 @@ test('getBaseConfig lists 22 direct sources and disables dead/datacenter-blocked
   assert.equal(health.clientApps[0].timeoutMs, 18000);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
-  assert.equal(health.providers.cinecalidad, true);
-  assert.equal(health.providers.lamovie, true);
-  assert.equal(health.providers.videoapp, true);
-  // Keyless TMDB-keyed players: VideoAPI on by default; VidRift off by default (403 on datacenter).
-  assert.equal(health.providers.videoapi, true);
+  assert.equal(health.providers.cinecalidad, false);
+  assert.equal(health.providers.lamovie, false);
+  assert.equal(health.providers.videoapp, false);
+  // Keyless TMDB-keyed players are opt-in: VideoAPI shares the videoapp.mov player
+  // that is failing live; VidRift answers 403 to datacenter egress.
+  assert.equal(health.providers.videoapi, false);
   assert.equal(health.providers.vidrift, false);
   assert.equal(getBaseConfig({ ENABLE_VIDEOAPI: '0' }).enableVideoAPI, false);
   assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
@@ -236,8 +248,10 @@ test('getBaseConfig lists 22 direct sources and disables dead/datacenter-blocked
   assert.equal(getBaseConfig({ GANOVIDEO_BASE_URL: 'https://mirror.example' }).enableGanoVideo, false);
   assert.equal(getBaseConfig({ ENABLE_DRAMAFUN: '1' }).enableDramaFun, true);
   assert.equal(getBaseConfig({ DRAMAFUN_BASE_URL: 'https://mirror.example' }).enableDramaFun, false);
-  // The TMDB-keyed players stay on: VideoAPI answers directly, VidRift is opt-in.
-  assert.equal(getBaseConfig({}).enableVideoAPI, true);
+  // The TMDB-keyed players are opt-in: VideoAPI shares the failing videoapp.mov
+  // player; VidRift answers 403 to datacenter egress.
+  assert.equal(getBaseConfig({}).enableVideoAPI, false);
+  assert.equal(getBaseConfig({ ENABLE_VIDEOAPI: '1' }).enableVideoAPI, true);
   assert.equal(getBaseConfig({}).enableVidRift, false);
   assert.equal(defaults.videoapiBaseUrl, 'https://videoapi.la');
   assert.equal(defaults.vidriftBaseUrl, 'https://embed.vidrift.net');
@@ -248,6 +262,7 @@ test('getBaseConfig lists 22 direct sources and disables dead/datacenter-blocked
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
   assert.equal(defaults.videoappBaseUrl, 'https://videoapp.mov');
   assert.equal(getBaseConfig({ ENABLE_VIDEOAPP: '0' }).enableVideoApp, false);
-  assert.equal(health.providers.pelisjuanita, true);
+  assert.equal(health.providers.pelisjuanita, false);
+  assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '1' }).enablePelisJuanita, true);
   assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '0' }).enablePelisJuanita, false);
 });
