@@ -126,7 +126,9 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
     enableLaMovie: false,
     enableVideoApp: false,
     enablePelisForte: false,
-    enableMovienerds: false,
+    enableMovieBox: false,
+    enableFlixLatam: false,
+    enableFrikiSeries: false,
     logRequests: false,
   };
   const app = createApp({ baseConfig });
@@ -163,13 +165,16 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig lists 22 direct sources and disables dead/download-only defaults cleanly', async (t) => {
+test('getBaseConfig lists 22 direct sources and disables dead/datacenter-blocked defaults cleanly', async (t) => {
   const defaults = getBaseConfig({});
   for (const flag of [
     'enableFanPelis',
     'enableCineCalidad',
     'enableLaMovie',
     'enableVideoApp',
+    'enableMovieBox',
+    'enableFlixLatam',
+    'enableFrikiSeries',
     'enableAnimeAV1',
     'enableHenaojara',
   ]) {
@@ -177,32 +182,27 @@ test('getBaseConfig lists 22 direct sources and disables dead/download-only defa
   }
   assert.equal(defaults.enableAnimeFLV, false);
   assert.equal(defaults.enablePelisForte, false);
-  // MovieNerds is a client-side SPA whose served HTML carries no player -> dead default.
-  assert.equal(defaults.enableMovienerds, false);
-  // Youplex's backend WAF-blocks datacenter clients (verified via GitHub Actions) -> off default.
+  // Youplex and VidRift are WAF/403-blocked on datacenter egress -> off by default.
   assert.equal(defaults.enableYouplex, false);
   assert.equal(getBaseConfig({ ENABLE_YOUPLEX: '1' }).enableYouplex, true);
-  // Documentary aggregators host their videos on YouTube (confirmed by the live
-  // probe): kept but off by default; opt in with ENABLE_*=1.
-  assert.equal(defaults.enableCiberDocumentales, false);
-  assert.equal(defaults.enableDocumentalesOnline, false);
-  assert.equal(getBaseConfig({ ENABLE_CIBERDOCUMENTALES: '1' }).enableCiberDocumentales, true);
-  assert.equal(getBaseConfig({ ENABLE_DOCUMENTALESONLINE: '1' }).enableDocumentalesOnline, true);
+  assert.equal(defaults.enableVidRift, false);
+  assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '1' }).enableVidRift, true);
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '1' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ANIMEFLV_BASE_URL: 'https://mirror.example' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '1' }).enablePelisForte, true);
-  assert.equal(getBaseConfig({ ENABLE_MOVIENERDS: '1' }).enableMovienerds, true);
-  assert.equal(getBaseConfig({ MOVIENERDS_BASE_URL: 'https://mirror.example' }).enableMovienerds, true);
+  assert.equal(getBaseConfig({ ENABLE_MOVIEBOX: '0' }).enableMovieBox, false);
+  assert.equal(getBaseConfig({ ENABLE_FLIXLATAM: '0' }).enableFlixLatam, false);
+  assert.equal(getBaseConfig({ ENABLE_FRIKISERIES: '0' }).enableFrikiSeries, false);
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
   assert.equal(defaults.pelisforteBaseUrl, 'https://www2.pelisforte.se');
-  assert.equal(defaults.movienerdsBaseUrl, 'https://movienerds.site');
+  assert.equal(defaults.movieboxH5ApiUrl, 'https://h5-api.aoneroom.com');
+  assert.equal(defaults.flixlatamBaseUrl, 'https://flixlatam.com');
+  assert.equal(defaults.frikiserieBaseUrl, 'https://www.frikiserie.com');
   assert.equal(defaults.youplexBaseUrl, 'https://www.youplex.site');
   assert.equal(defaults.youplexApiUrl, 'https://api.youplex.site');
   assert.equal(defaults.cinecalidadBaseUrl, 'https://www.cinecalidad.am');
   assert.equal(defaults.pelisjuanitaBaseUrl, 'https://pelisjuanita.org');
   assert.equal(defaults.lamovieBaseUrl, 'https://lamovie.org');
-  assert.equal(defaults.ciberdocumentalesBaseUrl, 'https://www.ciberdocumentales.com');
-  assert.equal(defaults.documentalesonlineBaseUrl, 'https://www.documentales-online.com');
 
   const app = createApp({ baseConfig: { ...defaults, tmdbApiKey: '', logRequests: false } });
   const server = app.listen(0, '127.0.0.1');
@@ -213,10 +213,9 @@ test('getBaseConfig lists 22 direct sources and disables dead/download-only defa
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   // Provider names must NOT leak into the user-facing manifest description.
   for (const name of [
-    'FanPelis', 'PelisForte', 'Movienerds', 'Youplex', 'Cuevana3', 'CineCalidad',
+    'FanPelis', 'PelisForte', 'MovieBox', 'FlixLatam', 'FrikiSeries', 'Youplex', 'Cuevana3', 'CineCalidad',
     'PelisJuanita', 'LaMovie', 'VideoApp', 'VideoAPI', 'VidRift', 'FlixHQ',
     'GanoVideo', 'DramaFun', 'AnimeFLV', 'AnimeAV1', 'Henaojara',
-    'CiberDocumentales', 'DocumentalesOnline',
   ]) {
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
@@ -224,18 +223,19 @@ test('getBaseConfig lists 22 direct sources and disables dead/download-only defa
   assert.equal(Object.keys(health.providers).length, 22);
   assert.equal(health.providers.animeflv, false);
   assert.equal(health.providers.pelisforte, false);
+  assert.equal(health.providers.moviebox, true);
+  assert.equal(health.providers.flixlatam, true);
+  assert.equal(health.providers.frikiseries, true);
   assert.equal(health.providers.animeav1, true);
   assert.equal(health.providers.henaojara, true);
-  assert.equal(health.providers.ciberdocumentales, false);
-  assert.equal(health.providers.documentalesonline, false);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
   assert.equal(health.providers.cinecalidad, true);
   assert.equal(health.providers.lamovie, true);
   assert.equal(health.providers.videoapp, true);
-  // Keyless TMDB-keyed players: on by default, no domain allowlist needed.
+  // Keyless TMDB-keyed players: VideoAPI on by default; VidRift off by default (403 on datacenter).
   assert.equal(health.providers.videoapi, true);
-  assert.equal(health.providers.vidrift, true);
+  assert.equal(health.providers.vidrift, false);
   assert.equal(getBaseConfig({ ENABLE_VIDEOAPI: '0' }).enableVideoAPI, false);
   assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
   // Heuristic HTML scrapers (Cloudflare mirror / "Capítulo N" numbering): off by default.
@@ -250,9 +250,9 @@ test('getBaseConfig lists 22 direct sources and disables dead/download-only defa
   assert.equal(getBaseConfig({ GANOVIDEO_BASE_URL: 'https://mirror.example' }).enableGanoVideo, false);
   assert.equal(getBaseConfig({ ENABLE_DRAMAFUN: '1' }).enableDramaFun, true);
   assert.equal(getBaseConfig({ DRAMAFUN_BASE_URL: 'https://mirror.example' }).enableDramaFun, false);
-  // The TMDB-keyed players stay on: they only answer with a stream.
+  // The TMDB-keyed players stay on: VideoAPI answers directly, VidRift is opt-in.
   assert.equal(getBaseConfig({}).enableVideoAPI, true);
-  assert.equal(getBaseConfig({}).enableVidRift, true);
+  assert.equal(getBaseConfig({}).enableVidRift, false);
   assert.equal(defaults.videoapiBaseUrl, 'https://videoapi.la');
   assert.equal(defaults.vidriftBaseUrl, 'https://embed.vidrift.net');
   assert.equal(defaults.flixhqBaseUrl, 'https://flixhqz.com');

@@ -88,6 +88,10 @@ test('AnimeAV1 parses SvelteKit search/episode payloads and resolves DUB + SUB s
     parseAnimeAV1Servers('<script>kit.start(a,b,{data:[{data:{embeds:{DUB:[{server:"YourUpload",url:"https://yourupload.com/embed/1"}]}}}]});</script>')[0].language,
     'Latino',
   );
+  assert.equal(
+    parseAnimeAV1Servers('<script>kit.start(a,b,{"data":[{"data":{"embeds":{"SUB":[{"server":"HLS","url":"https://player.example/play/abc"}]}}}]});</script>')[0].language,
+    'Subtitulado',
+  );
 
   const streams = await resolveAnimeAV1Streams(
     { type: 'series', title: 'Dan Da Dan', titles: ['Dandadan'], year: 2024, season: 1, episode: 2 },

@@ -134,7 +134,10 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         <section class="setup-panel" id="catalogos" aria-labelledby="catalog-title">
           <div class="setup-heading">
             <span class="setup-index" aria-hidden="true">02</span>
-            <div><h2 id="catalog-title">Tu catálogo en Stremio</h2><p class="section-copy">Elige qué explorar y qué secciones quieres tener a mano.</p></div>
+            <div>
+              <h2 id="catalog-title">Tu catálogo en Stremio <span class="optional-pill">Opcional</span></h2>
+              <p class="section-copy">Elige qué explorar en Apple TV+, Netflix, Paramount+, Prime Video y más. Solo requiere TMDB si deseas estas filas extra.</p>
+            </div>
           </div>
           <div class="catalog-controls">
             <div>
@@ -159,11 +162,28 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         <section class="setup-panel" id="metadatos" aria-labelledby="meta-title">
           <div class="setup-heading">
             <span class="setup-index" aria-hidden="true">03</span>
-            <div><h2 id="meta-title">Metadatos y región</h2><p class="section-copy">Ajusta el idioma de las fichas y la disponibilidad regional de los catálogos.</p></div>
+            <div>
+              <h2 id="meta-title">TMDB y región <span class="optional-pill">Opcional</span></h2>
+              <p class="section-copy">Puedes instalar y reproducir al instante sin ninguna clave. Añade TMDB solo si quieres las filas de plataformas.</p>
+            </div>
           </div>
-          <label class="field" for="tmdb">Tu TMDB API Key (v3 o v4)</label>
-          <input id="tmdb" type="password" autocomplete="off" placeholder="Pega aquí tu clave de TMDB" />
-          <div class="note${hasServerTmdb ? '' : ' warn'}">${hasServerTmdb ? 'El servidor ya tiene una clave TMDB configurada: puedes dejar este campo vacío y se usará la del servidor.' : 'Sin clave TMDB el addon sigue dando streams, pero no muestra catálogos ni fichas. Tu clave viaja dentro de tu URL de instalación (base64, no cifrada): usa una clave propia.'}</div>
+          <div class="tmdb-ready-banner">
+            <div>
+              <strong>${hasServerTmdb ? '✓ El servidor ya incluye TMDB para catálogos' : '✓ Listo para usar sin API Key de TMDB'}</strong>
+              <span>${hasServerTmdb
+                ? 'Puedes dejar la clave vacía y usar los catálogos directamente, o pegar una clave propia si prefieres.'
+                : 'Fanpelis funciona sin TMDB entregando streams directos HLS/MP4/DASH con Cinemeta. Solo pega una clave TMDB abajo si también quieres los 27 catálogos de plataformas.'}</span>
+            </div>
+          </div>
+          <details class="tmdb-fold"${initial?.tmdb ? ' open' : ''}>
+            <summary>Usar mi propia API Key de TMDB (v3 o v4) — opcional</summary>
+            <div class="tmdb-fold-body">
+              <label class="field" for="tmdb">Tu TMDB API Key (opcional)</label>
+              <input id="tmdb" type="password" autocomplete="off" placeholder="Opcional · Pega tu clave v3 o token v4 de TMDB" />
+              <div class="note">Tu clave es 100% opcional. Si la añades, viaja dentro de tu URL de instalación (base64, no cifrada): usa una clave personal gratuita.</div>
+              <p class="setup-help"><a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Cómo conseguir una clave gratuita de TMDB ${icon('external')}</a></p>
+            </div>
+          </details>
           <div class="form-grid" style="margin-top: 14px;">
             <div>
               <label class="field" for="lang">Idioma de textos</label>
@@ -174,18 +194,18 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
               <select id="region">${regionOptions}</select>
             </div>
           </div>
-          <p class="setup-help"><a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Cómo conseguir una clave de TMDB ${icon('external')}</a></p>
         </section>
       </div>
 
       <aside class="setup-panel setup-install" id="instalar" aria-labelledby="install-title">
         <p class="setup-kicker">Resumen de instalación</p>
         <h2 id="install-title">Tu addon de Stremio</h2>
-        <p class="section-copy">El enlace se actualiza con cada cambio.</p>
+        <p class="section-copy">Listo para instalar con o sin TMDB. El enlace se actualiza con cada cambio.</p>
         <dl class="setup-summary">
           <div><dt>${icon('play')} Reproducción</dt><dd>Directos · HLS, MP4 y DASH</dd></div>
           <div><dt>${icon('list')} Tope de resultados</dt><dd id="summaryResults">—</dd></div>
           <div><dt>${icon('grid')} Catálogos elegidos</dt><dd id="summaryCatalogs" aria-live="polite">—</dd></div>
+          <div><dt>${icon('link')} API de TMDB</dt><dd id="summaryTmdb">${hasServerTmdb ? 'Activa (servidor)' : 'Opcional (no requerida)'}</dd></div>
         </dl>
         <label class="field" for="urlBox">${icon('link')} Enlace personal</label>
         <input id="urlBox" class="urlbox" type="text" readonly spellcheck="false" />
@@ -205,6 +225,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
   <script>
     const BASE = ${jsonForScript(baseUrl)};
     const INITIAL = ${initialJson};
+    const HAS_SERVER_TMDB = ${jsonForScript(Boolean(hasServerTmdb))};
     const PLAYBACK = ${jsonForScript(playbackDefaults)};
     const LIMITS = ['maxStreams', 'maxStreamsPerProvider'];
     const CATALOGS = ${jsonForScript(Object.fromEntries(options.map(({ key, types }) => [key, types])))};
@@ -273,7 +294,9 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
       const selected = new Set(activeOptions);
       const total = PRESETS.all.reduce((sum, key) => sum + countRows(key), 0);
       const count = activeOptions.reduce((sum, key) => sum + countRows(key), 0);
-      $('summaryCatalogs').textContent = count + ' de ' + total;
+      const hasTmdb = Boolean(cfg.tmdb || HAS_SERVER_TMDB);
+      $('summaryCatalogs').textContent = hasTmdb ? (count + ' de ' + total) : (count + ' de ' + total + ' (sin TMDB)');
+      $('summaryTmdb').textContent = cfg.tmdb ? 'Clave personal' : (HAS_SERVER_TMDB ? 'Activa (servidor)' : 'Opcional (no requerida)');
       catalogInputs.forEach((input) => { input.disabled = countRows(input.value) === 0; });
       document.querySelectorAll('[data-catalog-preset]').forEach((button) => {
         const keys = PRESETS[button.dataset.catalogPreset];

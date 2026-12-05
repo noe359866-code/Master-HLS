@@ -121,13 +121,17 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   const bad = await fetch(`${base}/bm90LWpzb24/manifest.json`);
   assert.equal(bad.status, 404);
 
-  // 7. Landing links to the configurator.
+  // 7. Landing links to the configurator and keeps TMDB clearly optional.
   const landing = await (await fetch(`${base}/`)).text();
   assert.match(landing, /href="\/configure"/);
   assert.match(landing, /HLS · MP4 directos/);
   assert.match(landing, /Calidad de video, a la vista/);
   assert.match(landing, /class="quality-grid"/);
+  assert.match(landing, /Listo sin API Key de TMDB/);
+  assert.match(landing, /TMDB 100% opcional/);
   assert.doesNotMatch(landing, /P2P|Torrentio|MediaFusion|Comet/i);
+  assert.match(page, /Listo para usar sin API Key de TMDB/);
+  assert.match(page, /id="summaryTmdb"/);
 });
 
 test('per-user playback limits cannot exceed the server limits', () => {

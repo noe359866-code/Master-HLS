@@ -22,7 +22,15 @@ import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
 
 const PROVIDER = 'DramaFun';
 const DEFAULT_BASE = 'https://dah.dramafuntv.com';
-const LANGUAGE = 'LAT';
+
+function inferDramaFunLanguage(label) {
+  const text = String(label || '').toLowerCase();
+  if (/subtitulad|vose|\bsub\b/.test(text)) return 'SUB';
+  if (/latino/.test(text)) return 'LAT';
+  if (/castellano/.test(text)) return 'CAST';
+  if (/espa[nñ]ol/.test(text)) return 'LAT';
+  return 'No identificado';
+}
 
 /** Pull `view-serie.php?name=…` entries out of the series index. */
 export function parseDramaFunSeries(html, baseUrl = DEFAULT_BASE) {
@@ -122,6 +130,7 @@ function scoreSeries(item, media) {
  */
 export function pickDramaFunChapter(chapters, media) {
   if (!Array.isArray(chapters) || chapters.length === 0) return null;
+  if (media.season != null && Number(media.season) > 1) return null;
   const wanted = Number(media.episode);
   if (!Number.isFinite(wanted) || wanted < 1) return null;
 
@@ -130,15 +139,7 @@ export function pickDramaFunChapter(chapters, media) {
     return { ...chapter, chapter: parsedTitle.chapter, title: parsedTitle.title };
   });
 
-  const exact = parsed.find((chapter) => chapter.chapter === wanted);
-  if (exact) return exact;
-
-  // Interleaved numbering/specials: fall back to the chapter in list order.
-  const ordered = [...parsed].sort((a, b) => (a.chapter || 0) - (b.chapter || 0));
-  const byNumber = ordered.find((chapter) => chapter.chapter === wanted);
-  if (byNumber) return byNumber;
-
-  return ordered[wanted - 1] || null;
+  return parsed.find((chapter) => chapter.chapter === wanted) || null;
 }
 
 /** Find the series page when the search route is unavailable. */
@@ -199,7 +200,7 @@ export async function resolveDramaFunStreams(media, config = {}, { observe } = {
 
   return resolvePageStreams(watch.text, watch.url || chapter.url, {
     provider: PROVIDER,
-    language: LANGUAGE,
+    language: inferDramaFunLanguage(`${chapter.label || ''} ${series.title || ''}`),
     referer: chapter.url,
     timeoutMs: Math.min(timeoutMs, 8000),
     maxEmbeds: 6,

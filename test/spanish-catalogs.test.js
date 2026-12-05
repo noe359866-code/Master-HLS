@@ -68,7 +68,7 @@ test('LaMovie is registered and ignores related titles when extracting its playe
   const result = await resolveAllStreams({ type: 'movie', rawId: 'tmdb:98201', tmdbId: '98201' }, config, { bypassCache: true });
   assert.equal(result.diagnostics.providers.LaMovie.found, 1);
   assert.equal(result.streams[0]?.url, 'https://media.fixture.test/lm/master.m3u8');
-  assert.deepEqual(requests, ['/wp-api/v1/search', '/wp-api/v1/search', '/', '/pelicula/horizonte/', '/player/lm']);
+  assert.deepEqual(requests, ['/wp-api/v1/search', '/', '/pelicula/horizonte/', '/player/lm']);
 });
 
 test('new sources can be disabled independently and require real search metadata', async (t) => {

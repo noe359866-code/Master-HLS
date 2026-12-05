@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
 import { fulfilledValues, mapLimit } from '../utils/async.js';
+import { remainingBudgetMs } from '../utils/context.js';
 import {
   buildApiHeaders,
   buildBrowserHeaders,
@@ -80,14 +81,16 @@ export function normalizeCuevanaLanguage(embed) {
   const text = String(
     embed?.languageLabel || embed?.language || embed?.lang || embed?.legacyLanguageLabel || '',
   ).trim();
+  if (!text) return 'No identificado';
   const plain = text
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
   if (/castellano|\bespana\b|\besp\b/.test(plain)) return 'Castellano';
   if (/latino|latam/.test(plain)) return 'Latino';
-  if (/subtitulad|\bsub\b/.test(plain) && !/audio|dual|doblado/.test(plain)) return 'Subtitulado';
-  return text || 'Latino';
+  if (/subtitulad|\bsub\b|vose/.test(plain) && !/audio|dual|doblado/.test(plain)) return 'Subtitulado';
+  if (/\b(?:ingles|english|eng|en|original)\b/.test(plain)) return 'Inglés';
+  return text;
 }
 
 function canonicalizeServerSlug(raw) {
@@ -224,7 +227,7 @@ export function extractFrameUrlsFromHtml(html, pageUrl) {
     if (!out.includes(resolved)) out.push(resolved);
   };
 
-  for (const m of String(html || '').matchAll(/<iframe[^<>]*\b(?:data-)?src\s*=\s*["']([^"']+)["']/gi)) {
+  for (const m of String(html || '').matchAll(/<iframe[^<>]*\b(?:data-(?:lazy-|litespeed-)?)?src\s*=\s*["']([^"']+)["']/gi)) {
     push(m[1]);
   }
   if (!out.length) {
@@ -260,7 +263,7 @@ export function extractJsRedirectFromHtml(html, pageUrl) {
 
 function isKnownDirectOrExtractorHost(url) {
   if (classifyMediaUrl(url)) return true;
-  return /vimeos\.(?:net|com|zip|xyz|site|org)|lamovie\.link|videoapp\.(?:mov|zip|lat|org|site)|videoapi\.la|voe\.(?:sx|to|la|cx)|vidhide|morencius|mivalyo|dinisglows|streamwish|embedwish|hglink|streamhg|filemoon|byse|mixdrop|mp4upload|dood|streamtape|uqload|luluvdo|lulustream|lulu\.st|vidmoly|vidguard|listeamed|bembed|yourupload|ok\.ru|paulinito/i.test(
+  return /vimeos\.(?:net|com|zip|xyz|site|org)|lamovie\.link|videoapp\.(?:mov|zip|lat|org|site)|videoapi\.la|voe\.(?:sx|to|la|cx)|voe-?unbl|v-o-e|vidhide|morencius|mivalyo|dinisglows|thevidhub|vidonline|vidtube|ryderjet|dhtpre|peytonepre|movearnpre|streamwish|embedwish|hglink|streamhg|sfastwish|wishfast|awish|swdyu|cybervynx|dumbalag|swishsrv|earnvids|minochinos|dhcplay|filemoon|byse|moonplayer|mixdrop|mdy48tn97|mp4upload|dood|streamtape|uqload|luluvdo|luluvid|lulustream|lulu\.st|1am\.sv|vidmoly|vidguard|listeamed|bembed|vgfplay|fslinks|embedv2|yourupload|ok\.ru|okru|odnoklassniki|paulinito/i.test(
     url,
   );
 }
@@ -372,7 +375,7 @@ async function extractCuevanaFrameStreams(frameUrl, { provider, hostHint, lang, 
   return extracted.map((s) => ({
     ...s,
     provider,
-    language: s.language || lang,
+    language: s.language && s.language !== 'No identificado' ? s.language : lang,
     quality: s.quality || quality || '',
   }));
 }
@@ -630,7 +633,7 @@ async function resolveCuevanaHtmlFallback(media, { baseUrl, provider = 'Cuevana3
     $page('[data-server-id]').each((_, btn) => {
       const serverId = String($page(btn).attr('data-server-id') || '').trim();
       if (!serverId) return;
-      const lang = $page(btn).attr('data-lang') || $page(btn).attr('data-language') || $page(btn).text() || 'Latino';
+      const lang = $page(btn).attr('data-lang') || $page(btn).attr('data-language') || $page(btn).text() || 'No identificado';
       const serverName = $page(btn).attr('data-server-name') || $page(btn).text() || '';
       ryusakiButtons.push({ serverId, lang, serverName });
     });
@@ -682,7 +685,7 @@ async function resolveCuevanaHtmlFallback(media, { baseUrl, provider = 'Cuevana3
       candidateEntries.push({
         url: resolved,
         server: $page(el).text() || '',
-        language: $page(el).attr('data-lang') || 'Latino',
+        language: $page(el).attr('data-lang') || 'No identificado',
         quality: $page(el).attr('data-quality') || '',
       });
     }
@@ -690,7 +693,7 @@ async function resolveCuevanaHtmlFallback(media, { baseUrl, provider = 'Cuevana3
 
   for (const frame of extractFrameUrlsFromHtml(targetHtml, targetPageUrl)) {
     if (!candidateEntries.some((c) => c.url === frame)) {
-      candidateEntries.push({ url: frame, server: '', language: 'Latino', quality: '' });
+      candidateEntries.push({ url: frame, server: '', language: 'No identificado', quality: '' });
     }
   }
 
@@ -721,12 +724,20 @@ async function resolveCuevanaHtmlFallback(media, { baseUrl, provider = 'Cuevana3
 
 export async function resolveCuevana3Streams(media, config = {}) {
   const baseUrl = String(config.cuevana3BaseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const defaultApiUrl = 'https://cuevanas3.pro/wp-api/v1';
+  const configuredApiUrl = String(config.cuevana3ApiUrl || '').trim();
+  // When a mirror overrides cuevana3BaseUrl while cuevana3ApiUrl is still the default,
+  // target the mirror's own /wp-api/v1 and always allow HTML/WP-JSON fallback if the API fails.
+  const apiUrl =
+    configuredApiUrl === defaultApiUrl && baseUrl !== DEFAULT_BASE_URL
+      ? `${baseUrl}/wp-api/v1`
+      : configuredApiUrl || `${baseUrl}/wp-api/v1`;
   return resolveWpApiStreams(media, {
     baseUrl,
-    apiUrl: config.cuevana3ApiUrl,
+    apiUrl,
     provider: 'Cuevana3',
     timeoutMs: config.providerTimeoutMs,
-    allowHtmlFallback: !config.cuevana3ApiUrl,
+    allowHtmlFallback: true,
   });
 }
 
@@ -785,16 +796,24 @@ export async function resolveWpApiStreams(
   for (const query of queries.slice(0, 4)) {
     matchedPost = await search(query, 1);
     if (matchedPost) break;
-    // If the mirror does not expose /wp-api/v1 at all, jump straight to HTML/WP-JSON fallback
-    if (!anyApiRespondedOk && allowHtmlFallback) {
-      return resolveCuevanaHtmlFallback(media, { baseUrl: activeBaseUrl, provider, timeoutMs });
+    // If the API endpoint itself failed (403/404/timeout), stop burning budget on more queries
+    if (!anyApiRespondedOk) {
+      if (allowHtmlFallback) {
+        return resolveCuevanaHtmlFallback(media, { baseUrl: activeBaseUrl, provider, timeoutMs });
+      }
+      return [];
     }
   }
-  if (!matchedPost && (!allowHtmlFallback || anyApiRespondedOk)) {
+  if (!matchedPost && anyApiRespondedOk) {
     matchedPost = await search(queries[0], 2);
   }
 
-  if (!matchedPost) return [];
+  if (!matchedPost) {
+    if (allowHtmlFallback && remainingBudgetMs() >= 2500) {
+      return resolveCuevanaHtmlFallback(media, { baseUrl: activeBaseUrl, provider, timeoutMs });
+    }
+    return [];
+  }
 
   let targetPost = matchedPost;
   if (media.type === 'series') {
@@ -862,7 +881,12 @@ export async function resolveWpApiStreams(
     .sort((a, b) => scoreCuevanaEmbed(b, activeBaseUrl) - scoreCuevanaEmbed(a, activeBaseUrl));
 
   observe?.({ stage: 'player', format: 'json', requestedUrl: playerUrl, response: playerRes, entries: rawEmbeds.length });
-  if (!embeds.length) return [];
+  if (!embeds.length) {
+    if (allowHtmlFallback && remainingBudgetMs() >= 2500) {
+      return resolveCuevanaHtmlFallback(media, { baseUrl: activeBaseUrl, provider, timeoutMs });
+    }
+    return [];
+  }
 
   const groups = await mapLimit(embeds.slice(0, 6), 3, async (emb) => {
     const lang = normalizeCuevanaLanguage(emb);
@@ -886,5 +910,9 @@ export async function resolveWpApiStreams(
     return here;
   });
 
-  return fulfilledValues(groups);
+  const streams = fulfilledValues(groups);
+  if (streams.length === 0 && allowHtmlFallback && remainingBudgetMs() >= 2500) {
+    return resolveCuevanaHtmlFallback(media, { baseUrl: activeBaseUrl, provider, timeoutMs });
+  }
+  return streams;
 }

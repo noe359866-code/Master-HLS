@@ -15,7 +15,12 @@ on:
       - 'src/providers/cuevana3.js'
       - 'src/providers/lamovie.js'
       - 'src/providers/videoapp.js'
+      - 'src/providers/videoapi.js'
+      - 'src/providers/moviebox.js'
+      - 'src/providers/flixlatam.js'
+      - 'src/providers/frikiserie.js'
       - 'src/extractors/hosts.js'
+      - 'src/utils/crypto.js'
       - 'src/utils/embeds.js'
       - 'src/utils/http.js'
       - 'src/utils/stream.js'
@@ -31,7 +36,7 @@ permissions:
 
 jobs:
   smoke:
-    name: CineCalidad, PelisJuanita, LaMovie y VideoApp
+    name: Proveedores activos sin credenciales
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

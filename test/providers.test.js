@@ -698,13 +698,55 @@ test('Cuevana3 handles ?server= host labels, 0-placeholder episode hints, mysync
 
   const ryuStreams = await resolveCuevana3Streams(
     { type: 'series', title: 'Dandadan', year: 2024, season: 1, episode: 2 },
-    { cuevana3BaseUrl: wpBase, providerTimeoutMs: 6000 },
+    { cuevana3BaseUrl: wpBase, cuevana3ApiUrl: 'https://cuevanas3.pro/wp-api/v1', providerTimeoutMs: 6000 },
   );
   assert.equal(sawNonce, 'nonce_abc_123');
   assert.equal(ryuStreams.length, 1);
   assert.equal(ryuStreams[0].provider, 'Cuevana3');
   assert.equal(ryuStreams[0].host, 'VOE');
   assert.equal(ryuStreams[0].url, 'https://cdn.ryusaki.example/ddd/1x02.m3u8');
+});
+
+test('Cuevana3 preserves known embed language when extractor returns No identificado and Pelis182 keeps multi-mirror episodes', async (t) => {
+  let base = '';
+  base = await withFixture(t, (req, res) => {
+    const u = new URL(req.url, base || 'http://127.0.0.1');
+    if (u.pathname === '/wp-api/v1/search') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ data: { posts: [{ _id: 'm1', type: 'movies', title: 'Test Movie', release_date: '2024-01-01' }] } }));
+    }
+    if (u.pathname === '/wp-api/v1/player') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ data: { embeds: [{ server: 'voe', language: 'Latino', url: `${base}/embed/m1` }] } }));
+    }
+    if (u.pathname === '/embed/m1') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end('<script>var src = "https://cdn.example/m1/master.m3u8";</script>');
+    }
+    res.writeHead(404).end();
+  });
+
+  const c3Streams = await resolveCuevana3Streams(
+    { type: 'movie', title: 'Test Movie', year: 2024 },
+    { cuevana3BaseUrl: base, cuevana3ApiUrl: `${base}/wp-api/v1`, providerTimeoutMs: 5000 },
+  );
+  assert.equal(c3Streams.length, 1);
+  assert.equal(c3Streams[0].language, 'Latino');
+
+  const p182Detail = parseDetailPage(
+    `<article class="watch-page">
+      <div class="watch-kicker">Serie</div>
+      <h1 class="watch-title">Mi Serie - Temporada 1</h1>
+      <div id="p182-theater">
+        <div class="server-row episode-row">
+          <button class="server-button" data-iframe="https://embed.one/e/1">1x01 Opción 1</button>
+          <button class="server-button" data-iframe="https://embed.two/e/1">1x01 Opción 2</button>
+        </div>
+      </div>
+    </article>`,
+    'https://pelis182.net/mi-serie-temporada-1/',
+  );
+  assert.equal(p182Detail.episodes.length, 2);
 });
 
 

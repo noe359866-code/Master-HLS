@@ -14,15 +14,16 @@ import { resolveAnimeAV1Streams } from './animeav1.js';
 import { resolveAnimeFLVStreams } from './animeflv.js';
 import { resolveCuevana3Streams } from './cuevana3.js';
 import { resolveFanPelisStreams } from './fanpelis.js';
+import { resolveFlixLatamStreams } from './flixlatam.js';
+import { resolveFrikiSerieStreams } from './frikiserie.js';
 import { resolveHenaojaraStreams } from './henaojara.js';
+import { resolveMovieboxStreams } from './moviebox.js';
 import { resolveMovieMasterStreams } from './moviemaster.js';
-import { resolveMovienerdsStreams } from './movienerds.js';
 import { resolvePelis182Streams } from './pelis182.js';
 import { resolvePelisForteStreams } from './pelisforte.js';
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
 import { resolveLaMovieStreams } from './lamovie.js';
 import { resolveCineCalidadStreams } from './spanish-catalogs.js';
-import { resolveCiberDocumentalesStreams, resolveDocumentalesOnlineStreams } from './documentaries.js';
 import { resolveSpinFlixStreams } from './spinflix.js';
 import { resolveVideoAppStreams } from './videoapp.js';
 import { resolveVideoAPIStreams } from './videoapi.js';
@@ -147,10 +148,11 @@ function runProvider(name, resolver, meta, config) {
 
 function languagePriority(rawLang) {
   const { code } = normalizeLanguage(rawLang);
-  if (code === 'LAT') return 4;
-  if (code === 'DUAL') return 3;
-  if (code === 'CAST') return 2;
-  if (code === 'SUB') return 1;
+  if (code === 'LAT') return 5;
+  if (code === 'DUAL') return 4;
+  if (code === 'CAST') return 3;
+  if (code === 'SUB') return 2;
+  if (code === 'ENG') return 1;
   return 0;
 }
 
@@ -197,7 +199,9 @@ const PROVIDER_RESOLVERS = [
   ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],
   ['FanPelis', 'enableFanPelis', resolveFanPelisStreams],
   ['PelisForte', 'enablePelisForte', resolvePelisForteStreams],
-  ['Movienerds', 'enableMovienerds', resolveMovienerdsStreams],
+  ['MovieBox', 'enableMovieBox', resolveMovieboxStreams],
+  ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
+  ['FrikiSeries', 'enableFrikiSeries', resolveFrikiSerieStreams],
   ['Youplex', 'enableYouplex', resolveYouplexStreams],
   ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
@@ -211,8 +215,6 @@ const PROVIDER_RESOLVERS = [
   ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams],
   ['AnimeAV1', 'enableAnimeAV1', resolveAnimeAV1Streams],
   ['Henaojara', 'enableHenaojara', resolveHenaojaraStreams],
-  ['CiberDocumentales', 'enableCiberDocumentales', resolveCiberDocumentalesStreams],
-  ['DocumentalesOnline', 'enableDocumentalesOnline', resolveDocumentalesOnlineStreams],
 ];
 
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {

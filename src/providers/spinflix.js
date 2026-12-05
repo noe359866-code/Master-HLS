@@ -43,7 +43,7 @@ export function slugOf(item) {
 
 export function normalizeSpinFlixLang(rawLanguage) {
   const norm = normalizeText(rawLanguage);
-  if (!norm) return 'Latino';
+  if (!norm) return 'No identificado';
   const hasSub = /\b(?:subtitul\w*|subs?|subbed|vose)\b/.test(norm);
   const audioPart = norm
     .replace(/\b(?:con\s+)?(?:subtitul\w*|subs?|subbed|vose)(?:\s+(?:en\s+)?(?:espanol|latino|castellano|latam|es|lat))?\b/g, ' ')
@@ -57,8 +57,9 @@ export function normalizeSpinFlixLang(rawLanguage) {
     return 'Castellano';
   }
   if (hasSub) return 'Subtitulado';
+  if (/\b(?:ingles|english|eng|en)\b/.test(audioPart)) return 'Inglés';
   if (/\bespanol\b|\bspanish\b/.test(audioPart)) return 'Latino';
-  return String(rawLanguage || 'Latino').trim();
+  return String(rawLanguage || 'No identificado').trim();
 }
 
 function scoreTitleMatch(item, titles) {
@@ -270,7 +271,7 @@ export async function resolveSpinFlixStreams(media, config = {}) {
         resolvedHere = extracted.filter((s) => !blocked.has(s.url)).map((s) => ({
           ...s,
           provider: 'SpinFlix',
-          language: s.language || lang,
+          language: s.language && s.language !== 'No identificado' ? s.language : lang,
           quality: s.quality || quality,
         }));
       }

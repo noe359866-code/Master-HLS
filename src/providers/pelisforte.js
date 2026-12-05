@@ -15,7 +15,7 @@ export function parsePelisForteCards(html, baseUrl = BASE_URL) {
     if (!href || seen.has(href)) return;
     seen.add(href);
 
-    const card = $(el).closest('article, .card, li, .movie, div');
+    const card = $(el).closest('article, .card, li, .movie');
     const title =
       $(el).find('h2, h3, h4, .title').first().text().trim() ||
       $(el).attr('title')?.trim() ||
@@ -92,7 +92,7 @@ export async function resolvePelisForteStreams(meta, config = {}) {
   // resolvePageStreams filters out 1fichier/Pixeldrain/Uptobox download links.
   return resolvePageStreams(pageRes.text, pageRes.url || best.url, {
     provider: 'PelisForte',
-    language: 'LAT',
+    language: 'No identificado',
     referer: best.url,
     timeoutMs: Math.min(timeoutMs, 8000),
     maxEmbeds: 6,

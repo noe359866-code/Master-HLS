@@ -242,7 +242,8 @@ export function decryptBysePlayback(ivB64Url, payloadB64Url, keyParts) {
     if (plain.startsWith('\uFEFF')) plain = plain.slice(1);
     const root = JSON.parse(plain);
     const sources = Array.isArray(root?.sources) ? root.sources : [];
-    const url = sources[0]?.url;
+    const hlsSource = sources.find((s) => typeof s?.url === 'string' && /\.m3u8/i.test(s.url));
+    const url = (hlsSource || sources[0])?.url;
     return typeof url === 'string' && url.trim() ? url.trim() : null;
   } catch {
     return null;
@@ -298,4 +299,280 @@ export function evaluateJsConcatSubstrings(expr) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Solve Embed69 / FlixLatam Proof-of-Work challenge and return 32-byte AES key.
+ */
+export function solvePow(challenge, difficulty, salt) {
+  const target = '0'.repeat(Math.max(0, difficulty));
+  const maxIter = 5_000_000;
+  for (let i = 0; i < maxIter; i++) {
+    const h = crypto.createHash('sha256').update(`${challenge}${i}`).digest('hex');
+    if (h.startsWith(target)) {
+      return crypto.createHash('sha256').update(`${challenge}${i}${salt}`).digest();
+    }
+  }
+  return null;
+}
+
+export function decryptAesCbc(encryptedB64, aesKey) {
+  try {
+    const raw = Buffer.from(encryptedB64, 'base64');
+    if (raw.length <= 16) return null;
+    const iv = raw.subarray(0, 16);
+    const ct = raw.subarray(16);
+    const decipher = crypto.createDecipheriv('aes-256-cbc', aesKey, iv);
+    const out = Buffer.concat([decipher.update(ct), decipher.final()]);
+    return out.toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+export function decodeDotBase64Link(linkWithDots) {
+  try {
+    const parts = String(linkWithDots || '').split('.');
+    if (parts.length !== 3) return null;
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=');
+    const decoded = Buffer.from(padded, 'base64').toString('utf8');
+    const parsed = JSON.parse(decoded);
+    if (parsed && typeof parsed.link === 'string' && parsed.link.startsWith('http')) {
+      return parsed.link;
+    }
+    const m = decoded.match(/"link"\s*:\s*"([^"]+)"/);
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractBalancedJsonArray(text, startIdx) {
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  for (let i = startIdx; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escape) {
+        escape = false;
+      } else if (ch === '\\') {
+        escape = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '[') {
+      depth += 1;
+    } else if (ch === ']') {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(startIdx, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Solve Anubis proof-of-work challenge (used by embed69.org):
+ * finds the smallest nonce >= 0 such that SHA-256(randomData + nonce) has
+ * `difficulty` leading hex zeros (each hex digit = 4 bits).
+ */
+export function solveAnubisChallenge(randomData, difficulty) {
+  const diff = Number(difficulty);
+  if (!randomData || !Number.isFinite(diff) || diff < 0 || diff > 7) return null;
+  const fullBytes = Math.floor(diff / 2);
+  const halfByte = diff % 2 !== 0;
+  const maxIter = 5_000_000;
+
+  for (let nonce = 0; nonce < maxIter; nonce++) {
+    const digest = crypto.createHash('sha256').update(`${randomData}${nonce}`, 'utf8').digest();
+    let valid = true;
+    for (let i = 0; i < fullBytes; i++) {
+      if (digest[i] !== 0) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid && halfByte && (digest[fullBytes] >> 4) !== 0) valid = false;
+    if (valid) return { hash: digest.toString('hex'), nonce };
+  }
+  return null;
+}
+
+export function extractAnubisChallenge(html) {
+  const m = String(html || '').match(/<script[^>]+id=["']anubis_challenge["'][^>]*>([\s\S]*?)<\/script>/i);
+  if (!m) return null;
+  try {
+    const parsed = JSON.parse(m[1]);
+    const ch = parsed?.challenge || parsed;
+    if (!ch?.randomData || ch.difficulty === undefined || !ch?.id) return null;
+    return {
+      id: String(ch.id),
+      randomData: String(ch.randomData),
+      difficulty: Number(ch.difficulty),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function resolveEmbedCandidateUrl(rawUrl, baseUrl = '', allowRelative = false) {
+  const clean = String(rawUrl || '').replace(/`/g, '').trim();
+  if (!clean || /^(?:javascript:|about:|data:|mailto:|#)/i.test(clean)) return null;
+  if (/^https?:\/\//i.test(clean)) return clean;
+  if (clean.startsWith('//')) {
+    try {
+      return new URL(clean, baseUrl || 'https://embed69.org/').href;
+    } catch {
+      return `https:${clean}`;
+    }
+  }
+  if (!allowRelative || !baseUrl) return null;
+  try {
+    const resolved = new URL(clean, baseUrl).href;
+    return /^https?:\/\//i.test(resolved) ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
+function inferOdLanguage(prefixHtml, tagAttrs = '', extraArgs = '') {
+  const attrLang = tagAttrs.match(/\bdata-lang(?:uage)?\s*=\s*['"]([^'"]+)['"]/i)?.[1] || '';
+  const hint = `${attrLang} ${extraArgs}`;
+  if (/sub|vose|ingl/i.test(hint)) return 'SUB';
+  if (/cast|esp|spa/i.test(hint)) return 'ESP';
+  if (/lat|mex/i.test(hint)) return 'LAT';
+
+  const windowHtml = String(prefixHtml || '').slice(-2000);
+  const odMatches = [...windowHtml.matchAll(/\bOD_(LAT|ESP|CAST|SUB|1|2|3)\b/gi)];
+  if (odMatches.length > 0) {
+    const last = odMatches[odMatches.length - 1][1].toUpperCase();
+    if (last === 'SUB' || last === '3') return 'SUB';
+    if (last === 'ESP' || last === 'CAST' || last === '2') return 'ESP';
+    if (last === 'LAT' || last === '1') return 'LAT';
+  }
+  return 'No identificado';
+}
+
+const SKIP_EMBED_SERVER_RE = /^(?:download|descargar|1fichier|mega|mediafire|uptobox)$/i;
+
+/**
+ * Parse Embed69 / Xupalace / FlixLatam player HTML and extract all embed server URLs.
+ */
+export function resolveEmbed69Html(html, baseUrl = '') {
+  const input = String(html || '');
+
+  const aesKeys = [];
+  const linkChallenge = input.match(/LINK_CHALLENGE\s*=\s*['"]([^'"]+)['"]/)?.[1];
+  const linkSalt = input.match(/LINK_SALT\s*=\s*['"]([^'"]+)['"]/)?.[1];
+  if (linkChallenge && linkSalt) {
+    aesKeys.push(crypto.createHash('sha256').update(`${linkChallenge}${linkSalt}`, 'utf8').digest());
+  }
+
+  const cMatch = input.match(/POW_CHALLENGE\s*=\s*['"]([^'"]+)['"]/);
+  const dMatch = input.match(/POW_DIFFICULTY\s*=\s*(\d+)/);
+  const sMatch = input.match(/POW_SALT\s*=\s*['"]([^'"]+)['"]/);
+  if (cMatch && dMatch && sMatch) {
+    const difficulty = Number.parseInt(dMatch[1], 10);
+    if (Number.isFinite(difficulty) && difficulty >= 0 && difficulty <= 7) {
+      const powKey = solvePow(cMatch[1], difficulty, sMatch[1]);
+      if (powKey) aesKeys.push(powKey);
+    }
+  }
+
+  let dataLink = [];
+  const dlMatch = input.match(/dataLink\s*=\s*\[/);
+  if (dlMatch) {
+    const arrStart = dlMatch.index + dlMatch[0].length - 1;
+    const rawArr = extractBalancedJsonArray(input, arrStart);
+    if (rawArr) {
+      try {
+        dataLink = JSON.parse(rawArr);
+      } catch {
+        dataLink = [];
+      }
+    }
+  }
+
+  const servers = [];
+  const seen = new Set();
+  const pushServer = (url, host, language) => {
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    servers.push({
+      url,
+      host: host || 'Unknown',
+      language: language || 'No identificado',
+    });
+  };
+
+  // Case 1: `dataLink` array (AES-CBC / dot-base64 / direct URL)
+  for (const item of dataLink) {
+    const lang = String(item?.video_language || '').toUpperCase();
+    const embeds = Array.isArray(item?.sortedEmbeds) ? item.sortedEmbeds : [];
+    for (const embed of embeds) {
+      const link = String(embed?.link || '').trim();
+      const servername = String(embed?.servername || 'Unknown').trim();
+      if (!link || SKIP_EMBED_SERVER_RE.test(servername)) continue;
+
+      let resolved = resolveEmbedCandidateUrl(link, baseUrl, false);
+      if (!resolved && link.split('.').length === 3) {
+        resolved = resolveEmbedCandidateUrl(decodeDotBase64Link(link), baseUrl, false);
+      }
+      if (!resolved) {
+        for (const key of aesKeys) {
+          const plain = decryptAesCbc(link, key);
+          if (plain) {
+            const candidate = resolveEmbedCandidateUrl(plain, baseUrl, false);
+            if (candidate) {
+              resolved = candidate;
+              break;
+            }
+          }
+        }
+      }
+
+      if (resolved) {
+        pushServer(resolved, servername, lang);
+      }
+    }
+  }
+
+  // Case 2: `.ODDIV` / `onclick="go_to_playerVast('...')"` or `go_to_player('...')`
+  const onclickTagRe = /<([a-z0-9]+)\b([^>]*?\bonclick\s*=\s*(["'])([\s\S]*?)\3[^>]*)>([\s\S]*?)<\/\1>/gi;
+  let tagMatch;
+  while ((tagMatch = onclickTagRe.exec(input)) !== null) {
+    const [, , tagAttrs, , onclickCode, innerHtml] = tagMatch;
+    const fnMatch = onclickCode.match(/go_to_player(?:Vast)?\s*\(\s*['"]([^'"]+)['"]([^)]*)\)/i);
+    if (!fnMatch) continue;
+
+    const resolved = resolveEmbedCandidateUrl(fnMatch[1], baseUrl, true);
+    if (!resolved) continue;
+
+    const spanText = innerHtml
+      .match(/<span\b[^>]*>([\s\S]*?)<\/span>/i)?.[1]
+      ?.replace(/<[^>]+>/g, '')
+      .trim();
+    const attrServer = tagAttrs.match(/\bdata-(?:server|name)\s*=\s*['"]([^'"]+)['"]/i)?.[1]?.trim();
+    let servername = spanText || attrServer || '';
+    if (!servername) {
+      try {
+        servername = new URL(resolved).hostname.replace(/^www\./i, '').split('.')[0] || 'Unknown';
+      } catch {
+        servername = 'Unknown';
+      }
+    }
+    if (SKIP_EMBED_SERVER_RE.test(servername)) continue;
+
+    const lang = inferOdLanguage(input.slice(0, tagMatch.index), tagAttrs, fnMatch[2] || '');
+    pushServer(resolved, servername, lang);
+  }
+
+  return servers;
 }

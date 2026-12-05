@@ -17,7 +17,7 @@ const DOWNLOAD_HOST_RE =
   /mega\.nz|mediafire|1fichier|uptobox|rapidgator|turbobit|nitroflare|upstore|katfile|pixeldrain|evoload|mp4\.nu\/download|download\.php|drive\.google|dropbox|sendspace|zippyshare/i;
 
 const KNOWN_EMBED_RE =
-  /vimeos|lamovie|voe\.sx|voe-unbl|vidhide|morencius|thevidhub|streamwish|embedwish|hglink|streamhg|sfastwish|wishfast|awish|filemoon|byse|moonplayer|dood|vide0\.net|ds2play|d000d|streamtape|strtape|mp4upload|mixdrop|uqload|vidmoly|luluvdo|luluvid|lulustream|vidguard|listeamed|bembed|vgfplay|videoapp|paulinito|ok\.ru|okru|odnoklassniki|fembed|femax|streamsb|sbthe|vidcloud|upstream|doodstream/i;
+  /vimeos|lamovie|voe\.(?:sx|to|la|cx)|voe-?unbl|v-o-e|vidhide|morencius|mivalyo|dinisglows|thevidhub|vidonline|vidtube|ryderjet|dhtpre|peytonepre|movearnpre|streamwish|embedwish|hglink|streamhg|sfastwish|wishfast|awish|swdyu|cybervynx|dumbalag|swishsrv|earnvids|minochinos|dhcplay|filemoon|byse|moonplayer|dood|vide0\.net|ds2play|d000d|streamtape|strtape|mp4upload|mixdrop|mdy48tn97|uqload|vidmoly|luluvdo|luluvid|lulustream|lulu\.st|1am\.sv|vidguard|listeamed|bembed|vgfplay|fslinks|embedv2|videoapp|paulinito|ok\.ru|okru|odnoklassniki|fembed|femax|streamsb|sbthe|vidcloud|upstream|doodstream/i;
 
 const ASSET_RE = /\.(?:css|js|png|jpe?g|webp|svg|ico|woff2?|gif|map)(?:[?#]|$)/i;
 
@@ -43,12 +43,12 @@ export function extractEmbedCandidates(html, baseUrl, { scanSameOrigin = true } 
 
   try {
     const $ = cheerio.load(text);
-    $('iframe[src], iframe[data-src], iframe[data-lazy-src]').each((_, el) => {
+    $('iframe[src], iframe[data-src], iframe[data-lazy-src], iframe[data-litespeed-src]').each((_, el) => {
       const frame = $(el);
-      for (const attr of ['data-src', 'data-lazy-src', 'src']) push(frame.attr(attr));
+      for (const attr of ['data-src', 'data-lazy-src', 'data-litespeed-src', 'src']) push(frame.attr(attr));
     });
-    const playerAttrs = ['data-embed', 'data-iframe', 'data-player', 'data-uvpi-src'];
-    const genericAttrs = ['data-src', 'data-url', 'data-link'];
+    const playerAttrs = ['data-embed', 'data-iframe', 'data-player', 'data-uvpi-src', 'data-video'];
+    const genericAttrs = ['data-src', 'data-url', 'data-link', 'data-href'];
     const allAttrs = [...playerAttrs, ...genericAttrs];
     $(allAttrs.map((attr) => `[${attr}]`).join(', ')).each((_, el) => {
       const node = $(el);
@@ -136,7 +136,7 @@ export function buildTitleQueries(meta, max = 3) {
 export async function resolvePageStreams(
   html,
   pageUrl,
-  { provider, language = 'LAT', referer = '', timeoutMs = 8000, maxEmbeds = 6, scanSameOrigin = true } = {},
+  { provider, language = 'No identificado', referer = '', timeoutMs = 8000, maxEmbeds = 6, scanSameOrigin = true } = {},
 ) {
   const origin = getOrigin(pageUrl);
   const streamReferer = referer || pageUrl;

@@ -26,7 +26,7 @@ import { classifyMediaUrl, isBlacklistedUrl } from '../utils/stream.js';
 
 const PROVIDER = 'VidRift';
 const DEFAULT_EMBED_BASE = 'https://embed.vidrift.net';
-const LANGUAGE = 'LAT';
+const LANGUAGE = 'ENG';
 const MAX_TOKEN_SERVERS = 4;
 
 /** VidRift builds every link from its own origin, so relative URLs are expected. */
@@ -114,11 +114,13 @@ function heightFromMaxRes(maxRes) {
 function normaliseLanguage(name) {
   const text = String(name || '').toLowerCase();
   if (!text) return '';
+  if (/dual|multi(?:audio|lenguaje)?/.test(text)) return 'DUAL';
   if (/latino|latam|latin american|español latino|spanish \(la\)/.test(text)) return 'LAT';
   if (/castellano|spain|españa|spanish/.test(text)) return 'CAST';
-  if (/english|ingl[eé]s/.test(text)) return 'SUB';
-  if (/hindi|tamil|telugu|kannada|malayalam|bengali|marathi|punjabi/.test(text)) return '';
-  if (/original/.test(text)) return '';
+  if (/subtitulad|\bsub\b|vose/.test(text)) return 'SUB';
+  if (/\b(?:english|ingl[eé]s|eng|en)\b/.test(text)) return 'ENG';
+  if (/hindi|tamil|telugu|kannada|malayalam|bengali|marathi|punjabi/.test(text)) return 'SUB';
+  if (/original/.test(text)) return 'ENG';
   return '';
 }
 
@@ -142,7 +144,7 @@ export function streamsFromVidRiftList(list, { baseUrl = DEFAULT_EMBED_BASE, max
       format,
       host: PROVIDER,
       provider: PROVIDER,
-      language: entry.language || normaliseLanguage(entry.name) || language,
+      language: entry.language || normaliseLanguage(entry.label || entry.name) || language,
       quality: height > 0 ? `${height}p` : '',
       ...(height > 0 ? { detectedHeight: height } : {}),
       headers: { Referer: `${baseUrl.replace(/\/+$/, '')}/`, Origin: baseUrl.replace(/\/+$/, '') },
@@ -185,8 +187,9 @@ export function describeVidRiftMeta(meta) {
 async function readSubtitles(subtitleListUrl, { baseUrl, timeoutMs }) {
   const url = absoluteVidRiftUrl(subtitleListUrl, baseUrl);
   if (!url) return [];
+  const origin = baseUrl.replace(/\/+$/, '');
   const response = await fetchJson(url, {
-    headers: buildApiHeaders({ Referer: `${baseUrl.replace(/\/+$/, '')}/` }),
+    headers: buildApiHeaders({ Referer: `${origin}/`, Origin: origin }),
     timeoutMs,
     retries: 0,
   });
@@ -219,7 +222,7 @@ async function resolveFromToken(baseUrl, path, token, { parent = '', timeoutMs }
     url.searchParams.set('provider', provider);
     if (parent) url.searchParams.set('parent', parent);
     const response = await fetchJson(url.href, {
-      headers: buildApiHeaders({ Referer: `${origin}/` }),
+      headers: buildApiHeaders({ Referer: `${origin}/`, Origin: origin }),
       timeoutMs,
       retries: 0,
     });

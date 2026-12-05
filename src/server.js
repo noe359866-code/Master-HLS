@@ -28,7 +28,9 @@ export function buildManifest(config, baseUrl = '') {
     config.enableCuevana3 ? 'Cuevana3' : null,
     config.enableFanPelis ? 'FanPelis' : null,
     config.enablePelisForte ? 'PelisForte' : null,
-    config.enableMovienerds ? 'Movienerds' : null,
+    config.enableMovieBox ? 'MovieBox' : null,
+    config.enableFlixLatam ? 'FlixLatam' : null,
+    config.enableFrikiSeries ? 'FrikiSeries' : null,
     config.enableYouplex ? 'Youplex' : null,
     config.enableCineCalidad ? 'CineCalidad' : null,
     config.enablePelisJuanita ? 'PelisJuanita' : null,
@@ -42,8 +44,6 @@ export function buildManifest(config, baseUrl = '') {
     config.enableAnimeFLV ? 'AnimeFLV' : null,
     config.enableAnimeAV1 ? 'AnimeAV1' : null,
     config.enableHenaojara ? 'Henaojara' : null,
-    config.enableCiberDocumentales ? 'CiberDocumentales' : null,
-    config.enableDocumentalesOnline ? 'DocumentalesOnline' : null,
   ].filter(Boolean);
 
   const catalogsEnabled = Boolean(config.enableCatalogs && config.tmdbApiKey);
@@ -54,7 +54,7 @@ export function buildManifest(config, baseUrl = '') {
   const resources = catalogsEnabled ? ['stream', 'catalog', 'meta'] : ['stream'];
   const description = catalogsEnabled
     ? 'Catálogo TMDB (plataformas, géneros, estrenos y en cines) con posters y metadatos, más streams directos HLS y MP4 en 🇲🇽 Latino, 🇪🇸 Castellano y 📝 audio original.'
-    : `Streams directos HLS (.m3u8) y MP4 en 🇲🇽 Latino, 🇪 Castellano y 📝 audio original. ${activeProviders.length} fuentes integradas.`;
+    : `Streams directos HLS (.m3u8) y MP4 en 🇲🇽 Latino, 🇪🇸 Castellano y 📝 audio original. ${activeProviders.length} fuentes integradas.`;
 
   const origin = baseUrl.replace(/\/+$/, '');
   const artwork = (filename) => `${origin}/assets/${filename}?v=${ADDON_VERSION}`;
@@ -93,7 +93,7 @@ function renderLandingPage(req, config) {
   const stremioUrl = manifestUrl.replace(/^https?:\/\//i, 'stremio://');
   const hasTmdb = Boolean(config.tmdbApiKey);
   const tiles = PLATFORM_TILES.map(
-    (pl) => `<a class="tile ${pl.cls}" href="/configure">${escapeHtml(pl.name)}<small>Catálogo</small></a>`,
+    (pl) => `<a class="tile ${pl.cls}" href="/configure#catalogos">${escapeHtml(pl.name)}<small>${escapeHtml(pl.sub || 'Catálogo')}</small></a>`,
   ).join('\n        ');
 
   return `<!doctype html>
@@ -110,18 +110,18 @@ function renderLandingPage(req, config) {
 
   <header class="hero">
     <div class="hero-inner">
-      <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Stremio · Addon · HLS / MP4 / DASH</div>
-      <h1>Todo tu cine y series.<br>Un solo addon.</h1>
-      <p class="lead">Catálogos con posters al estilo de tus plataformas favoritas, streams directos verificados en latino, castellano y audio original. Etiquetas limpias, sin nombres de proveedores ni proxy.</p>
+      <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Apple TV+ · Netflix · Paramount+ · Prime Video</div>
+      <h1>Todo tu cine y series.<br>Sin barreras.</h1>
+      <p class="lead">Streams directos verificados en latino, castellano y audio original listos para Stremio sin necesitar API Key. Y si quieres aún más, activa los catálogos TMDB opcionales estilo plataforma.</p>
       <div class="row">
-        <a class="btn btn-primary" href="/configure">Configurar mi addon</a>
-        <a class="btn btn-glass" href="${escapeHtml(stremioUrl)}">▶ Instalar por defecto</a>
+        <a class="btn btn-cinema" href="${escapeHtml(stremioUrl)}">▶ Instalar en Stremio</a>
+        <a class="btn btn-primary" href="/configure">Personalizar addon</a>
         <button class="btn btn-glass" type="button" onclick="copyManifest(this)">Copiar URL</button>
       </div>
-      <div id="manifestBox" class="urlbox" style="margin-top: 20px;">${escapeHtml(manifestUrl)}</div>
+      <div id="manifestBox" class="urlbox" style="margin-top: 22px;">${escapeHtml(manifestUrl)}</div>
       <div class="chips">
-        <span class="chip ${hasTmdb ? '' : 'warn'}">${hasTmdb ? '✓ TMDB activo' : '⚠ Configura tu TMDB API Key'}</span>
-        <span class="chip">✓ Catálogos TMDB</span>
+        <span class="chip ${hasTmdb ? 'active' : 'active'}">${hasTmdb ? '✓ Catálogos TMDB activos' : '✓ Listo sin API Key de TMDB'}</span>
+        <span class="chip optional">${hasTmdb ? '✓ Modo completo' : '✦ TMDB 100% opcional'}</span>
         <span class="chip">✓ HLS · MP4 directos</span>
         <span class="chip">✓ Subtítulos integrados</span>
         <span class="chip">🇲🇽 Latino · 🇪🇸 Castellano · 📝 Original</span>
@@ -134,8 +134,9 @@ function renderLandingPage(req, config) {
       <div class="section-head">
         <div>
           <h2>Tus plataformas, en filas</h2>
-          <p class="section-sub">Una fila por plataforma en Stremio, con posters y fichas completas. Elige las tuyas en el configurador.</p>
+          <p class="section-sub">Apple TV+, Netflix, Paramount+, Prime Video, Disney+, Max y Crunchyroll en un mismo lugar. Actívalas opcionalmente con TMDB.</p>
         </div>
+        <a class="btn btn-glass" href="/configure#catalogos" style="padding: 9px 18px; font-size: 0.84rem;">Elegir catálogos →</a>
       </div>
       <div class="row-scroll">
         ${tiles}
@@ -157,9 +158,9 @@ function renderLandingPage(req, config) {
     <div class="grid2">
       <div class="card feature-card">
         <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
-        <h2>Catálogos TMDB</h2>
-        <p>27 catálogos con posters y fichas completas (episodios incluidos): <strong>Estrenos, En cines, Tendencia, Populares, Acción, Drama</strong> y una fila por plataforma — Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+ y Crunchyroll.</p>
-        <p>Español latino y región US por defecto; personaliza idioma, región y filas en <a href="/configure">Configurar</a>.</p>
+        <h2>Catálogos TMDB <span class="chip optional" style="font-size:0.68rem;padding:2px 8px;margin-left:6px;vertical-align:middle;">Opcional</span></h2>
+        <p>27 catálogos opcionales con posters y fichas completas (episodios incluidos): <strong>Estrenos, En cines, Tendencia, Populares, Acción, Drama</strong> y una fila por plataforma — Apple TV+, Netflix, Paramount+, Prime Video, Disney+, Max y Crunchyroll.</p>
+        <p>No son obligatorios: sin TMDB el addon funciona al 100% con Cinemeta y los catálogos nativos de Stremio. Personalízalo en <a href="/configure">Configurar</a>.</p>
       </div>
       <div class="card feature-card">
         <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="9"/></svg></div>
@@ -359,7 +360,9 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         cuevana3: baseConfig.enableCuevana3,
         fanpelis: baseConfig.enableFanPelis,
         pelisforte: baseConfig.enablePelisForte,
-        movienerds: baseConfig.enableMovienerds,
+        moviebox: baseConfig.enableMovieBox,
+        flixlatam: baseConfig.enableFlixLatam,
+        frikiseries: baseConfig.enableFrikiSeries,
         youplex: baseConfig.enableYouplex,
         cinecalidad: baseConfig.enableCineCalidad,
         pelisjuanita: baseConfig.enablePelisJuanita,
@@ -373,8 +376,6 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         animeflv: baseConfig.enableAnimeFLV,
         animeav1: baseConfig.enableAnimeAV1,
         henaojara: baseConfig.enableHenaojara,
-        ciberdocumentales: baseConfig.enableCiberDocumentales,
-        documentalesonline: baseConfig.enableDocumentalesOnline,
       },
       limits: {
         maxStreams: baseConfig.maxStreams,
@@ -507,9 +508,10 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         { type: req.params.type, id: req.params.id, extra },
         configFor(req),
       );
-      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.setHeader('Cache-Control', metas.length > 0 ? 'public, max-age=1800' : 'no-store');
       return res.json({ metas });
     } catch {
+      res.setHeader('Cache-Control', 'no-store');
       return res.json({ metas: [] });
     }
   }
@@ -530,13 +532,17 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
   );
 
   async function handleMeta(req, res) {
-    const target = parseStremioId(req.params.type, req.params.id);
-    if (!target) return res.json({ meta: null });
+    const target = parseStremioId(req.params.type, req.params.id, { requireEpisode: false });
+    if (!target) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({ meta: null });
+    }
     try {
       const { meta } = await resolveTmdbMeta(target, configFor(req));
-      res.setHeader('Cache-Control', 'public, max-age=21600');
+      res.setHeader('Cache-Control', meta ? 'public, max-age=21600' : 'no-store');
       return res.json({ meta: meta || null });
     } catch {
+      res.setHeader('Cache-Control', 'no-store');
       return res.json({ meta: null });
     }
   }
