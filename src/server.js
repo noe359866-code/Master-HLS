@@ -4,7 +4,7 @@ import express from 'express';
 import { getCatalogManifest, parseCatalogExtra, resolveCatalog, resolveTmdbMeta } from './catalog.js';
 import { getBaseConfig, parseStremioId } from './config.js';
 import { renderConfigurePage } from './configure.js';
-import { PLATFORM_TILES, WEB_CSS, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
+import { PLATFORM_TILES, WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
 import { getMediaAllowlist, mergeConfig, parseUserConfig } from './userconfig.js';
 import { getProviderMetrics, resolveAllStreams } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
@@ -116,6 +116,7 @@ function renderLandingPage(req, config) {
       <div class="row">
         <a class="btn btn-cinema" href="${escapeHtml(stremioUrl)}">▶ Instalar en Stremio</a>
         <a class="btn btn-primary" href="/configure">Personalizar addon</a>
+        ${renderDiscordCta()}
         <button class="btn btn-glass" type="button" onclick="copyManifest(this)">Copiar URL</button>
       </div>
       <div id="manifestBox" class="urlbox" style="margin-top: 22px;">${escapeHtml(manifestUrl)}</div>

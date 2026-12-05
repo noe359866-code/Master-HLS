@@ -201,6 +201,7 @@ export const CONFIGURE_CSS = `
   .setup-install .btn { min-height: 44px; border-radius: 12px; padding: 10px 16px; font-size: .87rem; font-weight: 700; }
   .setup-install .btn-primary { width: 100%; margin: 12px 0 8px; background: linear-gradient(135deg, #00a8e1 0%, #0064ff 100%); color: #fff; }
   .setup-install .btn-primary:hover { background: linear-gradient(135deg, #22bcff 0%, #1677ff 100%); }
+  .setup-install .btn-discord { width: 100%; margin-top: 8px; }
   .install-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .setup-install .btn-glass { background: rgba(255, 255, 255, 0.065); border-color: rgba(255, 255, 255, 0.15); }
   .setup-install .btn-glass:hover { background: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.26); }

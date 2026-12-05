@@ -1,7 +1,7 @@
 import { getCatalogOptions } from './catalog.js';
 import { CONFIGURE_CSS } from './configure-ui.js';
 import { CONFIG_LANGS, CONFIG_REGIONS } from './userconfig.js';
-import { WEB_CSS, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
+import { WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
 
 function esc(str) {
   return String(str || '')
@@ -214,6 +214,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
           <button id="copyBtn" class="btn btn-glass" type="button">${icon('copy')} <span>Copiar</span></button>
           <a id="manifestBtn" class="btn btn-glass" href="${esc(`${baseUrl}/manifest.json`)}" target="_blank" rel="noopener">${icon('external')} Manifiesto</a>
         </div>
+        ${renderDiscordCta({ label: 'Soporte y comunidad en Discord' })}
         <p class="install-help" id="installStatus" role="status">¿No se abre Stremio? Copia el enlace y pégalo en la sección Addons.</p>
         <noscript><p class="setup-noscript">Activa JavaScript para generar un enlace personalizado.</p></noscript>
       </aside>
