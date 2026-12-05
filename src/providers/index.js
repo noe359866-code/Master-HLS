@@ -17,7 +17,6 @@ import { resolveFanPelisStreams } from './fanpelis.js';
 import { resolveFlixLatamStreams } from './flixlatam.js';
 import { resolveFrikiSerieStreams } from './frikiserie.js';
 import { resolveHenaojaraStreams } from './henaojara.js';
-import { resolveMovieboxStreams } from './moviebox.js';
 import { resolveMovieMasterStreams } from './moviemaster.js';
 import { resolvePelis182Streams } from './pelis182.js';
 import { resolvePelisForteStreams } from './pelisforte.js';
@@ -199,7 +198,6 @@ const PROVIDER_RESOLVERS = [
   ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],
   ['FanPelis', 'enableFanPelis', resolveFanPelisStreams],
   ['PelisForte', 'enablePelisForte', resolvePelisForteStreams],
-  ['MovieBox', 'enableMovieBox', resolveMovieboxStreams],
   ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
   ['FrikiSeries', 'enableFrikiSeries', resolveFrikiSerieStreams],
   ['Youplex', 'enableYouplex', resolveYouplexStreams],

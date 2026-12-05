@@ -7,7 +7,6 @@ import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
 import { resolveVideoAppStreams } from '../src/providers/videoapp.js';
 import { resolveVideoAPIStreams } from '../src/providers/videoapi.js';
-import { resolveMovieboxStreams } from '../src/providers/moviebox.js';
 import { resolveFlixLatamStreams } from '../src/providers/flixlatam.js';
 import { resolveFrikiSerieStreams } from '../src/providers/frikiserie.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
@@ -129,7 +128,6 @@ async function main() {
     ['LaMovie', resolveLaMovieStreams],
     ['VideoApp', resolveVideoAppStreams],
     ['VideoAPI', resolveVideoAPIStreams],
-    ['MovieBox', resolveMovieboxStreams],
     ['FlixLatam', resolveFlixLatamStreams],
     ['FrikiSeries', resolveFrikiSerieStreams, retroAnimeSamples],
   ];

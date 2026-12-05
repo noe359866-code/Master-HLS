@@ -126,7 +126,6 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
     enableLaMovie: false,
     enableVideoApp: false,
     enablePelisForte: false,
-    enableMovieBox: false,
     enableFlixLatam: false,
     enableFrikiSeries: false,
     logRequests: false,
@@ -172,7 +171,6 @@ test('getBaseConfig lists 22 direct sources and disables dead/datacenter-blocked
     'enableCineCalidad',
     'enableLaMovie',
     'enableVideoApp',
-    'enableMovieBox',
     'enableFlixLatam',
     'enableFrikiSeries',
     'enableAnimeAV1',
@@ -190,12 +188,10 @@ test('getBaseConfig lists 22 direct sources and disables dead/datacenter-blocked
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '1' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ANIMEFLV_BASE_URL: 'https://mirror.example' }).enableAnimeFLV, true);
   assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '1' }).enablePelisForte, true);
-  assert.equal(getBaseConfig({ ENABLE_MOVIEBOX: '0' }).enableMovieBox, false);
   assert.equal(getBaseConfig({ ENABLE_FLIXLATAM: '0' }).enableFlixLatam, false);
   assert.equal(getBaseConfig({ ENABLE_FRIKISERIES: '0' }).enableFrikiSeries, false);
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
   assert.equal(defaults.pelisforteBaseUrl, 'https://www2.pelisforte.se');
-  assert.equal(defaults.movieboxH5ApiUrl, 'https://h5-api.aoneroom.com');
   assert.equal(defaults.flixlatamBaseUrl, 'https://flixlatam.com');
   assert.equal(defaults.frikiserieBaseUrl, 'https://www.frikiserie.com');
   assert.equal(defaults.youplexBaseUrl, 'https://www.youplex.site');
@@ -213,17 +209,16 @@ test('getBaseConfig lists 22 direct sources and disables dead/datacenter-blocked
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   // Provider names must NOT leak into the user-facing manifest description.
   for (const name of [
-    'FanPelis', 'PelisForte', 'MovieBox', 'FlixLatam', 'FrikiSeries', 'Youplex', 'Cuevana3', 'CineCalidad',
+    'FanPelis', 'PelisForte', 'FlixLatam', 'FrikiSeries', 'Youplex', 'Cuevana3', 'CineCalidad',
     'PelisJuanita', 'LaMovie', 'VideoApp', 'VideoAPI', 'VidRift', 'FlixHQ',
     'GanoVideo', 'DramaFun', 'AnimeFLV', 'AnimeAV1', 'Henaojara',
   ]) {
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(Object.keys(health.providers).length, 22);
+  assert.equal(Object.keys(health.providers).length, 21);
   assert.equal(health.providers.animeflv, false);
   assert.equal(health.providers.pelisforte, false);
-  assert.equal(health.providers.moviebox, true);
   assert.equal(health.providers.flixlatam, true);
   assert.equal(health.providers.frikiseries, true);
   assert.equal(health.providers.animeav1, true);

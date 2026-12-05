@@ -60,10 +60,6 @@ export function getBaseConfig(env = process.env) {
     enableCuevana3: envBool(env.ENABLE_CUEVANA3, true),
     enableFanPelis: envBool(env.ENABLE_FANPELIS, true),
     enablePelisForte: envBool(env.ENABLE_PELISFORTE, Boolean(env.PELISFORTE_BASE_URL)),
-    // MovieBox (moviebox.ph / aoneroom) exposes plain JSON APIs (no browser WAF)
-    // and resolves 2160p 4K original-audio MP4s + esla (LAT) / es (CAST) dubs.
-    enableMovieBox: envBool(env.ENABLE_MOVIEBOX, true),
-    movieboxSpanish: envBool(env.MOVIEBOX_SPANISH, true),
     // FlixLatam (flixlatam.com / embed69.org) resolves movies and series in LAT/CAST/SUB
     // with Anubis PoW + AES-CBC link decryption.
     enableFlixLatam: envBool(env.ENABLE_FLIXLATAM, true),
@@ -110,8 +106,6 @@ export function getBaseConfig(env = process.env) {
     fanpelisBaseUrl: normalizeOrigin(env.FANPELIS_BASE_URL, 'https://fanpelis.to'),
     fanpelisApiUrl: normalizeOrigin(env.FANPELIS_API_URL, ''),
     pelisforteBaseUrl: normalizeOrigin(env.PELISFORTE_BASE_URL, 'https://www2.pelisforte.se'),
-    movieboxH5ApiUrl: normalizeOrigin(env.MOVIEBOX_H5_API_URL, 'https://h5-api.aoneroom.com'),
-    movieboxDetailApiUrl: normalizeOrigin(env.MOVIEBOX_DETAIL_API_URL, 'https://h5.aoneroom.com'),
     flixlatamBaseUrl: normalizeOrigin(env.FLIXLATAM_BASE_URL, 'https://flixlatam.com'),
     frikiserieBaseUrl: normalizeOrigin(env.FRIKISERIE_BASE_URL || env.FRIKISERIES_BASE_URL, 'https://www.frikiserie.com'),
     youplexBaseUrl: normalizeOrigin(env.YOUPLEX_BASE_URL, 'https://www.youplex.site'),
