@@ -19,6 +19,7 @@ import {
   pickSpinFlixCandidates,
   resolveSpinFlixStreams,
 } from '../src/providers/spinflix.js';
+import { verifyCandidateStream } from '../src/utils/stream.js';
 import './helpers/hosts.js';
 
 test('parseStremioId handles IMDb, TMDB, and rejects unsupported prefixes', () => {
@@ -287,6 +288,49 @@ test('SpinFlix accepts LaMovieBot /streamurl?embed_url when the legacy url param
   );
   assert.deepEqual(streams.map((s) => s.url), ['https://cdn.example.com/prueba/master.m3u8']);
   assert.equal(requests.find((u) => u.pathname === '/streamurl')?.searchParams.has('embed_url'), true);
+});
+
+test('SpinFlix tries a fresh Vimeos playback challenge before an unverified catalog fallback', async (t) => {
+  let apiBase = '';
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    const u = new URL(req.url, apiBase || 'http://127.0.0.1');
+    requests.push(`${req.method} ${u.pathname}`);
+    if (u.pathname === '/search') return res.end(JSON.stringify({ results: [
+      { slug: 'prueba', title: 'Prueba', url: '/pelicula/prueba', type: 'movies', imdb_id: 'tt0123456' },
+    ] }));
+    if (u.pathname === '/pelicula/prueba') return res.end(JSON.stringify({
+      title: 'Prueba', type: 'movies', imdb_id: 'tt0123456', embeds: { video: [{
+        language: 'Latino', link: `${apiBase}/vimeos.net/embed-abc.html`,
+        stream_url: 'https://cdn.example.com/expired/master.m3u8',
+      }] },
+    }));
+    if (u.pathname === '/streamurl') return res.end(JSON.stringify({ videos: { hls: [] } }));
+    if (u.pathname === '/fresh/master.m3u8') return res.end('#EXTM3U\n#EXT-X-VERSION:3\n');
+    if (u.pathname === '/vimeos.net/embed-abc.html' && req.method === 'GET') {
+      return res.end(`<form id="playback" method="post" action="/vimeos.net/embed-abc.html">
+        <input name="op" value="playback"><input name="file_code" value="abc">
+        <input name="pg_challenge" value="challenge"><input name="pg_credential" value="credential">
+      </form>`);
+    }
+    if (u.pathname === '/vimeos.net/embed-abc.html' && req.method === 'POST') {
+      for await (const _ of req) { /* consume form */ }
+      return res.end(`<script>window.VIDAPI_CF_STREAM_RESPONSE={"stream_urls":["${apiBase}/fresh/master.m3u8"]}</script>`);
+    }
+    res.writeHead(404).end('');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  apiBase = `http://127.0.0.1:${server.address().port}`;
+
+  const streams = await resolveSpinFlixStreams(
+    { type: 'movie', imdbId: 'tt0123456', title: 'Prueba' },
+    { spinflixApiUrl: apiBase, providerTimeoutMs: 5000 },
+  );
+  assert.deepEqual(streams.map((s) => s.url), [`${apiBase}/fresh/master.m3u8`]);
+  assert.equal((await verifyCandidateStream(streams[0], 2000, { bypassCache: true }))?.verified, true);
+  assert.deepEqual(requests.filter((r) => r.endsWith('/vimeos.net/embed-abc.html')),
+    ['GET /vimeos.net/embed-abc.html', 'POST /vimeos.net/embed-abc.html']);
 });
 
 test('Cuevana3 resolves movies and series via wp-api/v1 + intermediary player', async (t) => {

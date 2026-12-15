@@ -246,7 +246,7 @@ export async function resolveSpinFlixStreams(media, config = {}, { observe } = {
       const blocked = new Set();
       let hlsList = [];
       // LaMovieBot clients use `embed_url`; some older instances accept only `url`.
-      // Try both before falling back to the link's (possibly expired) stream_url.
+      // Try both, then the live player, before the possibly expired catalog URL.
       for (const param of ['embed_url', 'url']) {
         const playerUrl = `${apiUrl}/streamurl?${new URLSearchParams({ [param]: link })}`;
         const suRes = await fetchJson(playerUrl, {
@@ -264,27 +264,11 @@ export async function resolveSpinFlixStreams(media, config = {}, { observe } = {
           break;
         }
       }
-      if (hlsList.length === 0) hlsList = selectHlsCandidates(null, streamUrl, blocked);
-      for (const u of hlsList.slice(0, 2)) {
-        const fmt = classifyMediaUrl(u);
-        if (fmt) {
-          resolvedHere.push({
-            url: u,
-            format: fmt,
-            provider: 'SpinFlix',
-            host: 'Vimeos',
-            language: lang,
-            quality,
-            headers: { Referer: 'https://vimeos.net/', Origin: 'https://vimeos.net' },
-          });
-        }
-      }
-
-      if (resolvedHere.length === 0) {
+      if (hlsList.length === 0) {
         const extracted = await extractStreamsFromEmbed(link, {
           referer: 'https://spinoff.link/',
           language: lang,
-          timeoutMs: 7000,
+          timeoutMs: Math.min(timeoutMs, 7000),
         });
         resolvedHere = extracted.filter((s) => !blocked.has(s.url)).map((s) => ({
           ...s,
@@ -292,6 +276,25 @@ export async function resolveSpinFlixStreams(media, config = {}, { observe } = {
           language: s.language && s.language !== 'No identificado' ? s.language : lang,
           quality: s.quality || quality,
         }));
+      }
+
+      if (resolvedHere.length === 0) {
+        // The catalog stream_url is last: it may be a signed, expired playlist.
+        const candidates = hlsList.length ? hlsList : selectHlsCandidates(null, streamUrl, blocked);
+        for (const u of candidates.slice(0, 2)) {
+          const fmt = classifyMediaUrl(u);
+          if (fmt) {
+            resolvedHere.push({
+              url: u,
+              format: fmt,
+              provider: 'SpinFlix',
+              host: 'Vimeos',
+              language: lang,
+              quality,
+              headers: { Referer: 'https://vimeos.net/', Origin: 'https://vimeos.net' },
+            });
+          }
+        }
       }
     } else if (streamUrl) {
       const fmt = classifyMediaUrl(streamUrl);
