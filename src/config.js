@@ -64,8 +64,8 @@ export function getBaseConfig(env = process.env) {
     enableCuevana3: envBool(env.ENABLE_CUEVANA3, true),
     enableFanPelis: envBool(env.ENABLE_FANPELIS, true),
     enablePelisForte: envBool(env.ENABLE_PELISFORTE, Boolean(env.PELISFORTE_BASE_URL)),
-    // FlixLatam (flixlatam.com / embed69.org) resolves movies and series in LAT/CAST/SUB
-    // with Anubis PoW + AES-CBC link decryption.
+    // FlixLatam (flixlatam.com / embed69.org) attempts LAT/CAST/SUB playback
+    // with Anubis PoW + AES-CBC link decryption; live CDN availability varies.
     enableFlixLatam: envBool(env.ENABLE_FLIXLATAM, true),
     // Youplex's scraper backend (api.youplex.site) sits behind a WAF that returns 403
     // to datacenter/non-browser clients even with valid HMAC signing + browser headers
@@ -77,12 +77,13 @@ export function getBaseConfig(env = process.env) {
     // El plan gratis de Render (512 MB, 0.1 CPU, 750 h/mes compartidas) no aguanta
     // 11 scrapeos en paralelo: las peticiones se pisan, la verificación se queda sin
     // presupuesto y el servicio puede acabar suspendido por volumen de tráfico
-    // saliente. El conjunto por defecto se limita a las fuentes con más aciertos en
-    // producción (Pelis182, FlixLatam), el catálogo base (Cuevana3, FanPelis,
-    // SpinFlix) y el anime (AnimeAV1).
-    // CineCalidad, PelisJuanita, LaMovie, VideoApp y VideoAPI comparten el mismo
-    // reproductor (videoapp.mov / WP-API) y entregan 0 streams hoy, tanto en el
-    // sondeo en vivo como en el despliegue real; quedan apagados por defecto.
+    // saliente. Por carga se habilitan Pelis182, SpinFlix, Cuevana3, FanPelis,
+    // FlixLatam y AnimeAV1; activación no significa disponibilidad garantizada.
+    // En el sondeo del runner del 15-12-2026 solo Pelis182 y AnimeAV1 dieron
+    // streams para las muestras elegidas. CineCalidad, PelisJuanita, LaMovie,
+    // VideoApp y VideoAPI tampoco verificaron esas muestras: comparten parte
+    // de la cadena de reproducción VideoApp/Vimeos y quedan apagados por defecto.
+    // No se ha validado aquí la disponibilidad del despliegue Render.
     // Todos siguen disponibles activándolos con `ENABLE_*=1`.
     enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, false),
     enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, false),

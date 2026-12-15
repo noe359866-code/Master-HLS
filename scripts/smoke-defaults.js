@@ -1,6 +1,7 @@
 import { appendFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { getBaseConfig } from '../src/config.js';
+import { getBaseConfig, parseStremioId } from '../src/config.js';
+import { resolveAllStreams } from '../src/providers/index.js';
 import { resolveAnimeAV1Streams } from '../src/providers/animeav1.js';
 import { resolveCuevana3Streams } from '../src/providers/cuevana3.js';
 import { resolveFanPelisStreams } from '../src/providers/fanpelis.js';
@@ -32,6 +33,17 @@ function annotate(level, message) {
   console.log(process.env.GITHUB_ACTIONS ? `::${level}::${safe}` : message);
 }
 
+// Deliberately exclude the resolved URLs, provider errors, titles and headers.
+export function summarizeResolution({ meta, streams = [], diagnostics = {} }, { error = false } = {}) {
+  const found = Object.entries(diagnostics.providers || {})
+    .filter(([, provider]) => provider?.found > 0)
+    .map(([name, provider]) => `${name}:${provider.found}`);
+  return `IMDb Interstellar: metadata=${meta?.title && meta.title !== 'tt0816692' ? 'ok' : 'sin-título'} ` +
+    `candidatos=${diagnostics.rawCandidates || 0} verificados=${diagnostics.verifiedCandidates || 0} ` +
+    `entregados=${streams.length} timeout=${Boolean(diagnostics.timedOut)} error=${error} ` +
+    `proveedores=${found.join(',') || '-'}`;
+}
+
 export async function main() {
   const defaults = getBaseConfig({});
   const disabled = providers.filter(([, flag]) => !defaults[flag]).map(([name]) => name);
@@ -61,6 +73,19 @@ export async function main() {
     annotate('error', reason);
     process.exitCode = 1;
   }
+  // Also exercise the real Stremio pipeline: Cinemeta metadata, the six
+  // concurrent default providers, one global deadline, and final verification.
+  // Individual resolver probes alone cannot establish that /stream works.
+  const target = parseStremioId('movie', 'tt0816692');
+  let resolutionError = false;
+  const result = await resolveAllStreams(target, defaults, { bypassCache: true }).catch(() => {
+    resolutionError = true;
+    return { meta: null, streams: [], diagnostics: {} };
+  });
+  const endToEnd = summarizeResolution(result, { error: resolutionError });
+  lines.push('', `### Resolución completa sin clave TMDB`, '', endToEnd);
+  annotate(result.streams.length ? 'notice' : 'warning', endToEnd);
+  if (!result.streams.length) process.exitCode = 1;
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
   return runs;
 }
