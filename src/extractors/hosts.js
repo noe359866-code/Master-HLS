@@ -789,7 +789,7 @@ export async function extractStreamtape(embedUrl, { referer = '', language = '',
 function parseVimeosPlaybackForm(html, pageUrl) {
   const $ = cheerio.load(String(html || ''));
   const origin = getOrigin(pageUrl);
-  for (const form of $('form').toArray()) {
+  for (const form of $('form#playback').toArray()) {
     const node = $(form);
     if (!/^post$/i.test(node.attr('method') || '')) continue;
     const inputs = node.find('input[name]');
@@ -875,6 +875,8 @@ export async function extractVimeos(embedUrl, { referer = 'https://spinoff.link/
         timeoutMs,
         retries: 0,
         dedupe: false,
+        // A 307/308 would replay the single-use challenge; fail all redirects.
+        redirect: 'error',
         acceptUrl: (url) => getOrigin(url) === origin,
       });
       if (posted.ok && posted.text) {

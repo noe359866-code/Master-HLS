@@ -149,6 +149,42 @@ test('Vimeos never follows a POST redirect with a challenge cookie to another or
   assert.deepEqual(offsiteRequests, []);
 });
 
+test('Vimeos does not replay a single-use POST on a same-origin HTTP 307', async (t) => {
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    if (req.method === 'GET') {
+      return res.end(`<form id="playback" action="/submit" method="post">
+        <input name="op" value="playback"><input name="file_code" value="abc">
+        <input name="pg_challenge" value="challenge"><input name="pg_credential" value="credential">
+      </form>`);
+    }
+    for await (const _ of req) { /* consume form */ }
+    res.writeHead(307, { Location: '/submit-again' }).end();
+  });
+  await listen(server);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  assert.deepEqual(await extractStreamsFromEmbed(`${base}/embed-abc.html`, { host: 'vimeos.net' }), []);
+  assert.deepEqual(requests, ['GET /embed-abc.html', 'POST /submit']);
+});
+
+test('Vimeos only submits a #playback form, not an unrelated POST form', async (t) => {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push(req.method);
+    res.end(`<form id="unrelated" method="post" action="/submit">
+      <input name="op" value="playback"><input name="file_code" value="abc">
+      <input name="pg_challenge" value="challenge"><input name="pg_credential" value="credential">
+    </form>`);
+  });
+  await listen(server);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  assert.deepEqual(await extractStreamsFromEmbed(`${base}/embed-abc.html`, { host: 'vimeos.net' }), []);
+  assert.deepEqual(requests, ['GET']);
+});
+
 test('Uqload and Vidguard packed players resolve through the generic extractor', async (t) => {
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
