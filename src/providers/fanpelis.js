@@ -231,7 +231,7 @@ async function extractFanPelisEmbedStreams(embed, { baseUrl, videoappBaseUrl, ti
   }));
 }
 
-async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs) {
+async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs, observe) {
   let activeBase = baseUrl;
   let apiUrl = String(config.fanpelisApiUrl || `${activeBase}/api/rest`).replace(/\/+$/, '');
   const postType = meta.type === 'movie' ? 'movies' : 'tvshows,animes';
@@ -252,6 +252,10 @@ async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs)
       timeoutMs: Math.min(timeoutMs, 6000),
       retries: 0,
     });
+    const posts = Array.isArray(res.data?.data?.posts) ? res.data.data.posts : [];
+    const candidate = res.ok ? pickFanPelisApiPost(posts, meta) : null;
+    observe?.({ stage: 'search', format: 'json', requestedUrl: searchUrl, response: res,
+      entries: posts.length, matched: Boolean(candidate) });
 
     if (res.ok && res.data && typeof res.data === 'object') {
       apiAvailable = true;
@@ -260,8 +264,6 @@ async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs)
         activeBase = redirectedOrigin;
         apiUrl = `${activeBase}/api/rest`;
       }
-      const posts = Array.isArray(res.data?.data?.posts) ? res.data.data.posts : [];
-      const candidate = pickFanPelisApiPost(posts, meta);
       if (candidate) {
         matchedPost = candidate;
         break;
@@ -287,6 +289,8 @@ async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs)
     });
     const epList = Array.isArray(epRes.data?.data) ? epRes.data.data : [];
     const matchedEps = pickFanPelisApiEpisodes(epList, meta);
+    observe?.({ stage: 'episode', format: 'json', requestedUrl: epUrl, response: epRes,
+      entries: epList.length, matched: matchedEps.length > 0 });
     if (!matchedEps.length) return { apiAvailable, streams: [] };
     targetPostIds = matchedEps.slice(0, 2).map((ep) => ep._id);
   }
@@ -302,6 +306,8 @@ async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs)
       retries: 1,
     });
     const embeds = Array.isArray(playerRes.data?.data?.embeds) ? playerRes.data.data.embeds : [];
+    observe?.({ stage: 'player', format: 'json', requestedUrl: playerUrl, response: playerRes,
+      entries: embeds.length, matched: embeds.length > 0 });
     for (const emb of embeds) {
       const url = String(emb?.url || '').trim();
       if (!url || seenEmbedUrls.has(url)) continue;
@@ -323,7 +329,7 @@ async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs)
   return { apiAvailable, streams: fulfilledValues(groups) };
 }
 
-export async function resolveFanPelisStreams(meta, config = {}) {
+export async function resolveFanPelisStreams(meta, config = {}, { observe } = {}) {
   const baseUrl = String(config.fanpelisBaseUrl || BASE_URL).replace(/\/+$/, '');
   const timeoutMs = Math.min(config.providerTimeoutMs || 15_000, 12_000);
   if (meta.type === 'series' && !(Number.isInteger(meta.season) && Number.isInteger(meta.episode))) {
@@ -334,7 +340,7 @@ export async function resolveFanPelisStreams(meta, config = {}) {
   if (!queries.length) return [];
 
   // 1. Fast JSON API (`/api/rest/search` -> `/api/rest/episodes` -> `/api/rest/player`)
-  const apiResult = await resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs);
+  const apiResult = await resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs, observe);
   if (apiResult.streams.length > 0) return apiResult.streams;
 
   // 2. HTML fallback (`/?s=...` -> card page -> episode page -> embedded players)
@@ -342,19 +348,22 @@ export async function resolveFanPelisStreams(meta, config = {}) {
   let best = null;
   let bestScore = 0;
   for (const q of queries) {
-    const res = await fetchText(`${baseUrl}/?s=${encodeURIComponent(q)}`, {
+    const searchUrl = `${baseUrl}/?s=${encodeURIComponent(q)}`;
+    const res = await fetchText(searchUrl, {
       headers,
       timeoutMs: Math.min(timeoutMs, 7500),
       retries: 1,
     });
-    if (!res.ok || !res.text) continue;
-    for (const card of parseFanPelisCards(res.text, res.url || baseUrl)) {
+    const cards = res.ok && res.text ? parseFanPelisCards(res.text, res.url || baseUrl) : [];
+    for (const card of cards) {
       const score = scoreCard(card, meta);
       if (score > bestScore) {
         bestScore = score;
         best = card;
       }
     }
+    observe?.({ stage: 'search', format: 'html', requestedUrl: searchUrl, response: res,
+      entries: cards.length, matched: bestScore >= 60 });
     if (bestScore >= 120) break;
   }
   if (!best || bestScore < 60) return [];
@@ -362,8 +371,11 @@ export async function resolveFanPelisStreams(meta, config = {}) {
   let targetUrls = [best.url];
   if (meta.type === 'series') {
     const seriesRes = await fetchText(best.url, { headers, timeoutMs: Math.min(timeoutMs, 8000) });
-    if (!seriesRes.ok || !seriesRes.text) return [];
-    targetUrls = findFanPelisEpisodes(seriesRes.text, seriesRes.url || best.url, meta.season, meta.episode).slice(0, 2);
+    targetUrls = seriesRes.ok && seriesRes.text
+      ? findFanPelisEpisodes(seriesRes.text, seriesRes.url || best.url, meta.season, meta.episode).slice(0, 2)
+      : [];
+    observe?.({ stage: 'episode', format: 'html', requestedUrl: best.url, response: seriesRes,
+      matched: targetUrls.length > 0 });
     if (!targetUrls.length) return [];
   }
 
@@ -372,15 +384,16 @@ export async function resolveFanPelisStreams(meta, config = {}) {
       headers: buildBrowserHeaders({ Referer: best.url }),
       timeoutMs: Math.min(timeoutMs, 8500),
     });
-    if (!pageRes.ok || !pageRes.text) continue;
-
-    const streams = await resolvePageStreams(pageRes.text, pageRes.url || targetUrl, {
-      provider: 'FanPelis',
-      language: 'No identificado',
-      referer: pageRes.url || targetUrl,
-      timeoutMs: Math.min(timeoutMs, 8000),
-      maxEmbeds: 6,
-    });
+    const streams = pageRes.ok && pageRes.text
+      ? await resolvePageStreams(pageRes.text, pageRes.url || targetUrl, {
+        provider: 'FanPelis',
+        language: 'No identificado',
+        referer: pageRes.url || targetUrl,
+        timeoutMs: Math.min(timeoutMs, 8000),
+        maxEmbeds: 6,
+      }) : [];
+    observe?.({ stage: 'detail', format: 'html', requestedUrl: targetUrl, response: pageRes,
+      matched: streams.length > 0 });
     if (streams.length > 0) return streams;
   }
 

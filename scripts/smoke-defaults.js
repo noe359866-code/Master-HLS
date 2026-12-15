@@ -7,7 +7,7 @@ import { resolveFanPelisStreams } from '../src/providers/fanpelis.js';
 import { resolveFlixLatamStreams } from '../src/providers/flixlatam.js';
 import { resolvePelis182Streams } from '../src/providers/pelis182.js';
 import { resolveSpinFlixStreams } from '../src/providers/spinflix.js';
-import { probe } from './smoke-providers.js';
+import { compact, probe } from './smoke-providers.js';
 
 // Known titles, no deployment secrets or TMDB key. This tests extraction plus
 // the CDN response, not merely the catalog or the existence of an iframe.
@@ -47,10 +47,10 @@ export async function main() {
   const failed = [];
   for (const { name, results } of runs) {
     if (!results.some(({ verified }) => verified > 0)) failed.push(name);
-    const detail = results.map(({ media, reason, found, verified }) => {
+    const detail = results.map(({ media, reason, found, verified, trace }) => {
       const label = media.type === 'series' ? `${media.title} S${media.season}E${media.episode}` : `${media.title} (${media.year})`;
       lines.push(`| ${name} | ${label} | ${reason} | ${found} | ${verified} |`);
-      return `${label}: ${reason}, ${found} candidatos, ${verified} verificados`;
+      return `${label}: ${reason}, ${found} candidatos, ${verified} verificados. ${trace.map(compact).join(' ~ ')}`;
     });
     // One annotation per provider (Actions keeps at most 10 per step).
     annotate(failed.includes(name) ? 'warning' : 'notice', `${name}: ${detail.join(' | ')}`);

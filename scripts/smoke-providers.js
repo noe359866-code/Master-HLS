@@ -105,7 +105,7 @@ export async function probe(resolve, media, config) {
   }
 }
 
-function compact(entry) {
+export function compact(entry) {
   if (!entry.host) return entry.stage;
   const shape = entry.kind === 'html'
     ? ` internos=${entry.internal} fichas=${entry.detailLinks} player=${entry.players} formas=${entry.fields.join(',') || '-'} rutas=${entry.prefixes.join(',') || '-'} titulo=${entry.title || '-'}`

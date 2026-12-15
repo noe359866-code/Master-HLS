@@ -80,8 +80,10 @@ async function inspect([name, url, referer]) {
         timeoutMs: 4500, retries: 0, maxBytes: 300_000,
       });
       const detail = describePage(res, link);
-      const media = res.ok && res.text ? extractMediaUrlsFromText(res.text.slice(0, 100_000), res.url || link).length : 0;
-      return `${hostOf(link)}:${detail.status}/${detail.kind}/media=${media}`;
+      const nested = res.ok && res.text ? describePlayer(res.text, res.url || link) : null;
+      return `${hostOf(link)}:${detail.status}/${detail.kind}/titulo=${detail.title || '-'}` +
+        `/media=${nested?.inline ?? 0}/iframes=${nested?.frames ?? 0}` +
+        `/hosts=${nested?.frameHosts.join(',') || '-'}/scripts=${nested?.scriptCount ?? 0}`;
     }));
     return `${name}: HTTP ${page.status} ${page.kind} host=${page.host}; ` +
       `iframes=${shape.frames} hosts=${shape.frameHosts.join(',') || '-'}; ` +

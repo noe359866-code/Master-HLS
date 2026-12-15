@@ -721,7 +721,7 @@ async function resolveCuevanaHtmlFallback(media, { baseUrl, provider = 'Cuevana3
   return fulfilledValues(groups);
 }
 
-export async function resolveCuevana3Streams(media, config = {}) {
+export async function resolveCuevana3Streams(media, config = {}, { observe } = {}) {
   const baseUrl = String(config.cuevana3BaseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
   const defaultApiUrl = 'https://cuevanas3.pro/wp-api/v1';
   const configuredApiUrl = String(config.cuevana3ApiUrl || '').trim();
@@ -736,6 +736,7 @@ export async function resolveCuevana3Streams(media, config = {}) {
     apiUrl,
     provider: 'Cuevana3',
     timeoutMs: config.providerTimeoutMs,
+    observe,
     allowHtmlFallback: true,
   });
 }

@@ -233,10 +233,14 @@ test('resolveFanPelisStreams resolves via /api/rest/ JSON and upgrades videoapp.
   t.after(() => server.close());
   base = origin(server);
 
+  const observed = [];
   const streams = await resolveFanPelisStreams(
     { type: 'series', tmdbId: '1396', title: 'Breaking Bad', year: 2008, season: 1, episode: 1 },
     { fanpelisBaseUrl: base, videoappBaseUrl: base, providerTimeoutMs: 5000 },
+    { observe: (event) => observed.push(event) },
   );
+  assert.deepEqual(observed.map(({ stage, response }) => [stage, response.status]),
+    [['search', 200], ['episode', 200], ['player', 200]]);
   assert.deepEqual(
     streams.map((s) => ({ url: s.url, quality: s.quality })),
     [

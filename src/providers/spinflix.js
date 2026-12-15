@@ -165,7 +165,7 @@ function selectHlsCandidates(streamData, fallbackStreamUrl, blocked) {
   return [...new Set(all)];
 }
 
-export async function resolveSpinFlixStreams(media, config = {}) {
+export async function resolveSpinFlixStreams(media, config = {}, { observe } = {}) {
   const apiUrl = String(config.spinflixApiUrl || DEFAULT_API_URL).replace(/\/+$/, '');
   const timeoutMs = config.providerTimeoutMs || 15_000;
   const headers = buildApiHeaders({ Referer: 'https://spinoff.link/' });
@@ -179,14 +179,16 @@ export async function resolveSpinFlixStreams(media, config = {}) {
 
   let candidates = [];
   for (const q of queries.slice(0, 3)) {
-    const res = await fetchJson(`${apiUrl}/search?q=${encodeURIComponent(q)}&page=1`, {
+    const searchUrl = `${apiUrl}/search?q=${encodeURIComponent(q)}&page=1`;
+    const res = await fetchJson(searchUrl, {
       headers,
       timeoutMs: Math.min(timeoutMs, 7000),
       retries: 1,
     });
-    if (!res.ok || !res.data) continue;
     const items = Array.isArray(res.data?.results) ? res.data.results : res.data?.items;
-    candidates = pickSpinFlixCandidates(items, media);
+    candidates = res.ok && res.data ? pickSpinFlixCandidates(items, media) : [];
+    observe?.({ stage: 'search', format: 'json', requestedUrl: searchUrl, response: res,
+      matched: candidates.length > 0, entries: Array.isArray(items) ? items.length : null });
     if (candidates.length > 0) break;
   }
 
@@ -194,13 +196,15 @@ export async function resolveSpinFlixStreams(media, config = {}) {
 
   let targetDetail = null;
   for (const cand of candidates) {
-    const detailRes = await fetchJson(`${apiUrl}${cand.key}`, {
+    const detailUrl = `${apiUrl}${cand.key}`;
+    const detailRes = await fetchJson(detailUrl, {
       headers,
       timeoutMs: 7000,
       retries: 1,
     });
-    if (!detailRes.ok || !detailRes.data) continue;
-    if (!detailMatchesMedia(detailRes.data, cand.kind, media)) continue;
+    const matches = detailRes.ok && detailMatchesMedia(detailRes.data, cand.kind, media);
+    observe?.({ stage: 'detail', format: 'json', requestedUrl: detailUrl, response: detailRes, matched: matches });
+    if (!matches) continue;
 
     if (cand.kind === 'pelicula') {
       targetDetail = detailRes.data;
@@ -208,10 +212,10 @@ export async function resolveSpinFlixStreams(media, config = {}) {
     }
 
     if (media.season >= 1 && media.episode >= 1) {
-      const epRes = await fetchJson(
-        `${apiUrl}/${cand.kind}/${cand.slug}/${media.season}/${media.episode}`,
-        { headers, timeoutMs: 7000, retries: 1 },
-      );
+      const episodeUrl = `${apiUrl}/${cand.kind}/${cand.slug}/${media.season}/${media.episode}`;
+      const epRes = await fetchJson(episodeUrl, { headers, timeoutMs: 7000, retries: 1 });
+      observe?.({ stage: 'episode', format: 'json', requestedUrl: episodeUrl, response: epRes,
+        matched: Boolean(epRes.ok && epRes.data) });
       if (epRes.ok && epRes.data) {
         targetDetail = epRes.data;
         break;
@@ -239,7 +243,8 @@ export async function resolveSpinFlixStreams(media, config = {}) {
 
     let resolvedHere = [];
     if (link) {
-      const suRes = await fetchJson(`${apiUrl}/streamurl?url=${encodeURIComponent(link)}`, {
+      const playerUrl = `${apiUrl}/streamurl?url=${encodeURIComponent(link)}`;
+      const suRes = await fetchJson(playerUrl, {
         headers,
         timeoutMs: 6000,
         retries: 0,
@@ -247,6 +252,8 @@ export async function resolveSpinFlixStreams(media, config = {}) {
       const streamData = suRes.ok ? suRes.data : null;
       const blocked = blockedStreamUrls(streamData);
       const hlsList = selectHlsCandidates(streamData, streamUrl, blocked);
+      observe?.({ stage: 'player', format: 'json', requestedUrl: playerUrl, response: suRes,
+        entries: hlsList.length, matched: hlsList.length > 0 });
       for (const u of hlsList.slice(0, 2)) {
         const fmt = classifyMediaUrl(u);
         if (fmt) {

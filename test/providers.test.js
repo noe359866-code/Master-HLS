@@ -223,11 +223,15 @@ test('SpinFlix resolves movie and series HLS streams via LaMovieBot API', async 
   );
   assert.equal(picked.length, 1);
 
+  const observed = [];
   const streams = await resolveSpinFlixStreams(
     { type: 'movie', imdbId: 'tt0137523', title: 'Fight Club', year: 1999 },
     { spinflixApiUrl: apiBase, providerTimeoutMs: 5000 },
+    { observe: (event) => observed.push(event) },
   );
 
+  assert.deepEqual(observed.map(({ stage, response }) => [stage, response.status]),
+    [['search', 200], ['detail', 200], ['player', 200]]);
   assert.equal(streams.length, 1);
   assert.equal(streams[0].provider, 'SpinFlix');
   assert.equal(streams[0].format, 'hls');
@@ -304,11 +308,15 @@ test('Cuevana3 resolves movies and series via wp-api/v1 + intermediary player', 
     ),
   );
 
+  const observed = [];
   const streams = await resolveCuevana3Streams(
     { type: 'movie', title: 'Deadpool & Wolverine', year: 2024 },
     { cuevana3BaseUrl: baseUrl, cuevana3ApiUrl: `${baseUrl}/wp-api/v1`, providerTimeoutMs: 5000 },
+    { observe: (event) => observed.push(event) },
   );
 
+  assert.deepEqual(observed.map(({ stage, response }) => [stage, response.status]),
+    [['search', 200], ['player', 200]]);
   assert.equal(streams.length, 1);
   assert.equal(streams[0].provider, 'Cuevana3');
   assert.equal(streams[0].format, 'hls');
