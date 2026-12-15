@@ -82,6 +82,9 @@ export async function probe(resolve, media, config) {
     });
     const { candidates, timedOut } = result;
     if (!candidates.length) {
+      // Several default resolvers do not expose stage observations yet. Do not
+      // mistake missing instrumentation for a failed HTTP search.
+      if (!trace.length) return makeResult(timedOut ? 'timeout-resolver' : 'sin-candidatos');
       const search = trace.filter((entry) => entry.stage === 'search');
       const watch = trace.findLast(({ stage }) => stage === 'detail' || stage === 'episode' || stage === 'player');
       if (timedOut) return makeResult('timeout-resolver');

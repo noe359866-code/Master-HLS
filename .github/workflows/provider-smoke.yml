@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/provider-smoke.yml'
       - 'scripts/smoke-providers.js'
+      - 'scripts/smoke-defaults.js'
+      - 'scripts/inspect-playback.js'
       - 'scripts/compare-lamovie.js'
       - 'scripts/trace-lamovie-browser.js'
       - 'scripts/trace-pelisjuanita.js'
@@ -36,7 +38,7 @@ jobs:
   smoke:
     name: Proveedores activos sin credenciales
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v5
         with:
@@ -65,3 +67,9 @@ jobs:
       - name: Verificar otros proveedores sin credenciales
         if: success() || failure()
         run: node scripts/smoke-providers.js --general
+      - name: Diagnosticar reproductores sin exponer enlaces
+        if: success() || failure()
+        run: node scripts/inspect-playback.js
+      - name: Verificar proveedores habilitados por defecto
+        if: success() || failure()
+        run: node scripts/smoke-defaults.js
