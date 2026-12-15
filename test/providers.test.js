@@ -102,6 +102,24 @@ test('Pelis182 catalog and detail parsers handle movies and multi-season series'
   assert.equal(detail.episodes[1].url, 'https://paulinito.com/player/ep2/');
 });
 
+test('Pelis182 uses the episode label attribute, not the mirror button text or pending entries', () => {
+  // The Kino Pelis182 plugin reads data-episode-label and ignores data-pending="true".
+  const detail = parseDetailPage(`
+    <article class="watch-page"><p class="watch-kicker">SERIE</p>
+      <h1 class="watch-title">Mi Serie - Temporada 2</h1>
+      <section id="p182-theater">
+        <button data-episode-label="T2X3" data-iframe='&lt;iframe src="https://paulinito.com/player/ep3/"&gt;&lt;/iframe&gt;'>Opción 1</button>
+        <button data-episode-label="T2X3" data-iframe='&lt;iframe src="https://paulinito.com/player/ep3-b/"&gt;&lt;/iframe&gt;'>Opción 2</button>
+        <button data-episode-label="T2X4" data-pending="true" data-iframe='&lt;iframe src="https://paulinito.com/player/ep4/"&gt;&lt;/iframe&gt;'>Opción 3</button>
+      </section>
+    </article>
+  `, 'https://pelis182.net/mi-serie-temporada-2/');
+  assert.deepEqual(detail.episodes.map(({ season, episode, url }) => [season, episode, url]), [
+    [2, 3, 'https://paulinito.com/player/ep3/'],
+    [2, 3, 'https://paulinito.com/player/ep3-b/'],
+  ]);
+});
+
 test('resolvePelis182Streams extracts HLS stream from mock Pelis182 + embed server', async (t) => {
   let baseUrl = '';
   const server = http.createServer((req, res) => {
@@ -231,12 +249,44 @@ test('SpinFlix resolves movie and series HLS streams via LaMovieBot API', async 
   );
 
   assert.deepEqual(observed.map(({ stage, response }) => [stage, response.status]),
-    [['search', 200], ['detail', 200], ['player', 200]]);
+    [['search', 200], ['detail', 200], ['player', 404], ['player', 200]]);
   assert.equal(streams.length, 1);
   assert.equal(streams[0].provider, 'SpinFlix');
   assert.equal(streams[0].format, 'hls');
   assert.equal(streams[0].url, 'https://cdn.vimeos.example/live/master.m3u8');
   assert.equal(streams[0].headers.Referer, 'https://vimeos.net/');
+});
+
+test('SpinFlix accepts LaMovieBot /streamurl?embed_url when the legacy url parameter is unavailable', async (t) => {
+  let apiBase = '';
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, apiBase || 'http://127.0.0.1');
+    requests.push(u);
+    res.setHeader('Content-Type', 'application/json');
+    if (u.pathname === '/search') return res.end(JSON.stringify({ results: [
+      { slug: 'prueba', title: 'Prueba', url: '/pelicula/prueba', type: 'movies', imdb_id: 'tt0123456' },
+    ] }));
+    if (u.pathname === '/pelicula/prueba') return res.end(JSON.stringify({
+      title: 'Prueba', type: 'movies', imdb_id: 'tt0123456', embeds: {
+        video: [{ language: 'Latino', link: `${apiBase}/embed/prueba` }],
+      },
+    }));
+    if (u.pathname === '/streamurl' && u.searchParams.get('embed_url') === `${apiBase}/embed/prueba`) {
+      return res.end(JSON.stringify({ videos: { hls: ['https://cdn.example.com/prueba/master.m3u8'] } }));
+    }
+    res.writeHead(404).end('{}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  apiBase = `http://127.0.0.1:${server.address().port}`;
+
+  const streams = await resolveSpinFlixStreams(
+    { type: 'movie', imdbId: 'tt0123456', title: 'Prueba' },
+    { spinflixApiUrl: apiBase, providerTimeoutMs: 5000 },
+  );
+  assert.deepEqual(streams.map((s) => s.url), ['https://cdn.example.com/prueba/master.m3u8']);
+  assert.equal(requests.find((u) => u.pathname === '/streamurl')?.searchParams.has('embed_url'), true);
 });
 
 test('Cuevana3 resolves movies and series via wp-api/v1 + intermediary player', async (t) => {

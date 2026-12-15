@@ -79,9 +79,8 @@ export function pickFanPelisApiEpisodes(episodes, meta) {
   const matches = episodes.filter((ep) => {
     if (!ep || !ep._id) return false;
     if (Number(ep.season_number) !== s || Number(ep.episode_number) !== e) return false;
-    if (meta.tmdbId && ep.show_id && /^\d+$/.test(String(ep.show_id))) {
-      if (String(ep.show_id) !== String(meta.tmdbId)) return false;
-    }
+    // The API request is already scoped by post_id (its local catalog ID).
+    // `show_id` is a site-side relation, not necessarily a TMDB ID.
     return true;
   });
 

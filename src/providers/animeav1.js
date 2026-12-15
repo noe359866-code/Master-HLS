@@ -63,10 +63,12 @@ export function parseAnimeAV1Info(html) {
   };
 }
 
-function extractServerBlock(script, lang) {
-  const embedsBody = String(script || '').match(/["']?embeds["']?\s*:\s*\{((?:\s*["']?\w+["']?\s*:\s*\[[\s\S]*?\],?\s*)*)\}/)?.[1];
-  if (!embedsBody) return '';
-  return embedsBody.match(new RegExp(`["']?\\b${lang}\\b["']?\\s*:\\s*(\\[[\\s\\S]*?\\])`))?.[1] || '';
+function extractServerBlock(script, group, lang) {
+  const block = String(script || '').match(new RegExp(
+    `["']?${group}["']?\\s*:\\s*\\{((?:\\s*["']?\\w+["']?\\s*:\\s*\\[[\\s\\S]*?\\],?\\s*)*)\\}`,
+  ))?.[1];
+  if (!block) return '';
+  return block.match(new RegExp(`["']?\\b${lang}\\b["']?\\s*:\\s*(\\[[\\s\\S]*?\\])`))?.[1] || '';
 }
 
 function extractObjectChunks(arrayLiteral) {
@@ -103,20 +105,27 @@ export function parseAnimeAV1Servers(html) {
     $('script')
       .map((_, el) => $(el).html() || '')
       .get()
-      .find((s) => /["']?embeds["']?\s*:/.test(s) || s.includes('kit.start(')) || String(html || '');
+      .find((s) => /["']?(?:embeds|downloads)["']?\s*:/.test(s) || s.includes('kit.start(')) || String(html || '');
 
   const out = [];
-  for (const [key, language] of [
-    ['DUB', 'Latino'],
-    ['SUB', 'Subtitulado'],
-  ]) {
-    const block = extractServerBlock(script, key);
-    if (!block) continue;
-    for (const chunk of extractObjectChunks(block)) {
-      const name = squash(chunk.match(/["']?server["']?\s*:\s*["']([^"']+)["']/)?.[1]);
-      const code = squash(chunk.match(/["']?url["']?\s*:\s*["']([^"']+)["']/)?.[1]);
-      if (!code || UNSUPPORTED_SERVER_RE.test(name)) continue;
-      out.push({ name: name || 'Embed', code, url: '', language });
+  const seen = new Set();
+  // AnimeAV1 may publish a playable mirror only under `downloads`. Treat it
+  // like an embed candidate, never as a stream until resolveServer verifies its URL.
+  for (const group of ['embeds', 'downloads']) {
+    for (const [key, language] of [
+      ['DUB', 'Latino'],
+      ['SUB', 'Subtitulado'],
+    ]) {
+      const block = extractServerBlock(script, group, key);
+      if (!block) continue;
+      for (const chunk of extractObjectChunks(block)) {
+        const name = squash(chunk.match(/["']?server["']?\s*:\s*["']([^"']+)["']/)?.[1]);
+        const link = squash(chunk.match(/["']?url["']?\s*:\s*["']([^"']+)["']/)?.[1]);
+        if (!link || UNSUPPORTED_SERVER_RE.test(name) || seen.has(`${key}:${link}`)) continue;
+        seen.add(`${key}:${link}`);
+        out.push({ name: name || 'Embed', code: group === 'embeds' ? link : '',
+          url: group === 'downloads' ? link : '', language });
+      }
     }
   }
   return out;

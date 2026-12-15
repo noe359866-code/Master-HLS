@@ -243,17 +243,28 @@ export async function resolveSpinFlixStreams(media, config = {}, { observe } = {
 
     let resolvedHere = [];
     if (link) {
-      const playerUrl = `${apiUrl}/streamurl?url=${encodeURIComponent(link)}`;
-      const suRes = await fetchJson(playerUrl, {
-        headers,
-        timeoutMs: 6000,
-        retries: 0,
-      });
-      const streamData = suRes.ok ? suRes.data : null;
-      const blocked = blockedStreamUrls(streamData);
-      const hlsList = selectHlsCandidates(streamData, streamUrl, blocked);
-      observe?.({ stage: 'player', format: 'json', requestedUrl: playerUrl, response: suRes,
-        entries: hlsList.length, matched: hlsList.length > 0 });
+      const blocked = new Set();
+      let hlsList = [];
+      // LaMovieBot clients use `embed_url`; some older instances accept only `url`.
+      // Try both before falling back to the link's (possibly expired) stream_url.
+      for (const param of ['embed_url', 'url']) {
+        const playerUrl = `${apiUrl}/streamurl?${new URLSearchParams({ [param]: link })}`;
+        const suRes = await fetchJson(playerUrl, {
+          headers,
+          timeoutMs: Math.min(timeoutMs, 6000),
+          retries: 0,
+        });
+        const streamData = suRes.ok ? suRes.data : null;
+        for (const url of blockedStreamUrls(streamData)) blocked.add(url);
+        const candidates = selectHlsCandidates(streamData, '', blocked);
+        observe?.({ stage: 'player', format: 'json', requestedUrl: playerUrl, response: suRes,
+          entries: candidates.length, matched: candidates.length > 0 });
+        if (candidates.length > 0) {
+          hlsList = candidates;
+          break;
+        }
+      }
+      if (hlsList.length === 0) hlsList = selectHlsCandidates(null, streamUrl, blocked);
       for (const u of hlsList.slice(0, 2)) {
         const fmt = classifyMediaUrl(u);
         if (fmt) {

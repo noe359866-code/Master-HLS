@@ -123,7 +123,9 @@ export function parseDetailPage(html, pageUrl, baseUrl = 'https://pelis182.net')
   const cleanTitle = stripSeasonSuffix(h1Text);
   const seasonNumber = extractSeasonNumber(seasonText, pageUrl) || extractSeasonNumber(h1Text, pageUrl);
 
-  const episodeButtons = root.find('.server-row.episode-row button.server-button[data-iframe]');
+  const episodeButtons = root.find(
+    '.server-row.episode-row button.server-button[data-iframe], button[data-episode-label][data-iframe]',
+  );
   const isSeries =
     /serie/i.test(kicker) ||
     seasonNumber !== null ||
@@ -146,7 +148,9 @@ export function parseDetailPage(html, pageUrl, baseUrl = 'https://pelis182.net')
     const seenPairs = new Set();
     if (episodeButtons.length > 0) {
       episodeButtons.each((idx, btn) => {
-        const label = $(btn).text().trim();
+        if ($(btn).attr('data-pending')?.toLowerCase() === 'true') return;
+        // Mirror button text can be "Opción 1"; the episode ID lives in the attribute.
+        const label = $(btn).attr('data-episode-label')?.trim() || $(btn).text().trim();
         const iframeUrl = parseIframeFromAttr($(btn).attr('data-iframe'), baseUrl);
         if (!iframeUrl) return;
         let { season, episode } = parseEpisodeNumbers(label, effSeason, idx + 1);

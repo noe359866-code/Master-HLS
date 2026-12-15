@@ -175,8 +175,9 @@ test('resolveFanPelisStreams resolves via /api/rest/ JSON and upgrades videoapp.
 
   const orderedEps = pickFanPelisApiEpisodes(
     [
-      { _id: 26786, slug: 'breaking-bad-temporada-1-episodio-1-2', show_id: '1396', season_number: 1, episode_number: 1 },
-      { _id: 26785, slug: 'breaking-bad-temporada-1-episodio-1', show_id: '1396', season_number: 1, episode_number: 1 },
+      // `show_id` can be the catalog post ID (20103), not TMDB's series ID (1396).
+      { _id: 26786, slug: 'breaking-bad-temporada-1-episodio-1-2', show_id: '20103', season_number: 1, episode_number: 1 },
+      { _id: 26785, slug: 'breaking-bad-temporada-1-episodio-1', show_id: '20103', season_number: 1, episode_number: 1 },
     ],
     { season: 1, episode: 1, tmdbId: '1396' },
   );
@@ -205,7 +206,7 @@ test('resolveFanPelisStreams resolves via /api/rest/ JSON and upgrades videoapp.
     }
     if (u.pathname === '/api/rest/episodes' && u.searchParams.get('post_id') === '20103') {
       return json([
-        { _id: 26785, slug: 'breaking-bad-temporada-1-episodio-1', show_id: '1396', season_number: 1, episode_number: 1 },
+        { _id: 26785, slug: 'breaking-bad-temporada-1-episodio-1', show_id: '20103', season_number: 1, episode_number: 1 },
       ]);
     }
     if (u.pathname === '/api/rest/player' && u.searchParams.get('post_id') === '26785') {

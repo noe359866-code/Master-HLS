@@ -9,7 +9,9 @@ import {
   unpackAllDeanEdwards,
   unescapeSource,
 } from '../utils/crypto.js';
-import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, getOrigin, resolveUrl } from '../utils/http.js';
+import {
+  buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, getOrigin, readBodyCapped, resolveUrl, withHttpResponse,
+} from '../utils/http.js';
 import { classifyMediaUrl } from '../utils/stream.js';
 
 const SUBTITLE_SKIP_RE = /thumbnail\.vtt|\/thumbnails?\/|sprite\.vtt/i;
@@ -784,19 +786,107 @@ export async function extractStreamtape(embedUrl, { referer = '', language = '',
     .filter(Boolean);
 }
 
+function parseVimeosPlaybackForm(html, pageUrl) {
+  const $ = cheerio.load(String(html || ''));
+  const origin = getOrigin(pageUrl);
+  for (const form of $('form').toArray()) {
+    const node = $(form);
+    if (!/^post$/i.test(node.attr('method') || '')) continue;
+    const inputs = node.find('input[name]');
+    if (inputs.length > 20) continue;
+
+    const fields = new URLSearchParams();
+    let invalid = false;
+    inputs.each((_, input) => {
+      const field = $(input);
+      const name = field.attr('name') || '';
+      const value = field.attr('value') || '';
+      if (/^(?:submit|button|image|file|password)$/i.test(field.attr('type') || '')) return;
+      if (!/^[a-z][a-z0-9_-]{0,63}$/i.test(name) || value.length > 4096) {
+        invalid = true;
+        return false;
+      }
+      fields.append(name, value);
+    });
+    if (invalid || !['op', 'file_code', 'pg_challenge', 'pg_credential'].every((name) => fields.get(name))) {
+      continue;
+    }
+
+    const action = resolveUrl(pageUrl, node.attr('action') || pageUrl);
+    if (!action || getOrigin(action) !== origin) continue;
+    const parsed = new URL(action);
+    if (parsed.username || parsed.password) continue;
+    const body = fields.toString();
+    if (body.length > 16_384) continue;
+    return { action, body };
+  }
+  return null;
+}
+
+function vimeosSessionCookies(headers) {
+  const raw = typeof headers.getSetCookie === 'function'
+    ? headers.getSetCookie() : [headers.get('set-cookie')].filter(Boolean);
+  const cookies = [];
+  for (const item of raw.slice(0, 12)) {
+    const pair = String(item).match(/^([!#$%&'*+.^_`|~a-z0-9-]{1,128})=([^\r\n;,]{0,4096})/i);
+    if (pair) cookies.push(`${pair[1]}=${pair[2]}`);
+  }
+  return cookies.join('; ');
+}
+
 export async function extractVimeos(embedUrl, { referer = 'https://spinoff.link/', language = '', timeoutMs = 10_000 } = {}) {
-  const res = await fetchText(embedUrl, {
-    headers: buildBrowserHeaders({ Referer: referer }),
-    timeoutMs,
-  });
-  if (!res.ok || !res.text) return [];
+  let page;
+  try {
+    page = await withHttpResponse(embedUrl, {
+      headers: buildBrowserHeaders({ Referer: referer }),
+      timeoutMs,
+      retries: 1,
+    }, async (res) => ({
+      ok: res.ok,
+      url: res.url || embedUrl,
+      html: res.ok ? await readBodyCapped(res, 2_500_000) : '',
+      cookie: vimeosSessionCookies(res.headers),
+    }));
+  } catch {
+    return [];
+  }
+  if (!page.ok || !page.html) return [];
 
-  const finalUrl = res.url || embedUrl;
-  const origin = getOrigin(finalUrl) || 'https://vimeos.net';
-  const subtitles = extractSubtitlesFromText(res.text, finalUrl);
+  const origin = getOrigin(page.url);
+  let html = page.html;
+  let finalUrl = page.url;
+  let media = extractMediaUrlsFromText(html, finalUrl);
 
-  return extractMediaUrlsFromText(res.text, finalUrl)
-    .slice(0, 3)
+  // The current Vimeos player can return a "Loading video" form instead of
+  // the master playlist. The fields/challenge are minted by this GET; submit
+  // them once, and only to the exact same origin (never to an iframe-supplied host).
+  if (media.length === 0) {
+    const form = parseVimeosPlaybackForm(html, finalUrl);
+    if (form) {
+      const posted = await fetchText(form.action, {
+        method: 'POST',
+        body: form.body,
+        headers: buildBrowserHeaders({
+          Referer: referer || finalUrl,
+          Origin: origin,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          ...(page.cookie ? { Cookie: page.cookie } : {}),
+        }),
+        timeoutMs,
+        retries: 0,
+        dedupe: false,
+        acceptUrl: (url) => getOrigin(url) === origin,
+      });
+      if (posted.ok && posted.text) {
+        html = posted.text;
+        finalUrl = posted.url || finalUrl;
+        media = extractMediaUrlsFromText(html, finalUrl);
+      }
+    }
+  }
+
+  const subtitles = extractSubtitlesFromText(html, finalUrl);
+  return media.slice(0, 3)
     .map((c) =>
       makeResult({
         url: c.url,

@@ -107,3 +107,36 @@ test('AnimeAV1 parses SvelteKit search/episode payloads and resolves DUB + SUB s
   );
   assert.deepEqual(missing, []);
 });
+
+test('AnimeAV1 reads playable downloads when an episode has no embeds, without taking Mega links', async (t) => {
+  // The animeav1-stremio-addon publishes both `embeds` and `downloads` groups.
+  const origin = await startMockServer(t, (req, res, base) => {
+    const u = new URL(req.url, base);
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    if (u.pathname === '/catalogo') {
+      return res.end('<article><a href="/media/descargas"><h3>Descargas</h3></a><span class="type">TV Anime</span></article>');
+    }
+    if (u.pathname === '/media/descargas') return res.end('<script>episodesCount:1</script>');
+    if (u.pathname === '/media/descargas/1') {
+      return res.end(`<script>kit.start(app, element, {data:[{data:{
+        downloads:{SUB:[
+          {server:"Mega",url:"https://mega.nz/file/not-a-stream"},
+          {server:"HLS",url:"${base}/player/play/sub123"}
+        ]}
+      }}]});</script>`);
+    }
+    res.end('');
+  });
+
+  const episodeHtml = `<script>kit.start(app, element, {data:[{data:{
+    embeds:{DUB:[]}, downloads:{SUB:[{server:"HLS",url:"${origin}/player/play/sub123"}]}
+  }}]});</script>`;
+  assert.deepEqual(parseAnimeAV1Servers(episodeHtml).map(({ name, language }) => [name, language]),
+    [['HLS', 'Subtitulado']]);
+  const streams = await resolveAnimeAV1Streams(
+    { type: 'series', title: 'Descargas', season: 1, episode: 1 },
+    { animeav1BaseUrl: origin },
+  );
+  assert.deepEqual(streams.map(({ url, format }) => [url, format]),
+    [[`${origin}/player/m3u8/sub123`, 'hls']]);
+});

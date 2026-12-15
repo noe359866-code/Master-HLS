@@ -29,7 +29,7 @@ import {
   vidRiftCandidates,
 } from '../src/providers/vidrift.js';
 import { clearStreamCache, resolveAllStreams } from '../src/providers/index.js';
-import { clearVerifyCache } from '../src/utils/stream.js';
+import { clearVerifyCache, verifyCandidateStream } from '../src/utils/stream.js';
 import './helpers/hosts.js';
 
 const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
@@ -119,6 +119,34 @@ test('VideoAPI retries with the bare origin referer when the player rejects the 
   assert.equal(streams[0].url, `${base}/vod/bb-s1e1.mp4`);
   assert.equal(streams[0].format, 'mp4');
   assert.deepEqual(requests.map((r) => r.referer), [`${base}/e/tv/1396/1/1`, `${base}/`]);
+});
+
+test('VideoAPI unwraps a Vimeos playback form and leaves playlist verification to the verifier', async (t) => {
+  let base = '';
+  const methods = [];
+  const fixtureServer = await fixture(t, (req, res) => {
+    methods.push(req.method);
+    if (req.url === '/e/movie/550') return res.end(`<iframe src="${base}/vimeos.net/embed-abc.html?cf=fixture"></iframe>`);
+    if (req.url === '/vimeos.net/embed-abc.html?cf=fixture' && req.method === 'GET') {
+      return res.end(`<form method="POST" action="/vimeos.net/embed-abc.html?cf=fixture" id="playback">
+        <input value="playback" name="op"><input value="abc" name="file_code">
+        <input value="challenge" name="pg_challenge"><input value="credential" name="pg_credential">
+      </form>`);
+    }
+    if (req.url === '/vimeos.net/embed-abc.html?cf=fixture' && req.method === 'POST') {
+      return res.end(`<script>window.VIDAPI_CF_STREAM_RESPONSE={"data":{"stream_urls":["${base}/film/master.m3u8"]}};</script>`);
+    }
+    if (req.url === '/film/master.m3u8') return res.end('#EXTM3U\n#EXT-X-VERSION:3\n');
+    res.writeHead(404).end();
+  });
+  base = fixtureServer.base;
+
+  const [candidate] = await resolveVideoAPIStreams({ type: 'movie', tmdbId: 550 }, { videoapiBaseUrl: base });
+  assert.equal(candidate?.url, `${base}/film/master.m3u8`);
+  assert.equal(candidate?.provider, 'VideoAPI');
+  assert.equal(candidate?.host, 'Vimeos');
+  assert.ok(methods.includes('POST'));
+  assert.equal((await verifyCandidateStream(candidate, 2000, { bypassCache: true }))?.verified, true);
 });
 
 /* -------------------------------- VidRift -------------------------------- */
