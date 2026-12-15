@@ -1,4 +1,6 @@
 import { TtlCache } from './utils/cache.js';
+import { credentialFingerprint } from './utils/cache-key.js';
+import { remainingBudgetMs } from './utils/context.js';
 import { fetchJson } from './utils/http.js';
 
 const TMDB_API_BASE = 'https://api.themoviedb.org/3';
@@ -87,9 +89,10 @@ async function fetchCinemeta(type, imdbId) {
  * Resolve rich metadata (imdbId, tmdbId, localized + original titles, year, episode title)
  * using TMDB API (with Cinemeta fallback if TMDB key is missing or fails).
  */
-export async function resolveMediaMetadata(target, tmdbApiKey = '') {
+export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase = TMDB_API_BASE) {
   const { type, imdbId: rawImdb, tmdbId: rawTmdb, season, episode } = target;
-  const key = `${type}:${rawImdb || ''}:${rawTmdb || ''}:${season ?? ''}:${episode ?? ''}:${tmdbApiKey ? 'k' : 'nokey'}`;
+  const base = tmdbApiBase || TMDB_API_BASE;
+  const key = JSON.stringify([type, rawImdb, rawTmdb, season, episode, base, credentialFingerprint(tmdbApiKey)]);
   const cached = metaCache.get(key);
   if (cached) return cached;
 
@@ -107,7 +110,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '') {
       const findRes = await tmdbFetch(`/find/${imdbId}`, tmdbApiKey, {
         external_source: 'imdb_id',
         language: 'es-MX',
-      });
+      }, 5000, base);
       if (findRes) {
         const list =
           type === 'movie'
@@ -129,7 +132,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '') {
       const detail = await tmdbFetch(endpoint, tmdbApiKey, {
         language: 'es-MX',
         append_to_response: 'external_ids,translations',
-      });
+      }, 5000, base);
       if (detail) {
         if (!imdbId && detail.external_ids?.imdb_id) {
           imdbId = String(detail.external_ids.imdb_id).toLowerCase();
@@ -147,6 +150,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '') {
           tmdbApiKey,
           { language: 'es-MX' },
           3500,
+          base,
         );
         if (epDetail?.name) {
           episodeTitle = String(epDetail.name).trim();
@@ -184,7 +188,9 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '') {
     episodeTitle,
   };
 
-  metaCache.set(key, result, titles.length > 0 ? 6 * 60 * 60 * 1000 : 5 * 60 * 1000);
+  if (remainingBudgetMs() > 0) {
+    metaCache.set(key, result, titles.length > 0 ? 6 * 60 * 60 * 1000 : 5 * 60 * 1000);
+  }
   return result;
 }
 

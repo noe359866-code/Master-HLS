@@ -127,6 +127,13 @@ test('resolveAllStreams resolves rotating CDN hosts by default and enforces stri
   t.after(() => server.close());
 
   const target = parseStremioId('movie', 'tmdb:550');
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (url, options) => String(url).startsWith('https://cdn.vidrift.net/')
+    ? Promise.resolve(new Response('#EXTM3U\n#EXTINF:10,\nsegment.ts\n', {
+      status: 200, headers: { 'Content-Type': 'application/vnd.apple.mpegurl' },
+    }))
+    : originalFetch(url, options);
+  t.after(() => { globalThis.fetch = originalFetch; });
 
   // Default: rotating CDN hosts (like StreamWish/Vimeos/Cuevana3/SpinFlix) are accepted.
   const defaultRes = await resolveAllStreams(
@@ -142,6 +149,7 @@ test('resolveAllStreams resolves rotating CDN hosts by default and enforces stri
     onlyVideoApp(`http://127.0.0.1:${port}`, { strictMediaHostAllowlist: true }),
   );
   assert.equal(strictRes.streams.length, 1);
+  assert.equal(strictRes.candidates[0].verified, true, 'strict mode must verify redirects even when VERIFY_STREAMS=0');
   assert.equal(strictRes.streams[0].url, 'https://cdn.vidrift.net/relay/550/master.m3u8');
   assert.equal(strictRes.diagnostics.providers.VideoApp.rejectedHosts, 1);
 });

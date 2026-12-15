@@ -76,7 +76,7 @@ function timeoutControl(maxSeconds) {
   </div>`;
 }
 
-/** Render the personal installer; preferences are encoded in its URL. */
+/** Render the personal installer; credentials are never embedded in its HTML. */
 export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults, hasServerTmdb = false, version = '' }) {
   const groups = getCatalogOptions();
   const timeoutMaxSec = Math.max(
@@ -87,7 +87,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
     ),
   );
   const options = groups.flatMap(({ items }) => items);
-  const initialJson = jsonForScript(initial || {});
+  const initialJson = jsonForScript({ ...(initial || {}), tmdb: undefined });
   const langOptions = CONFIG_LANGS.map(
     (l) => `<option value="${l}">${esc(LANG_LABELS[l] || l)}</option>`,
   ).join('');
@@ -221,7 +221,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
             <div class="tmdb-fold-body">
               <label class="field" for="tmdb">Tu TMDB API Key (opcional)</label>
               <input id="tmdb" type="password" autocomplete="off" placeholder="Opcional · Pega tu clave v3 o token v4 de TMDB" />
-              <div class="note">Tu clave es 100% opcional. Si la añades, viaja dentro de tu URL de instalación (base64, no cifrada): usa una clave personal gratuita.</div>
+              <div class="note">La clave es opcional. Si la añades, el servidor genera un enlace cifrado (requiere CONFIG_SECRET estable en el despliegue). No la publicaremos en el HTML; para editar una instalación con clave deberás volver a introducirla. Guarda el enlace como una contraseña.</div>
               <p class="setup-help"><a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Cómo conseguir una clave gratuita de TMDB ${icon('external')}</a></p>
             </div>
           </details>
@@ -284,10 +284,26 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
     })};
     const catalogInputs = [...document.querySelectorAll('.cat')];
     const $ = (id) => document.getElementById(id);
+    let linkRevision = 0;
+    let linkTimer;
+
+    function setInstallUrl(url) {
+      $('urlBox').value = url;
+      const ready = Boolean(url);
+      $('installBtn').href = ready ? url.replace(/^https?:\\/\\//i, 'stremio://') : '#instalar';
+      $('manifestBtn').href = ready ? url : '#instalar';
+      $('installBtn').setAttribute('aria-disabled', String(!ready));
+      $('manifestBtn').setAttribute('aria-disabled', String(!ready));
+      $('copyBtn').disabled = !ready;
+    }
+    for (const id of ['installBtn', 'manifestBtn']) {
+      $(id).addEventListener('click', (event) => {
+        if ($(id).getAttribute('aria-disabled') === 'true') event.preventDefault();
+      });
+    }
 
     // Restore a previous configuration when arriving via /<config>/configure.
     (function prefill() {
-      if (INITIAL.tmdb) $('tmdb').value = INITIAL.tmdb;
       $('lang').value = INITIAL.lang || 'es-MX';
       $('region').value = INITIAL.region || 'US';
       $('typeMovie').checked = !INITIAL.types || INITIAL.types.includes('movie');
@@ -358,9 +374,40 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
 
     function update() {
       const cfg = buildConfig();
-      const hasCfg = Object.keys(cfg).length > 0;
-      const url = hasCfg ? BASE + '/' + b64url(JSON.stringify(cfg)) + '/manifest.json' : BASE + '/manifest.json';
-      $('urlBox').value = url;
+      const revision = ++linkRevision;
+      clearTimeout(linkTimer);
+      // Never generate a readable/base64 installation URL containing a key.
+      // Until the encrypted response arrives, clear the old (now stale) link.
+      if (cfg.tmdb) {
+        setInstallUrl('');
+        $('installStatus').textContent = 'Generando enlace cifrado…';
+        linkTimer = setTimeout(async () => {
+          try {
+            const response = await fetch('/config-link', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(cfg),
+              cache: 'no-store',
+            });
+            const payload = await response.json();
+            if (!response.ok) throw new Error(payload.error || 'No se pudo crear el enlace');
+            const url = new URL(payload.url);
+            if (url.origin !== new URL(BASE).origin || !url.pathname.endsWith('/manifest.json')) {
+              throw new Error('Enlace inválido del servidor');
+            }
+            if (revision !== linkRevision) return;
+            setInstallUrl(url.href);
+            $('installStatus').textContent = 'Enlace privado listo. Consérvalo como una contraseña.';
+          } catch (error) {
+            if (revision !== linkRevision) return;
+            $('installStatus').textContent = 'No se generó el enlace privado: ' + error.message;
+          }
+        }, 450);
+      } else {
+        const hasCfg = Object.keys(cfg).length > 0;
+        setInstallUrl(hasCfg ? BASE + '/' + b64url(JSON.stringify(cfg)) + '/manifest.json' : BASE + '/manifest.json');
+        $('installStatus').textContent = '¿No se abre Stremio? Copia el enlace y pégalo en Addons.';
+      }
       $('summaryResults').textContent = resultLimit('maxStreams');
       const app = appPreset(currentApp());
       const seconds = clampTimeout($('timeout').valueAsNumber);
@@ -396,8 +443,6 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         const atBoundary = Number(btn.dataset.step) < 0 ? value <= 1 : value >= PLAYBACK[key];
         btn.setAttribute('aria-disabled', String(atBoundary));
       });
-      $('installBtn').href = url.replace(/^https?:\\/\\//i, 'stremio://');
-      $('manifestBtn').href = url;
     }
 
     document.querySelectorAll('input:not([readonly]), select').forEach((el) => {

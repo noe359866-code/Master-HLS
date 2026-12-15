@@ -1,3 +1,4 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import {
   CLIENT_APP_IDS,
   TIMEOUT_MAX_MS,
@@ -26,21 +27,43 @@ export function getMediaAllowlist(providerIds = []) {
 export const CONFIG_LANGS = ['es-MX', 'es-ES', 'en-US', 'pt-BR', 'fr-FR', 'de-DE', 'it-IT'];
 export const CONFIG_REGIONS = ['US', 'MX', 'ES', 'AR', 'CO', 'CL', 'PE', 'BR', 'GB', 'CA', 'DE', 'FR', 'IT'];
 
-/** Encode a user config object into a URL-safe path segment. */
+// Legacy, readable segments remain valid so existing Stremio installations do
+// not break. The installer now uses encrypted segments whenever a key is set.
 export function encodeUserConfig(obj) {
   return Buffer.from(JSON.stringify(obj || {}), 'utf8').toString('base64url');
 }
 
-/**
- * Decode + validate a user config segment. Returns a sanitized object or null.
- * The TMDB key travels in the URL (base64, not encrypted) — it is the user's own
- * key, exactly like other configurable Stremio addons.
- */
-export function parseUserConfig(raw) {
+const TOKEN_PREFIX = 'v2_';
+const TOKEN_AAD = Buffer.from('fanpelis-user-config-v2');
+
+export function encryptUserConfig(obj, secret) {
+  if (typeof secret !== 'string' || secret.length < 32) {
+    throw new Error('CONFIG_SECRET must contain at least 32 characters');
+  }
+  const key = createHash('sha256').update(secret).digest();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(TOKEN_AAD);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(obj), 'utf8'), cipher.final()]);
+  return TOKEN_PREFIX + Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
+}
+
+/** Decode and validate either an encrypted segment or an old installation URL. */
+export function parseUserConfig(raw, secret = '') {
   if (!raw || typeof raw !== 'string' || raw.length > 4000) return null;
   let obj;
   try {
-    obj = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (raw.startsWith(TOKEN_PREFIX)) {
+      if (!secret || secret.length < 32) return null;
+      const payload = Buffer.from(raw.slice(TOKEN_PREFIX.length), 'base64url');
+      if (payload.length < 30) return null;
+      const decipher = createDecipheriv('aes-256-gcm', createHash('sha256').update(secret).digest(), payload.subarray(0, 12));
+      decipher.setAAD(TOKEN_AAD);
+      decipher.setAuthTag(payload.subarray(12, 28));
+      obj = JSON.parse(Buffer.concat([decipher.update(payload.subarray(28)), decipher.final()]).toString('utf8'));
+    } else {
+      obj = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    }
   } catch {
     return null;
   }

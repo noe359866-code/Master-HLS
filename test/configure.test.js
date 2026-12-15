@@ -118,9 +118,10 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   const wrongType = await (await fetch(`${base}/${cfg}/catalog/series/mh-estrenos.json`)).json();
   assert.deepEqual(wrongType, { metas: [] });
 
-  // 5. Re-opening /<cfg>/configure prefills the user's choices.
+  // 5. Re-opening /<cfg>/configure prefills preferences but never writes a
+  // personal key back into the HTML (legacy URLs themselves remain readable).
   const prefill = await (await fetch(`${base}/${cfg}/configure`)).text();
-  assert.match(prefill, /user-key/);
+  assert.doesNotMatch(prefill, /user-key/);
   assert.match(prefill, /es-ES/);
   assert.match(prefill, /"maxStreams":4/);
   assert.doesNotMatch(prefill, /legacy\.example/);

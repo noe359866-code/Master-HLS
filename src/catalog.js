@@ -1,6 +1,7 @@
 import { tmdbFetch } from './tmdb.js';
 import { fulfilledValues, mapLimit } from './utils/async.js';
 import { TtlCache } from './utils/cache.js';
+import { credentialFingerprint } from './utils/cache-key.js';
 import { fetchJson } from './utils/http.js';
 
 const IMG = 'https://image.tmdb.org/t/p';
@@ -164,7 +165,7 @@ export async function resolveCatalog({ type, id, extra = {} }, config = {}) {
   const search = String(extra.search || '').trim();
   const media = type === 'series' ? 'tv' : 'movie';
 
-  const cacheKey = `${type}:${id}:${page}:${search}:${lang}:${region}`;
+  const cacheKey = JSON.stringify([type, id, page, search, lang, region, base, credentialFingerprint(key)]);
   const cached = catalogCache.get(cacheKey);
   if (cached) return cached;
 
@@ -335,7 +336,7 @@ export async function resolveTmdbMeta(target, config = {}) {
   }
   if (!tmdbId) return { meta: null };
 
-  const cacheKey = `meta:${type}:${tmdbId}:${lang}`;
+  const cacheKey = `meta:${type}:${tmdbId}:${lang}:${base}:${credentialFingerprint(key)}`;
   const cached = metaCache.get(cacheKey);
   if (cached) return cached;
 

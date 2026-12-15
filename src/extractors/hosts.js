@@ -5,11 +5,11 @@ import {
   decryptBysePlayback,
   evaluateJsConcatSubstrings,
   extractVoeFromHtml,
-  solveAltchaChallenge,
+  solveAltchaChallengeAsync,
   unpackAllDeanEdwards,
   unescapeSource,
 } from '../utils/crypto.js';
-import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, fetchWithTimeout, getOrigin, resolveUrl } from '../utils/http.js';
+import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, getOrigin, resolveUrl } from '../utils/http.js';
 import { classifyMediaUrl } from '../utils/stream.js';
 
 const SUBTITLE_SKIP_RE = /thumbnail\.vtt|\/thumbnails?\/|sprite\.vtt/i;
@@ -403,10 +403,10 @@ export async function extractVoe(embedUrl, { referer = '', language = '', timeou
           timeoutMs: Math.min(timeoutMs, 6000),
           retries: 0,
         });
-        const solved = chRes.ok && chRes.data ? solveAltchaChallenge(chRes.data) : null;
+        const solved = chRes.ok && chRes.data ? await solveAltchaChallengeAsync(chRes.data) : null;
         if (solved) {
           try {
-            const postRes = await fetchWithTimeout(currentUrl, {
+            const postRes = await fetchText(currentUrl, {
               method: 'POST',
               headers: buildBrowserHeaders({
                 Referer: currentUrl,
@@ -417,7 +417,7 @@ export async function extractVoe(embedUrl, { referer = '', language = '', timeou
               retries: 0,
             });
             if (postRes.ok) {
-              html = await postRes.text();
+              html = postRes.text;
             }
           } catch {
             // Keep existing html

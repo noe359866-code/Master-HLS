@@ -52,15 +52,15 @@ Este addon **no publica el catálogo de ninguna web**: los catálogos del manife
 
 Por eso los cinco proveedores nuevos se dividen en dos grupos:
 
-- **Con reproductor por TMDB ID (activos por defecto)**: **VideoAPI** (`/e/movie/{tmdb}`, `/e/tv/{tmdb}/{s}/{e}`) y **VidRift** (`/embed/movie/{tmdb}`). No tocan ningún buscador.
+- **Con reproductor por TMDB ID (optativos, apagados por defecto)**: **VideoAPI** (`/e/movie/{tmdb}`, `/e/tv/{tmdb}/{s}/{e}`) y **VidRift** (`/embed/movie/{tmdb}`). No tocan ningún buscador; se activan con `ENABLE_VIDEOAPI=1` / `ENABLE_VIDRIFT=1` si funcionan desde tu red.
 - **Solo por buscador del sitio (apagados por defecto)**: **FlixHQ**, **GanoVideo** y **DramaFun**. No exponen ruta por TMDB, así que su catálogo sería la única forma de encontrarlos; quedan en el registro pero **`ENABLE_FLIXHQ`/`ENABLE_GANOVIDEO`/`ENABLE_DRAMAFUN` empiezan en 0** y un `*_BASE_URL` ya no los activa (solo cambia el dominio de un proveedor ya encendido).
 
 ### Allowlist de hosts y formatos entregados
 
 El addon hace scraping de los catálogos, pero **solo entrega `hls` (`.m3u8`), `mp4` (`.mp4`) y `dash` (`.mpd`)**. Cada candidato extraído pasa dos filtros antes de verificarse (`src/utils/allowlist.js` y `src/utils/allowlist-media.js`):
 
-1. **Formato**: la extensión final de la ruta debe estar en `m3u8|mp4|mpd|m4v|mov|webm|m4a|aac`. Se descarta todo lo demás (`.mkv`, `.avi`, `.flv`, `.ts`, `.m4s`, imágenes, JSON de `/ajax`, páginas HTML/embed, descargas). En la verificación también se rechazan respuestas `text/html`, `application/json` o con `Content-Disposition: attachment` disfrazadas de vídeo, y las respuestas sin `Content-Type` de vídeo/playlist.
-2. **Host**: el origen figura en el allowlist para el *scraping* de catálogos/orígenes (`FlixHQ`, `GanoVideo`, `DramaFun`) y la lista efectiva se publica en `GET /health` (`mediaAllowlist`) junto con `mediaFormats`. Para las URLs finales de vídeo, por defecto se aceptan todos los CDNs rotativos de proveedores y extractores (`SpinFlix`, `Cuevana3`, `Pelis182`, `FanPelis`, `CineCalidad`, `PelisJuanita`, `LaMovie`, `AnimeAV1`, `VideoApp`, `VideoAPI`, `VidRift`, …) siempre que pasen el filtro de formato y verificación; si deseas restringir los streams finales exclusivamente a `MEDIA_HOST_RULES` + `MEDIA_HOST_ALLOWLIST`, activa `STRICT_MEDIA_HOST_ALLOWLIST=1`.
+1. **Formato**: la extensión final de la ruta debe estar en `m3u8|mp4|mpd|m4v|mov|webm|m4a|aac`. Se descarta todo lo demás (`.mkv`, `.avi`, `.flv`, `.ts`, `.m4s`, imágenes, JSON de `/ajax`, páginas HTML/embed, descargas). En la verificación se rechazan respuestas con `Content-Disposition: attachment` o páginas HTML/JSON disfrazadas de vídeo. HLS/DASH requieren un manifiesto válido y los MP4 requieren un `Content-Type` de medios.
+2. **Host**: los orígenes de catálogos/players se documentan en `GET /health` (`mediaAllowlist`). Para los enlaces finales de vídeo, por defecto se aceptan los CDN rotativos de los extractores si pasan el filtro de formato y verificación. Con `STRICT_MEDIA_HOST_ALLOWLIST=1`, tanto el enlace inicial como **cada salto de redirección** y el destino final deben figurar en `MEDIA_HOST_RULES` + `MEDIA_HOST_ALLOWLIST` con el rol **`video`** (un host que solo tenga `catalog`/`player` no basta). Se bloquea el acceso saliente a loopback, IPs privadas y respuestas DNS privadas incluso en modo no estricto.
 
 Hosts incluidos por defecto: `videoapi.la`/`videoapp.zip`/`videoapp.mov` (VideoAPI), `vidrift.net`/`vidrift.in` y sus relays (`milkyway.cymru`, `hscow.com`, `wetki450sit.com`, `hakunaymatata.com`, Orion), `flixhqz.com` (+ espejos `flixhq.to`/`.ru`/`.click`), `ganovideo.com`/`ganoapp.com` y `dah.dramafuntv.com`. La lista efectiva se publica en `GET /health` (`mediaAllowlist`) junto con `mediaFormats`.
 
@@ -73,29 +73,35 @@ MEDIA_HOST_ALLOWLIST=cdn.midominio.tv:video,.mirror.midominio.tv:catalog|player
 
 Los manifiestos **DASH** se aceptan, pero si el `.mpd` declara una rendición HLS/MP4 (`.m3u8`/`.mp4` en sus `BaseURL`) se entrega esa y el addon la verifica como HLS; si el manifiesto es DASH puro se mantiene el `.mpd` (etiqueta `DASH`) marcado como `dashOnly`, ya que no todos los reproductores de Stremio lo soportan.
 
+### Presupuesto y cachés
+
+`PROVIDER_TIMEOUT_MS` limita **toda** la resolución (metadatos, proveedores, verificación y revalidación). Las búsquedas PoW de Embed69/Anubis/VOE se ejecutan en un worker con cola y tiempo limitados: no bloquean el event loop. Las cachés TMDB, catálogo y streams separan credenciales y orígenes mediante huellas SHA-256, sin poner la clave personal en la clave de caché. Un resultado de verificación caducado se comprueba de nuevo en cada acierto de la caché de streams; si el enlace ya no funciona, se descarta y se vuelve a buscar. Los resultados incompletos por timeout o verificación fallida no se guardan como negativos prolongados. `/stream` responde con `Cache-Control: no-store` para que ningún proxy entregue un enlace firmado ya caducado.
+
+Solo para **pruebas locales**, `ALLOW_PRIVATE_NETWORK=1` permite servidores HTTP en red privada; **no actives esta opción en un despliegue público**, pues deshabilita la protección de salida de red.
+
 ## Características principales
 
 - **Catálogos TMDB** (`resources: ["stream", "catalog", "meta"]` con `TMDB_API_KEY`): 27 catálogos con posters y fichas completas — plataformas (Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+, Crunchyroll), géneros (Acción, Drama), Estrenos, En cines, Tendencia, Populares y búsqueda, para películas y series. Las series incluyen lista de episodios (`videos`).
 - **Diseño Apple TV+ × Prime Video**: web con lienzo negro cinematográfico, superficies de vidrio esmerilado (glassmorphism), azul Prime `#00A8E1`, tipografía estilo SF, nav superior difuminada, filas horizontales de plataformas tipo canales y una fila de **posters reales de Estrenos** (solo aparece si tu catálogo TMDB devuelve datos; sin contenido de relleno).
 - **Configuración por usuario** (`/configure`): cada usuario elige catálogos, idioma, región y límites de resultados, y obtiene su propia URL de instalación `/{config}/manifest.json`. Sin cuentas y sin datos guardados en el servidor.
 - **Etiquetas limpias y diseñadas**: los streams se muestran sin nombres de proveedores ni hosts. Nombre = punto de calidad + resolución + nivel + formato (`🔵 1080p · FHD · HLS`); detalle = idioma con bandera + peso + título (`🇲🇽 Latino · 💾 ≈ 1.40 GB`). Solo el 4K añade el nombre de su fuente.
-- **Directos solo HLS, MP4 y DASH (con allowlist de hosts)**: descarta hosts no listados, páginas HTML/iframe sin resolver, enlaces de Mega, MKV, etc. Verifica que los playlists respondan con `#EXTM3U` (detectando la resolución máxima del master) y los MP4 con `200/206`, rechazando páginas HTML/paywalls disfrazados de vídeo.
+- **Directos solo HLS, MP4 y DASH (con allowlist estricta opcional)**: descarta direcciones privadas, páginas HTML/iframe sin resolver, enlaces de Mega, MKV, etc.; en modo estricto exige un host con rol `video`. Verifica que los playlists respondan con `#EXTM3U` (detectando la resolución máxima del master) y los MP4 con `200/206`, rechazando páginas HTML/paywalls disfrazados de vídeo.
 - **Sin proxy ni retransmisión**: entrega directamente las URLs finales `.m3u8` / `.mp4` (o `.mpd` si el servidor solo ofrece DASH) a Stremio (con `behaviorHints.proxyHeaders` cuando algún servidor requiere `Referer`/`Origin`), evitando consumo de ancho de banda en Render. Muestra el **tamaño del vídeo** (`videoSize`) cuando el servidor lo informa.
 - **Cancelación real por presupuesto**: cada proveedor corre con su propio `AbortSignal`; si agota su tiempo, las peticiones en vuelo se cancelan (sin trabajo "zombie"). La búsqueda de metadatos y la verificación también tienen presupuesto propio.
 - **HTTP endurecido**: lecturas en streaming con límite de bytes y timeout desde la cola hasta el cuerpo. Las lecturas idénticas comparten petición solo dentro del mismo presupuesto. Hay límites de concurrencia global y por host, y reintentos con espera progresiva y `Retry-After` acotado.
 - **Lista de streams acotada**: máximo configurable por proveedor y total, ordenado por idioma (LAT > DUAL > CAST > SUB) y calidad (4K > 1440p > 1080p > … > CAM), para no inundar Stremio de duplicados.
-- **Caché por capas**: metadatos (6 h), streams resueltos (30 min) y verificación de URLs (5 min; 45 s para enlaces muertos).
+- **Caché por capas**: metadatos (6 h) y streams resueltos (30 min; cada acierto se revalida). La caché auxiliar de verificación (5 min; 45 s para enlaces muertos) no se usa para entregar un stream sin una comprobación fresca.
 - **Observabilidad**: métricas por proveedor (aciertos/vacíos/errores/timeouts, tiempo medio, último error) en `/health` y panel de estado en la portada; logs de una línea por resolución; apagado elegante en SIGTERM.
 - **Integración con TMDB API**: acepta tanto API Key v3 como Read Access Token v4 (`TMDB_API_KEY`) para mapear entre IMDb (`tt...`) y TMDB (`tmdb:...`) y obtener títulos en español latino, España y título original. Incluye respaldo de Cinemeta para IDs `tt...`.
 
 ## Despliegue en Render.com
 
-> **Plan gratis:** el `render.yaml` por defecto despliega el conjunto curado (Pelis182, SpinFlix, Cuevana3, FanPelis, FlixLatam y AnimeAV1). Si quieres reactivar alguno de los proveedores apagados (CineCalidad, PelisJuanita, LaMovie, VideoApp, VideoAPI), añade su variable `ENABLE_*=1` en las **Environment** del servicio en Render y vuelve a desplegar.
+> **Plan gratis:** el `render.yaml` por defecto despliega el conjunto curado (Pelis182, SpinFlix, Cuevana3, FanPelis, FlixLatam y AnimeAV1). Si quieres reactivar alguno de los proveedores apagados (CineCalidad, PelisJuanita, LaMovie, VideoApp, VideoAPI, VidRift), añade su variable `ENABLE_*=1` en las **Environment** del servicio en Render y vuelve a desplegar.
 
 ### Opción A: Blueprint (`render.yaml`)
 1. Sube este repositorio a GitHub.
 2. En **Render Dashboard** → **New +** → **Blueprint** → selecciona tu repositorio.
-3. Render detectará `render.yaml` automáticamente y solo te pedirá **`TMDB_API_KEY`** (todo lo demás ya viene listo desde código).
+3. Render detectará `render.yaml` y te pedirá **`TMDB_API_KEY`** (si usas catálogos) y **`CONFIG_SECRET`** (si generas enlaces con claves personales; al menos 32 caracteres aleatorios, conserva el mismo entre despliegues).
 4. Al terminar el build, instala directamente `https://<tu-servicio>.onrender.com/manifest.json` en Stremio.
 
 ### Opción B: Web Service manual en Render
@@ -123,6 +129,7 @@ Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `backgr
 | `GET /` | Consola web de instalación, estado de los scrapers y pruebas |
 | `GET /manifest.json` | Manifiesto oficial de Stremio (config por defecto del servidor) |
 | `GET /configure` | **Configurador por usuario**: catálogos, idioma, región, reproducción y límites; genera tu URL personal |
+| `POST /config-link` | Genera un enlace cifrado para una configuración con clave personal TMDB (requiere `CONFIG_SECRET`; cuerpo JSON, respuesta sin caché) |
 | `GET /{config}/manifest.json` | Manifiesto con la configuración del usuario (generado en `/configure`) |
 | `GET /{config}/stream\|catalog\|meta/...` | Mismos recursos, aplicando la configuración del usuario |
 | `GET /stream/movie/{id}.json` | Streams HLS/MP4/DASH para película (`tt...` o `tmdb:...`) |
@@ -130,7 +137,7 @@ Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `backgr
 | `GET /catalog/{type}/{id}.json` | Catálogo TMDB (posters + metadatos). Acepta `skip` y `search` como extra |
 | `GET /catalog/{type}/{id}/{extra}.json` | Igual, con extra (p. ej. `skip=20`, `search=matrix`) |
 | `GET /meta/{type}/{id}.json` | Ficha completa TMDB de un ítem `tmdb:...` (series incluyen episodios) |
-| `GET /debug/{type}/{id}.json` | Diagnóstico detallado por proveedor y tiempos (`?nocache=1` fuerza re-resolución) |
+| `GET /debug/{type}/{id}.json` | Diagnóstico administrativo: exige `DEBUG_TOKEN` por cabecera `X-Debug-Token`; si no está configurado devuelve 404. `?nocache=1` solo sirve tras autenticarse |
 | `GET /health` | Healthcheck + límites, métricas por proveedor y estadísticas HTTP |
 
 ## Catálogos TMDB
@@ -150,31 +157,37 @@ Cada ítem del catálogo usa IDs `tmdb:...`; al abrirlo, Stremio pide la ficha a
 
 Cada usuario configura su propio addon sin tocar el servidor: abre `https://tu-dominio/configure` y elige:
 
-- **TMDB API Key propia** (opcional si el servidor ya tiene una; viaja en tu URL, base64 sin cifrar).
+- **TMDB API Key propia** (opcional si el servidor ya tiene una). En los enlaces nuevos viaja **cifrada y autenticada** con AES-256-GCM; el servidor necesita un `CONFIG_SECRET` estable para generarlos y leerlos.
 - **Idioma** de textos (es-MX por defecto) y **región** de plataformas (US por defecto).
 - **Tipos** (películas/series) y **catálogos exactos**: estrenos, en cines, tendencias, populares, acción, drama, una fila por plataforma (Netflix, Disney+, Prime Video, Max, Apple TV+, Paramount+, Crunchyroll) y búsqueda.
 - **Selección rápida de catálogos**: Esenciales (Estrenos, En cines, Tendencias y Buscar), Todos o Ninguno. Puedes ajustar cada grupo y ver cuántos catálogos quedan activos por tipo. Las instalaciones existentes conservan los mismos IDs y selecciones.
 - **Resultados**: máximo total y por fuente, dentro de los límites `MAX_STREAMS` y `MAX_STREAMS_PER_PROVIDER` del servidor.
-- **App y tiempo de espera**: eliges dónde vas a reproducir (Stremio, Nuvio, Wuplay u Otras apps) y el addon ajusta el presupuesto por proveedor a lo que esa app aguanta antes de mostrar «sin resultados» (18 s, 12 s, 10 s y 15 s respectivamente), recortando también la verificación de enlaces para que la respuesta llegue a tiempo. Puedes afinar el tiempo con el contador en segundos; nunca supera `PROVIDER_TIMEOUT_MS` del servidor. La selección viaja en tu URL como `app` y `timeout` (segundos).
+- **App y tiempo de espera**: eliges dónde vas a reproducir (Stremio, Nuvio, Wuplay u Otras apps) y el addon ajusta el **presupuesto total de resolución** a lo que esa app aguanta antes de mostrar «sin resultados» (18 s, 12 s, 10 s y 15 s respectivamente). Puedes afinar el tiempo con el contador en segundos; nunca supera `PROVIDER_TIMEOUT_MS` del servidor. La selección viaja en tu URL como `app` y `timeout` (segundos).
 
-La página genera una URL personal `https://tu-dominio/{config}/manifest.json` que se instala en Stremio (Addons → pegar URL → Install). Nada se guarda en el servidor: toda la configuración vive en la URL. Reabrir `/{config}/configure` precarga tus elecciones para editarlas.
+La página genera una URL personal `https://tu-dominio/{config}/manifest.json` para Stremio (Addons → pegar URL → Install). Si introduces una clave, el navegador envía la configuración por `POST /config-link` y recibe un **segmento cifrado**, nunca una URL base64 legible con la clave. Se requiere HTTPS en producción, además de `CONFIG_SECRET` (mínimo 32 caracteres aleatorios, **persistente** entre despliegues): sin él, el servidor devuelve 503 en vez de publicar la clave. No hay almacenamiento persistente de configuraciones; cada instalación depende de su URL y del secreto del servidor. Si pierdes o cambias el secreto, los enlaces cifrados dejan de abrir. Trata el enlace como una contraseña: quien lo tenga puede usar tu cuota de TMDB aunque no pueda leer la clave sin el secreto.
 
-Los enlaces de instalación anteriores siguen funcionando. Se conservan los límites y los catálogos configurados; las opciones antiguas de P2P se ignoran y solo se ofrecen enlaces directos HLS/MP4/DASH de hosts permitidos.
+Los enlaces antiguos en base64 siguen funcionando para no romper instalaciones existentes, **pero sus claves continúan siendo legibles**: rota la clave TMDB si compartiste uno y genera un enlace nuevo. Al reabrir `/{config}/configure` se precargan las preferencias, **no** la clave; deberás volver a introducirla al crear un enlace nuevo. Las opciones antiguas de P2P se ignoran y solo se entregan enlaces directos HLS/MP4/DASH.
 
 ## Configuración (variables de entorno)
 
 | Variable | Por defecto | Descripción |
 | :--- | :--- | :--- |
 | `PUBLIC_URL` | — | URL HTTPS pública; sobrescribe el origen autodetectado para el manifiesto y sus imágenes |
+| `CONFIG_SECRET` | — | Secreto aleatorio de al menos 32 caracteres, estable entre deploys; obligatorio para generar enlaces con TMDB personal. Ejemplo: `openssl rand -hex 32` (no subirlo a Git) |
+| `DEBUG_TOKEN` | — | Token administrativo. Sin token `/debug` permanece deshabilitado (404); enviarlo solo en cabecera `X-Debug-Token`, nunca en la URL |
+| `REQUESTS_PER_MINUTE` | `60` | Límite de resoluciones de streams/debug por cliente y minuto |
+| `MAX_ACTIVE_RESOLUTIONS` | `8` | Número máximo de resoluciones simultáneas en el proceso |
+| `TRUST_PROXY_HOPS` | `0` | Número de saltos de proxy **de confianza** para el IP del cliente; el blueprint Render fija `1` |
+| `ALLOW_PRIVATE_NETWORK` | `0` | Solo entorno local; `1` permite salidas a loopback/IPs privadas y NO debe usarse en un servidor público |
 | `TMDB_API_KEY` | — | API Key v3 o Read Access Token v4 de TMDB (necesaria para catálogos y metadatos) |
 | `ENABLE_CATALOGS` | `1` | Activa los catálogos TMDB (requiere `TMDB_API_KEY`) |
 | `CATALOG_LANGUAGE` | `es-MX` | Idioma de títulos/sinopsis de los catálogos |
 | `CATALOG_REGION` | `US` | Región para las plataformas (watch-providers) |
 | `TMDB_API_BASE` | `https://api.themoviedb.org/3` | Base de la API TMDB (solo para proxy propio) |
-| `VERIFY_STREAMS` | `1` | Verificar que cada URL responde antes de entregarla |
+| `VERIFY_STREAMS` | `1` | Verificar que cada URL responde antes de entregarla; `STRICT_MEDIA_HOST_ALLOWLIST=1` fuerza la verificación aunque aquí figure `0` |
 | `VERIFY_TIMEOUT_MS` | `5500` | Timeout por URL durante la verificación |
-| `PROVIDER_TIMEOUT_MS` | `18000` | Presupuesto máximo por proveedor (cancela lo pendiente) y techo del tiempo que cada usuario elige en `/configure` |
-| `STREAM_CACHE_TTL_MS` | `1800000` | TTL de la caché de streams resueltos |
+| `PROVIDER_TIMEOUT_MS` | `18000` | Presupuesto máximo de **toda** la respuesta (TMDB + proveedores + verificación + caché); `/configure` puede acortarlo |
+| `STREAM_CACHE_TTL_MS` | `1800000` | TTL de la caché de streams; los enlaces verificados se revalidan antes de entregarse |
 | `MAX_STREAMS` | `15` | Máximo de streams entregados a Stremio |
 | `MAX_STREAMS_PER_PROVIDER` | `5` | Máximo de streams por proveedor |
 | `HTTP_GLOBAL_CONCURRENCY` | `32` | Peticiones HTTP simultáneas globales |
@@ -186,10 +199,10 @@ Los enlaces de instalación anteriores siguen funcionando. Se conservan los lím
 ## Desarrollo local y pruebas
 
 ```bash
-npm install
+npm ci
 cp .env.example .env
-# Edita .env con tu TMDB_API_KEY
-npm start
+# Edita .env con tu TMDB_API_KEY; si deseas claves personales, añade CONFIG_SECRET
+node --env-file=.env src/server.js   # npm start usa las variables exportadas por tu entorno
 ```
 
 Ejecutar las pruebas unitarias y de integración (sin red externa):
@@ -198,9 +211,9 @@ Ejecutar las pruebas unitarias y de integración (sin red externa):
 npm test
 ```
 
-Las pruebas usan HTML, JSON y servidores HTTP locales para comprobar los extractores, el allowlist de hosts/formato, la selección de episodios y la verificación HLS/MP4/DASH. No comprueban la disponibilidad actual de los proveedores. Para revisar una instalación, consulta `/health` y compara los contadores de resultados vacíos, errores y tiempos de espera tras probar un título conocido.
+Las pruebas usan HTML, JSON y servidores HTTP locales para comprobar extractores, presupuestos, límites de acceso, cachés, catálogos y verificación HLS/MP4/DASH. **No comprueban la disponibilidad actual de los proveedores externos**; los probes en vivo son independientes y pueden fallar por bloqueo WAF/403. Para revisar tu instalación, consulta `/health` o usa `/debug` con el token administrativo y compara resultados, errores y tiempos de espera tras probar un título conocido.
 
 ### GitHub Actions
 
-- **CI** ejecuta `npm ci` y `npm test` en Node 22 y 24 al enviar cambios y en los pull requests. No necesita claves ni proveedores externos.
+- **CI** ejecuta `npm ci`, `npm audit --audit-level=moderate` y `npm test` en Node 22 y 24. El proyecto requiere Node ≥20.19: `css-what@^8.1.0` se fuerza en la cadena `cheerio-select`/`css-select` para corregir avisos moderados mientras esa cadena se actualiza; la prueba de selectores y la suite de scrapers detectan incompatibilidades. No necesita claves ni proveedores externos.
 - **Proveedores en vivo** prueba *Interstellar (2014)*, *Inception (2010)* y *Breaking Bad S1E1* en CineCalidad, PelisJuanita, LaMovie, VideoApp, VideoAPI y VidRift. Informa por separado el estado HTTP, la coincidencia de búsqueda, la ficha/episodio y la verificación de hasta tres candidatos por muestra. No copia enlaces de reproducción al log. El diagnóstico exige al menos una película por proveedor y un episodio para PelisJuanita, LaMovie, VideoApp, VideoAPI y VidRift; la muestra de series es informativa para CineCalidad. El resultado no invalida la suite local de **CI**. Arranca al modificar el workflow, el script o el adaptador; también se puede ejecutar manualmente una vez disponible en la rama principal. La ejecución manual admite inspeccionar el frontend en Chromium.

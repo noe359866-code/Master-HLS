@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { timingSafeEqual } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { getCatalogManifest, parseCatalogExtra, resolveCatalog, resolveTmdbMeta } from './catalog.js';
@@ -6,9 +7,10 @@ import { getBaseConfig, parseStremioId } from './config.js';
 import { getClientAppPresets } from './clientapps.js';
 import { renderConfigurePage } from './configure.js';
 import { PLATFORM_TILES, WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
-import { getMediaAllowlist, mergeConfig, parseUserConfig } from './userconfig.js';
+import { encodeUserConfig, encryptUserConfig, getMediaAllowlist, mergeConfig, parseUserConfig } from './userconfig.js';
 import { getProviderMetrics, resolveAllStreams } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
+import { createResolutionGuard } from './utils/rate-limit.js';
 
 const { version: ADDON_VERSION } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const ASSETS_DIR = fileURLToPath(new URL('../public', import.meta.url));
@@ -192,7 +194,7 @@ function renderLandingPage(req, config) {
     <section>
       <div class="card">
         <h2>Probar resolución de streams</h2>
-        <p>Inspecciona en vivo qué enlaces, calidades y diagnósticos devuelve <code>/debug</code> para cualquier película o episodio.</p>
+        <p>Diagnóstico de administración: <code>/debug</code> requiere el token privado <code>DEBUG_TOKEN</code>. Sin token, usa <code>/health</code> para ver las métricas.</p>
         <div class="form-grid">
           <div>
             <label class="field" for="testType">Tipo</label>
@@ -204,6 +206,10 @@ function renderLandingPage(req, config) {
           <div>
             <label class="field" for="testId">ID (IMDb tt… o tmdb:ID[:S:E])</label>
             <input id="testId" type="text" value="tt0137523" placeholder="Ej. tt0137523 o tmdb:550 o tt0903747:1:1" />
+          </div>
+          <div>
+            <label class="field" for="debugToken">Token de administración (no se guarda)</label>
+            <input id="debugToken" type="password" autocomplete="off" placeholder="DEBUG_TOKEN" />
           </div>
         </div>
         <div class="row" style="margin-top: 14px;">
@@ -272,9 +278,13 @@ function renderLandingPage(req, config) {
       const type = document.getElementById('testType').value;
       const id = encodeURIComponent(document.getElementById('testId').value.trim());
       const out = document.getElementById('probeOut');
+      const token = document.getElementById('debugToken').value;
+      if (!token) { out.textContent = 'Introduce DEBUG_TOKEN para usar el diagnóstico.'; return; }
       out.textContent = 'Resolviendo streams en los proveedores activos...';
       try {
-        const res = await fetch('/debug/' + type + '/' + id + '.json');
+        const res = await fetch('/debug/' + type + '/' + id + '.json', {
+          headers: { 'X-Debug-Token': token }, cache: 'no-store',
+        });
         const data = await res.json();
         out.textContent = JSON.stringify(data, null, 2);
         loadStatus();
@@ -319,15 +329,24 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
 
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', true);
+  // Only trust forwarded client IPs behind an explicitly configured ingress.
+  // Direct deployments must not let callers evade limits via X-Forwarded-For.
+  app.set('trust proxy', baseConfig.trustProxyHops ?? 0);
+  const resolutionGuard = createResolutionGuard({
+    perMinute: baseConfig.requestsPerMinute ?? 60,
+    maxActive: baseConfig.maxActiveResolutions ?? 8,
+  });
+  const privateCache = (req, otherwise) => req.userConfig ? 'private, no-store' : otherwise;
 
   // Stremio CORS headers on all routes
   app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, User-Agent, Referer, Origin, Range, Accept, X-Requested-With',
+      'Content-Type, Authorization, User-Agent, Referer, Origin, Range, Accept, X-Requested-With, X-Debug-Token',
     );
     res.setHeader(
       'Access-Control-Expose-Headers',
@@ -398,11 +417,12 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     res.json(buildManifest(baseConfig, getPublicBaseUrl(req, baseConfig)));
   });
 
-  // Per-user configuration: /configure renders the picker; every configured
-  // install gets its own /<base64url-config>/... namespace (Stremio-style).
+  // Per-user configuration: older base64url paths still work, but new links
+  // with a personal key use an authenticated, encrypted URL segment.
   function withUserConfig(handler) {
     return (req, res) => {
-      const user = parseUserConfig(req.params.cfg);
+      res.setHeader('Cache-Control', 'private, no-store');
+      const user = parseUserConfig(req.params.cfg, baseConfig.configSecret);
       if (!user) return res.status(404).json({ error: 'Invalid configuration' });
       req.userConfig = user;
       return handler(req, res);
@@ -413,11 +433,14 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
 
   function handleConfigure(req, res) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.send(
       renderConfigurePage({
         baseUrl: getPublicBaseUrl(req, baseConfig),
-        initial: req.userConfig || null,
+        // Never render a personal credential into HTML (even inside a script).
+        // Existing users can keep their installed URL or re-enter the key to
+        // generate an updated link.
+        initial: req.userConfig ? { ...req.userConfig, tmdb: undefined } : null,
         playbackDefaults: {
           maxStreams: baseConfig.maxStreams ?? 15,
           maxStreamsPerProvider: baseConfig.maxStreamsPerProvider ?? 5,
@@ -429,18 +452,50 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     );
   }
 
+  app.post('/config-link', express.json({ limit: '8kb' }), (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (!req.body || Array.isArray(req.body) || typeof req.body !== 'object') {
+      return res.status(400).json({ error: 'Invalid configuration' });
+    }
+    const normalized = parseUserConfig(encodeUserConfig(req.body));
+    if (!normalized || (req.body.tmdb != null && req.body.tmdb !== ''
+      && (typeof req.body.tmdb !== 'string' || normalized.tmdb !== req.body.tmdb.trim()))) {
+      return res.status(400).json({ error: 'Invalid configuration' });
+    }
+    if (normalized.tmdb && baseConfig.configSecret?.length < 32) {
+      return res.status(503).json({ error: 'Encrypted configuration is unavailable (set CONFIG_SECRET).' });
+    }
+    const segment = normalized.tmdb
+      ? encryptUserConfig(normalized, baseConfig.configSecret)
+      : encodeUserConfig(normalized);
+    const installUrl = `${getPublicBaseUrl(req, baseConfig)}/${segment}/manifest.json`;
+    return res.json({ url: installUrl });
+  });
+
   app.get('/configure', handleConfigure);
   app.get('/:cfg/configure', withUserConfig(handleConfigure));
 
   app.get(
     '/:cfg/manifest.json',
     withUserConfig((req, res) => {
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader('Cache-Control', 'private, no-store');
       res.json(buildManifest(configFor(req), getPublicBaseUrl(req, baseConfig)));
     }),
   );
 
+  function requireDebugToken(req, res, next) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const secret = baseConfig.debugToken;
+    const supplied = String(req.headers['x-debug-token'] || '');
+    if (!secret || !supplied || Buffer.byteLength(secret) !== Buffer.byteLength(supplied)
+      || !timingSafeEqual(Buffer.from(secret), Buffer.from(supplied))) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    return next();
+  }
+
   async function handleStream(req, res, isDebug = false) {
+    res.setHeader('Cache-Control', isDebug ? 'private, no-store' : privateCache(req, 'no-store'));
     const config = configFor(req);
     const target = parseStremioId(req.params.type, req.params.id);
 
@@ -475,27 +530,29 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         });
       }
 
-      res.setHeader('Cache-Control', 'public, max-age=120');
+      // Verified links are short-lived and rechecked when served from the
+      // process cache; a public HTTP cache cannot perform that validation.
+      res.setHeader('Cache-Control', privateCache(req, 'no-store'));
       return res.json({ streams: result.streams });
     } catch (err) {
       if (isDebug) {
-        return res.status(500).json({ ok: false, error: err?.message || 'Internal error', streams: [] });
+        return res.status(500).json({ ok: false, error: 'Internal error', streams: [] });
       }
       return res.json({ streams: [] });
     }
   }
 
-  app.get(['/stream/:type/:id.json', '/stream/:type/:id'], (req, res) =>
+  app.get(['/stream/:type/:id.json', '/stream/:type/:id'], resolutionGuard, (req, res) =>
     handleStream(req, res, false),
   );
 
-  app.get(['/debug/:type/:id.json', '/debug/:type/:id'], (req, res) =>
+  app.get(['/debug/:type/:id.json', '/debug/:type/:id'], requireDebugToken, resolutionGuard, (req, res) =>
     handleStream(req, res, true),
   );
 
   app.get(
     ['/:cfg/stream/:type/:id.json', '/:cfg/stream/:type/:id'],
-    withUserConfig((req, res) => handleStream(req, res, false)),
+    withUserConfig((req, res) => resolutionGuard(req, res, () => handleStream(req, res, false))),
   );
 
   async function handleCatalog(req, res) {
@@ -505,10 +562,10 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         { type: req.params.type, id: req.params.id, extra },
         configFor(req),
       );
-      res.setHeader('Cache-Control', metas.length > 0 ? 'public, max-age=1800' : 'no-store');
+      res.setHeader('Cache-Control', privateCache(req, metas.length > 0 ? 'public, max-age=1800' : 'no-store'));
       return res.json({ metas });
     } catch {
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Cache-Control', privateCache(req, 'no-store'));
       return res.json({ metas: [] });
     }
   }
@@ -531,15 +588,15 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
   async function handleMeta(req, res) {
     const target = parseStremioId(req.params.type, req.params.id, { requireEpisode: false });
     if (!target) {
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Cache-Control', privateCache(req, 'no-store'));
       return res.json({ meta: null });
     }
     try {
       const { meta } = await resolveTmdbMeta(target, configFor(req));
-      res.setHeader('Cache-Control', meta ? 'public, max-age=21600' : 'no-store');
+      res.setHeader('Cache-Control', privateCache(req, meta ? 'public, max-age=21600' : 'no-store'));
       return res.json({ meta: meta || null });
     } catch {
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Cache-Control', privateCache(req, 'no-store'));
       return res.json({ meta: null });
     }
   }
@@ -551,6 +608,13 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     withUserConfig(handleMeta),
   );
 
+  app.use((error, _req, res, _next) => {
+    // express.json errors may include the POST body in their message; never
+    // reflect a personal key back in an error response or a shared cache.
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(error.status >= 400 && error.status < 500 ? error.status : 500)
+      .json({ error: 'Invalid request' });
+  });
   app.use((req, res) => {
     res.status(404).json({ error: 'Not found' });
   });

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { solveProofOfWork } from './pow.js';
 
 const PACKER_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
@@ -191,6 +192,11 @@ export function extractVoeFromHtml(html) {
   return decryptVoeF7Payload(m[1]);
 }
 
+export function solveAltchaChallengeAsync(challengeJson) {
+  return solveProofOfWork('altcha', [challengeJson]);
+}
+
+// The synchronous solvers run only inside pow-worker.js (or offline tests).
 export function solveAltchaChallenge(challengeJson) {
   try {
     const node = typeof challengeJson === 'string' ? JSON.parse(challengeJson) : challengeJson;
@@ -301,7 +307,14 @@ export function evaluateJsConcatSubstrings(expr) {
   }
 }
 
+/** Solve a player challenge away from the HTTP event loop. */
+export async function solvePowAsync(challenge, difficulty, salt) {
+  const encoded = await solveProofOfWork('embed69', [challenge, difficulty, salt]);
+  return encoded ? Buffer.from(encoded, 'base64') : null;
+}
+
 /**
+ * Synchronous primitive used only by pow-worker.js and offline tests.
  * Solve Embed69 / FlixLatam Proof-of-Work challenge and return 32-byte AES key.
  */
 export function solvePow(challenge, difficulty, salt) {
@@ -378,10 +391,13 @@ function extractBalancedJsonArray(text, startIdx) {
   return null;
 }
 
+export function solveAnubisChallengeAsync(randomData, difficulty) {
+  return solveProofOfWork('anubis', [randomData, difficulty]);
+}
+
 /**
- * Solve Anubis proof-of-work challenge (used by embed69.org):
- * finds the smallest nonce >= 0 such that SHA-256(randomData + nonce) has
- * `difficulty` leading hex zeros (each hex digit = 4 bits).
+ * Synchronous primitive used only by pow-worker.js and offline tests.
+ * Finds the smallest nonce >= 0 with `difficulty` leading hex zeros.
  */
 export function solveAnubisChallenge(randomData, difficulty) {
   const diff = Number(difficulty);
@@ -465,7 +481,7 @@ const SKIP_EMBED_SERVER_RE = /^(?:download|descargar|1fichier|mega|mediafire|upt
 /**
  * Parse Embed69 / Xupalace / FlixLatam player HTML and extract all embed server URLs.
  */
-export function resolveEmbed69Html(html, baseUrl = '') {
+export async function resolveEmbed69Html(html, baseUrl = '') {
   const input = String(html || '');
 
   const aesKeys = [];
@@ -481,7 +497,7 @@ export function resolveEmbed69Html(html, baseUrl = '') {
   if (cMatch && dMatch && sMatch) {
     const difficulty = Number.parseInt(dMatch[1], 10);
     if (Number.isFinite(difficulty) && difficulty >= 0 && difficulty <= 7) {
-      const powKey = solvePow(cMatch[1], difficulty, sMatch[1]);
+      const powKey = await solvePowAsync(cMatch[1], difficulty, sMatch[1]);
       if (powKey) aesKeys.push(powKey);
     }
   }

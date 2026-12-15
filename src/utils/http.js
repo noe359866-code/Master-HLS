@@ -1,4 +1,5 @@
 import { getRequestContext } from './context.js';
+import { allowPrivateNetwork, assertOutboundUrl, publicOnlyDispatcher } from './outbound.js';
 
 export const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -139,6 +140,7 @@ async function request(
     retries = 1,
     redirect = 'follow',
     signal = undefined,
+    acceptUrl = undefined,
   },
   consume,
 ) {
@@ -147,12 +149,10 @@ async function request(
   const remaining = () => (ctx?.deadlineAt == null ? Infinity : ctx.deadlineAt - Date.now());
   const budgetAborted = () => signals.some((s) => s.aborted) || remaining() <= 0;
   const abortError = () => new Error('Aborted (request budget exceeded)');
-  // Compose signals without requiring AbortSignal.any (Node >=20.3).
   const budget = new AbortController();
   const onBudgetAbort = () => budget.abort();
   for (const s of signals) s.addEventListener('abort', onBudgetAbort, { once: true });
 
-  const host = hostOf(url);
   let lastErr;
   const maxAttempts = Math.max(1, retries + 1);
   try {
@@ -170,34 +170,89 @@ async function request(
       const timer = setTimeout(() => controller.abort(timeout), Math.min(timeoutMs, remaining()));
       const onAbort = () => controller.abort(abortError());
       budget.signal.addEventListener('abort', onAbort, { once: true });
-      let acquired = false;
       try {
-        await acquire(host, controller.signal);
-        acquired = true;
-        controller.signal.throwIfAborted();
-        stats.requests++;
-        const res = await fetch(url, { method, headers, body, redirect, signal: controller.signal });
-
-        if (!res.ok && RETRYABLE_STATUSES.has(res.status) && attempt < maxAttempts - 1) {
-          await res.body?.cancel().catch(() => {});
-          lastErr = new Error(`HTTP ${res.status}`);
-          lastErr.retryAfterMs = retryAfterMs(res);
-        } else if (!consume) {
-          return res;
-        } else {
+        let currentUrl = String(url);
+        let currentMethod = method;
+        let currentHeaders = headers;
+        let currentBody = body;
+        let redirects = 0;
+        while (true) {
+          // Do not delegate redirects to fetch: inspect EVERY hop before it is
+          // requested, including a Location pointing at loopback/metadata IPs.
+          let safeUrl;
           try {
-            return await consume(res);
-          } finally {
-            if (!res.body?.locked) await res.body?.cancel().catch(() => {});
+            safeUrl = assertOutboundUrl(currentUrl);
+            if (acceptUrl && !acceptUrl(safeUrl)) throw new Error('Rejected redirect target');
+          } catch (error) {
+            error.policyRejected = true;
+            throw error;
           }
+          const host = hostOf(safeUrl);
+          await acquire(host, controller.signal);
+          let nextUrl;
+          try {
+            controller.signal.throwIfAborted();
+            stats.requests++;
+            const res = await fetch(safeUrl, {
+              method: currentMethod,
+              headers: currentHeaders,
+              body: currentBody,
+              redirect: 'manual',
+              signal: controller.signal,
+              ...(allowPrivateNetwork ? {} : { dispatcher: publicOnlyDispatcher }),
+            });
+            const location = res.headers?.get('location');
+            const isRedirect = [301, 302, 303, 307, 308].includes(res.status);
+            if (isRedirect && location && redirect === 'follow') {
+              if (++redirects > 8) throw new Error('Too many HTTP redirects');
+              // The next iteration performs the URL and policy checks before
+              // connecting. Do not fetch the next hop if either rejects it.
+              nextUrl = new URL(location, safeUrl).href;
+              await res.body?.cancel().catch(() => {});
+              if (new URL(nextUrl).origin !== new URL(safeUrl).origin) {
+                // Match fetch's cross-origin behavior; never forward TMDB bearer
+                // tokens or provider cookies to a third-party redirect target.
+                const sanitized = new Headers(currentHeaders);
+                for (const key of ['authorization', 'cookie', 'proxy-authorization']) sanitized.delete(key);
+                currentHeaders = sanitized;
+              }
+              if ((res.status === 303 && !['GET', 'HEAD'].includes(currentMethod.toUpperCase()))
+                || ([301, 302].includes(res.status) && currentMethod.toUpperCase() === 'POST')) {
+                currentMethod = 'GET';
+                currentBody = undefined;
+                const sanitized = new Headers(currentHeaders);
+                sanitized.delete('content-type');
+                currentHeaders = sanitized;
+              }
+            } else if (isRedirect && redirect === 'error') {
+              await res.body?.cancel().catch(() => {});
+              throw new Error('HTTP redirect rejected');
+            } else if (!res.ok && RETRYABLE_STATUSES.has(res.status) && attempt < maxAttempts - 1) {
+              await res.body?.cancel().catch(() => {});
+              lastErr = new Error(`HTTP ${res.status}`);
+              lastErr.retryAfterMs = retryAfterMs(res);
+            } else if (!consume) {
+              return res;
+            } else {
+              try {
+                return await consume(res);
+              } finally {
+                if (!res.body?.locked) await res.body?.cancel().catch(() => {});
+              }
+            }
+          } finally {
+            release(host);
+          }
+          if (!nextUrl) break; // retry a retryable status
+          currentUrl = nextUrl;
         }
       } catch (err) {
         if (budgetAborted()) throw abortError();
+        if (err.policyRejected) throw err;
         lastErr = controller.signal.aborted ? controller.signal.reason : err;
       } finally {
         clearTimeout(timer);
         budget.signal.removeEventListener('abort', onAbort);
-        if (acquired) release(host);
       }
     }
   } catch (err) {
@@ -282,12 +337,13 @@ export async function fetchText(
     maxBytes = 2_500_000,
     redirect = 'follow',
     dedupe = true,
+    acceptUrl = undefined,
   } = {},
 ) {
   let flights;
   let key;
   try {
-    if (dedupe && method.toUpperCase() === 'GET' && body == null) {
+    if (dedupe && !acceptUrl && method.toUpperCase() === 'GET' && body == null) {
       flights = currentFlights();
       key = JSON.stringify([String(url), [...new Headers(headers)], timeoutMs, retries, maxBytes, redirect]);
       const pending = flights.get(key);
@@ -297,10 +353,11 @@ export async function fetchText(
       }
     }
 
-    const task = withHttpResponse(url, { method, headers, body, timeoutMs, retries, redirect }, async (res) => {
+    const task = withHttpResponse(url, { method, headers, body, timeoutMs, retries, redirect, acceptUrl }, async (res) => {
       const result = { ok: res.ok, status: res.status, url: res.url || url, text: '' };
       if (!res.ok) return result;
       result.contentType = res.headers.get('content-type') || '';
+      result.contentDisposition = res.headers.get('content-disposition') || '';
       result.text = await readBodyCapped(res, maxBytes);
       return result;
     });

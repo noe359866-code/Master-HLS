@@ -10,10 +10,14 @@
     "test": "node --test test/*.test.js"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=20.19.0"
   },
   "dependencies": {
     "cheerio": "^1.0.0",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "undici": "^7.30.5"
+  },
+  "overrides": {
+    "css-what": "^8.1.0"
   }
 }

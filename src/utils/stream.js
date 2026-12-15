@@ -1,5 +1,7 @@
 import { MEDIA_EXTENSION_ALLOWLIST, classifyContentType } from './allowlist-media.js';
 import { TtlCache } from './cache.js';
+import { credentialFingerprint } from './cache-key.js';
+import { getRequestContext, remainingBudgetMs } from './context.js';
 import { DEFAULT_USER_AGENT, fetchText, fetchWithTimeout, readBodyCapped, resolveUrl, withHttpResponse } from './http.js';
 
 const BLACKLIST_PATTERNS = [
@@ -394,8 +396,10 @@ export function clearVerifyCache() {
 }
 
 function verifyCacheKey(candidate) {
-  const h = candidate.headers || {};
-  return `${candidate.url}|${h.Referer || h.referer || ''}|${h.Origin || h.origin || ''}`;
+  const headers = [...new Headers(candidate.headers || {})].sort(([a], [b]) => a.localeCompare(b));
+  // A stream authenticated under one set of headers must not validate another
+  // user's URL; avoid putting tokens or signed query strings in the Map key.
+  return credentialFingerprint(JSON.stringify([candidate.url, candidate.format, headers]));
 }
 
 function looksLikeHtml(snippet) {
@@ -407,15 +411,22 @@ function looksLikeHtml(snippet) {
  * Verify that an extracted HLS or MP4 URL actually responds with media content.
  * Returns the candidate enriched with finalUrl / detectedHeight / videoSize.
  */
-export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypassCache = false } = {}) {
+export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypassCache = false, allowUrl } = {}) {
   const kind = classifyMediaUrl(candidate?.url, candidate?.format || candidate?.declaredType);
-  if (!kind) return null;
-
-  const cacheKey = verifyCacheKey(candidate);
+  if (!kind || (allowUrl && !allowUrl(candidate.url, candidate))) return null;
+  // The same policy must hold on every HTTP redirect and on the final URL,
+  // including entries served by the short-lived verification cache.
+  const acceptUrl = allowUrl ? (url) => allowUrl(url, candidate) : undefined;
+  let cacheKey;
+  try {
+    cacheKey = verifyCacheKey(candidate);
+  } catch {
+    return null; // malformed provider headers must not fail the entire request
+  }
   if (!bypassCache) {
     const cached = verifyCache.get(cacheKey);
     if (cached) {
-      if (cached.dead) return null;
+      if (cached.dead || (acceptUrl && !acceptUrl(cached.facts.finalUrl || candidate.url))) return null;
       return {
         ...candidate,
         ...cached.facts,
@@ -438,8 +449,9 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
 
   try {
     if (kind === 'dash') {
-      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000 });
+      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000, acceptUrl });
       if (!res.ok) return res.status === 0 ? null : markDead();
+      if (/attachment/i.test(res.contentDisposition)) return markDead();
       if (!/<MPD[\s>]/i.test(res.text)) return markDead();
 
       const manifestUrl = res.url || candidate.url;
@@ -451,7 +463,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
       if (playable) {
         const next = { ...candidate, url: playable.url, format: playable.format };
         if (declaredHeight && !next.detectedHeight) next.detectedHeight = declaredHeight;
-        const verified = await verifyCandidateStream(next, timeoutMs, { bypassCache: true });
+        const verified = await verifyCandidateStream(next, timeoutMs, { bypassCache: true, allowUrl });
         if (verified) {
           const detectedLanguage = verified.detectedLanguage || dashLang;
           const facts = {
@@ -491,8 +503,9 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
     }
 
     if (kind === 'hls') {
-      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000 });
+      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000, acceptUrl });
       if (!res.ok) return res.status === 0 ? null : markDead();
+      if (/attachment/i.test(res.contentDisposition)) return markDead();
       const playlistText = String(res.text || '').replace(/^\uFEFF/, '').trimStart();
       if (!/^#EXTM3U(?:\r?\n|$)/.test(playlistText)) return markDead();
 
@@ -510,7 +523,9 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
         // estimate the weight as bitrate x duration (HLS has no single file size).
         const variantUrl = resolveUrl(playlistUrl, best.uri);
         if (variantUrl && best.bandwidth > 0) {
-          const vres = await fetchText(variantUrl, { headers, timeoutMs: Math.min(timeoutMs, 4000), retries: 0, maxBytes: 1_000_000 });
+          const vres = !acceptUrl || acceptUrl(variantUrl)
+            ? await fetchText(variantUrl, { headers, timeoutMs: Math.min(timeoutMs, 4000), retries: 0, maxBytes: 1_000_000, acceptUrl })
+            : { ok: false, text: '' };
           const variantText = String(vres.text || '').replace(/^\uFEFF/, '').trimStart();
           if (vres.ok && /^#EXTM3U/.test(variantText)) {
             const { seconds, live } = parseHlsDuration(variantText);
@@ -549,6 +564,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
       headers,
       timeoutMs,
       retries: 0,
+      acceptUrl,
     });
 
     if ([403, 405, 501].includes(res.status)) {
@@ -556,6 +572,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
         headers: { ...headers, Range: 'bytes=0-1023' },
         timeoutMs,
         retries: 0,
+        acceptUrl,
       }, async (response) => ({
         response,
         snippet: response.ok ? await readBodyCapped(response, 512) : '',
@@ -572,13 +589,11 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
     let videoSize = rangeTotal ? Number.parseInt(rangeTotal, 10) : null;
     if (!videoSize && res.status === 200 && contentLength > 0) videoSize = contentLength;
 
-    if (!okStatus) return markDead();
+    if (!okStatus || /attachment/i.test(res.headers.get('content-disposition') || '')) return markDead();
     // Content allowlist: only media types pass (an HTML error page or a JSON
     // notice served from a media host is not a stream).
     const contentType = classifyContentType(ct);
-    if (contentType === 'blocked' || ct.includes('text/html') || ct.includes('application/json') || ct.includes('text/plain')) {
-      return markDead();
-    }
+    if (contentType !== 'mp4' && contentType !== 'video') return markDead();
     if (res.status === 200 && contentLength !== null && contentLength > 0 && contentLength < 10_000) {
       return markDead();
     }
@@ -587,6 +602,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
       finalUrl: res.url || candidate.url,
       ...(videoSize > 0 ? { videoSize } : {}),
     };
+    if (acceptUrl && !acceptUrl(facts.finalUrl)) return null;
     verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
     return { ...candidate, ...facts, format: 'mp4', verified: true };
   } catch {
@@ -597,16 +613,16 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
 
 export async function verifyCandidatesParallel(
   candidates,
-  { timeoutMs = 5500, concurrency = 8, bypassCache = false } = {},
+  { timeoutMs = 5500, concurrency = 8, bypassCache = false, allowUrl } = {},
 ) {
   if (!Array.isArray(candidates) || candidates.length === 0) return [];
   const results = new Array(candidates.length).fill(null);
   let cursor = 0;
 
   async function worker() {
-    while (cursor < candidates.length) {
+    while (cursor < candidates.length && !getRequestContext()?.signal?.aborted && remainingBudgetMs() > 0) {
       const idx = cursor++;
-      results[idx] = await verifyCandidateStream(candidates[idx], timeoutMs, { bypassCache });
+      results[idx] = await verifyCandidateStream(candidates[idx], timeoutMs, { bypassCache, allowUrl });
     }
   }
 

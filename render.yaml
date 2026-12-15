@@ -15,3 +15,9 @@ services:
         value: "1"
       - key: TMDB_API_KEY
         sync: false
+      # Keep this secret stable across deploys: it encrypts personal Stremio URLs.
+      - key: CONFIG_SECRET
+        sync: false
+      # Only the Render ingress may supply a trusted X-Forwarded-For hop.
+      - key: TRUST_PROXY_HOPS
+        value: "1"

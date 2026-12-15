@@ -37,6 +37,11 @@ export function getBaseConfig(env = process.env) {
     tmdbApiBase: String(env.TMDB_API_BASE || 'https://api.themoviedb.org/3').trim().replace(/\/+$/, ''),
     verifyStreams: envBool(env.VERIFY_STREAMS, true),
     publicUrl: normalizeOrigin(env.PUBLIC_URL, ''),
+    configSecret: String(env.CONFIG_SECRET || ''),
+    debugToken: String(env.DEBUG_TOKEN || ''),
+    requestsPerMinute: envInt(env.REQUESTS_PER_MINUTE, 60, 1),
+    maxActiveResolutions: envInt(env.MAX_ACTIVE_RESOLUTIONS, 8, 1),
+    trustProxyHops: envInt(env.TRUST_PROXY_HOPS, 0, 0),
     providerTimeoutMs: envInt(env.PROVIDER_TIMEOUT_MS, 18_000, 2000),
     streamCacheTtlMs: envInt(env.STREAM_CACHE_TTL_MS, 30 * 60 * 1000, 1000),
     // Final stream list caps (Stremio UX: avoid 40 near-duplicate entries).

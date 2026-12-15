@@ -86,6 +86,7 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   // 3. /stream/movie/tmdb:550.json verifies live HLS + MP4 and returns direct URLs (no /proxy/)
   const streamRes = await fetch(`${addonBase}/stream/movie/tmdb:550.json`);
   assert.equal(streamRes.status, 200);
+  assert.equal(streamRes.headers.get('cache-control'), 'no-store', 'signed streams must not be cached by a public proxy');
   const streamBody = await streamRes.json();
   assert.equal(streamBody.streams.length, 2);
 
