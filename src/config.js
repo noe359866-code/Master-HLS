@@ -79,9 +79,11 @@ export function getBaseConfig(env = process.env) {
     // presupuesto y el servicio puede acabar suspendido por volumen de tráfico
     // saliente. Por carga se habilitan Pelis182, SpinFlix, Cuevana3, FanPelis,
     // FlixLatam y AnimeAV1; activación no significa disponibilidad garantizada.
-    // En el sondeo del runner del 15-12-2026 solo Pelis182 y AnimeAV1 dieron
-    // streams para las muestras elegidas. CineCalidad, PelisJuanita, LaMovie,
-    // VideoApp y VideoAPI tampoco verificaron esas muestras: comparten parte
+    // En el sondeo directo del 15-12-2026 solo Pelis182 (con alias español) y
+    // AnimeAV1 dieron streams para las muestras. La ruta completa sin TMDB
+    // entregó 0: Cinemeta solo aportó el título inglés de Interstellar.
+    // CineCalidad, PelisJuanita, LaMovie, VideoApp y VideoAPI tampoco
+    // verificaron esas muestras: comparten parte
     // de la cadena de reproducción VideoApp/Vimeos y quedan apagados por defecto.
     // No se ha validado aquí la disponibilidad del despliegue Render.
     // Todos siguen disponibles activándolos con `ENABLE_*=1`.
