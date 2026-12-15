@@ -35,13 +35,15 @@ function annotate(level, message) {
 
 // Deliberately exclude the resolved URLs, provider errors, titles and headers.
 export function summarizeResolution({ meta, streams = [], diagnostics = {} }, { error = false } = {}) {
-  const found = Object.entries(diagnostics.providers || {})
-    .filter(([, provider]) => provider?.found > 0)
-    .map(([name, provider]) => `${name}:${provider.found}`);
+  const providerStates = Object.entries(diagnostics.providers || {})
+    .map(([name, provider]) => `${name}:${provider.found || 0}/${provider.timedOut ? 'timeout' : provider.ok ? 'ok' : 'error'}`);
+  const titleKind = meta?.title === 'Interstellar' ? 'inglés'
+    : meta?.title === 'Interestelar' ? 'español' : 'otro';
   return `IMDb Interstellar: metadata=${meta?.title && meta.title !== 'tt0816692' ? 'ok' : 'sin-título'} ` +
     `candidatos=${diagnostics.rawCandidates || 0} verificados=${diagnostics.verifiedCandidates || 0} ` +
     `entregados=${streams.length} timeout=${Boolean(diagnostics.timedOut)} error=${error} ` +
-    `proveedores=${found.join(',') || '-'}`;
+    `titulo=${titleKind} títulos=${meta?.titles?.length || 0} ` +
+    `proveedores=${providerStates.join(',') || '-'}`;
 }
 
 export async function main() {
@@ -84,8 +86,17 @@ export async function main() {
   });
   const endToEnd = summarizeResolution(result, { error: resolutionError });
   lines.push('', `### Resolución completa sin clave TMDB`, '', endToEnd);
-  annotate(result.streams.length ? 'notice' : 'warning', endToEnd);
   if (!result.streams.length) process.exitCode = 1;
+  let metadataComparison = '';
+  if (result.meta && !result.streams.length) {
+    // The direct fixture includes a localized title. Retry Pelis182 with the
+    // *actual* Cinemeta metadata to separate title mismatch from concurrency.
+    const withMetadata = await probe(resolvePelis182Streams, result.meta, config);
+    metadataComparison = `Pelis182 con metadatos Cinemeta: ${withMetadata.reason}, ` +
+      `${withMetadata.found} candidatos, ${withMetadata.verified} verificados`;
+    lines.push(metadataComparison);
+  }
+  annotate(result.streams.length ? 'notice' : 'warning', `${endToEnd}; ${metadataComparison}`);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
   return runs;
 }
