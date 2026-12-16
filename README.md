@@ -106,6 +106,8 @@ En Actions → **Publicar en Beamup** → Run workflow selecciona `main` y el pr
 
 El verificador espera hasta **18 intentos**, con **12 segundos por solicitud** y pausas de 5 a 20 segundos para dar tiempo al DNS, TLS y al servicio de Beamup. Imprime el origen comprobado y distingue DNS (`ENOTFOUND`/`EAI_AGAIN`), TLS/certificado, timeouts de conexión y respuestas HTTP reales (`502`/`503`/`504`, redirecciones); no sigue redirecciones ni desactiva la validación TLS. Si el push terminó bien pero sigue fallando HTTPS, revisa el diagnóstico DNS y los logs del servicio: un push exitoso no demuestra que el proxy público ya esté listo.
 
+**Importante:** **Re-run jobs** en GitHub reutiliza el SHA del run original; no toma los cambios nuevos de `main`. Para usar el workflow actualizado, abre **Run workflow** y crea una ejecución nueva desde `main`; el workflow también rechaza runs antiguos si `main` ya avanzó. Además, el [CLI oficial de Beamup](https://github.com/Stremio/stremio-beamup-cli/blob/master/bin/index.js) advierte que un push del mismo commit puede no desplegar: Git devuelve `Everything up-to-date` y Dokku no ejecuta sus hooks. El workflow detecta ese caso y crea un commit vacío **solo en el runner**, con el mismo árbol probado, para forzar el redespliegue; no lo empuja a GitHub ni modifica `main`.
+
 **Estado actual:** esta revisión no certifica un enlace público de Beamup; el sandbox no puede acceder al host ni administrar tus secretos de Actions. Usa el enlace del resumen de Actions solo después de que la verificación termine correctamente. Un sondeo de proveedores en GitHub Actions tampoco demuestra que funcionen desde Beamup o en todos los títulos.
 
 ### Alternativa opcional: despliegue desde tu equipo
