@@ -94,11 +94,19 @@ Solo para **pruebas locales**, `ALLOW_PRIVATE_NETWORK=1` permite servidores HTTP
 
 ## Despliegue en Beamup
 
-[Beamup](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/deploying/beamup.md) aloja addons Stremio mediante SSH y Git. El proyecto ya usa el `PORT` que suministra el host y escucha en `0.0.0.0`; `package.json` ofrece `npm start` para el buildpack Node de Beamup. Usa un **nombre de proyecto en minúsculas sin `docker`** (por ejemplo, `fanpelis-stremio`): según la [documentación de Beamup](https://github.com/Stremio/stremio-beamup-cli#good-to-know), los proyectos con `docker` en el nombre pueden elegir un buildpack diferente. El `Dockerfile` sigue disponible para Render u otros hosts. No habilites a ciegas todos los proveedores: la selección por defecto limita carga, pero solo Pelis182 y AnimeAV1 verificaron vídeo en las muestras del último sondeo externo.
+[Beamup](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/deploying/beamup.md) aloja addons Stremio mediante SSH y Git. El proyecto ya usa el `PORT` que suministra el host y escucha en `0.0.0.0`; `package.json` ofrece `npm start` dentro del contenedor Docker. Este repositorio **tiene un `Dockerfile` en la raíz**: usa un nombre de proyecto en minúsculas que **contenga `docker`** (por ejemplo, `fanpelis-stremio-docker`), porque Beamup documenta que ese nombre es necesario para su [excepción de despliegue con Dockerfile](https://github.com/Stremio/stremio-beamup-cli#good-to-know). Sin ese sufijo el despliegue puede fallar; Render sigue utilizando el mismo Dockerfile. No habilites a ciegas todos los proveedores: la selección por defecto limita carga, pero solo Pelis182 y AnimeAV1 verificaron vídeo en las muestras del último sondeo externo.
 
-**Requisitos para ponerlo en línea:** una clave SSH pública registrada en la cuenta GitHub que desplegará el addon, su clave privada accesible **solo** en tu máquina o en el secreto `BEAMUP_SSH_PRIVATE_KEY` de GitHub Actions y acceso al host `a.baby-beamup.club`. Nunca subas la clave privada, `CONFIG_SECRET` ni `TMDB_API_KEY` al repositorio, ni los pegues en un chat. Este repositorio no contiene todavía un `beamup.json`: deja que el cliente lo cree en el primer despliegue; añadirlo a mano antes puede impedir que configure el remoto.
+**Despliegue recomendado: GitHub Actions.** No necesitas generar ninguna clave SSH en tu equipo ni guardarla como secreto: Actions crea y revoca una clave temporal en cada ejecución. Solo debes configurar `BEAMUP_GH_TOKEN` con permiso de cuenta **Git SSH keys: Read and write** para registrarla y borrarla (no sirve `GITHUB_TOKEN`); el runner necesita acceso a `a.baby-beamup.club`. Nunca subas claves privadas, tokens, `CONFIG_SECRET` ni `TMDB_API_KEY` al repositorio ni los pegues en un chat. El workflow configura el remoto sin `beamup.json`. La alternativa local, si la eliges, usa tu propia clave y requiere `beamup init`.
 
-### Primer despliegue desde tu equipo
+### Despliegue manual desde GitHub Actions
+
+Tras fusionar [`.github/workflows/deploy-beamup.yml`](.github/workflows/deploy-beamup.yml) en `main`, configura **una sola vez** en **este repositorio** (Settings → Secrets and variables → Actions → New repository secret) `BEAMUP_GH_TOKEN`: un **PAT fine-grained de tu cuenta**, con permiso de cuenta **Git SSH keys → Read and write**. Alternativa menos restringida: PAT clásico con `admin:public_key`. Los secretos de `streamflix-web123` no se comparten automáticamente con este repositorio. **No compartas el token en el chat.**
+
+En Actions → **Publicar en Beamup** → Run workflow selecciona `main` y el proyecto `fanpelis-stremio-docker` (o un proyecto tuyo ya creado cuyo nombre contenga `docker`). El flujo manual ejecuta auditoría y pruebas, genera una clave Ed25519 **solo en el directorio temporal del runner**, registra su pública en la cuenta dueña del repositorio mediante el PAT y sincroniza Beamup mediante SSH con la clave de control publicada en `beamup-cli@1.3.2` (comprueba el estado del comando). Empuja el commit probado al remoto de Beamup, comprueba HTTPS y que el manifiesto solo publique `stream`, **revoca la clave pública y borra la privada**; solo muestra el enlace en el resumen si todo termina correctamente. Un push/PR ordinario no despliega. Si cancelas el job antes del paso de limpieza, revisa en GitHub → Settings → SSH and GPG keys si quedó una clave `beamup-ci Master-HLS run …` y elimínala manualmente; una ejecución posterior intentará revocar automáticamente las de este proyecto con más de 24 horas. El host se descubre con `ssh-keyscan` (sin huella fijada): si tu política exige verificar la huella por un canal independiente, usa un equipo con `known_hosts` ya comprobado.
+
+**Estado actual:** no se ha ejecutado ni verificado un despliegue Beamup desde esta revisión; el sandbox no puede acceder al host ni administrar tus secretos de Actions. No hay un enlace público que podamos dar por verificado todavía. Un sondeo de proveedores en GitHub Actions tampoco demuestra que funcionen desde Beamup o en todos los títulos.
+
+### Alternativa opcional: despliegue desde tu equipo
 
 1. Añade **tu propia clave SSH pública** a [GitHub → Settings → SSH and GPG keys](https://github.com/settings/keys). Instala `beamup-cli` según la [guía oficial](https://github.com/Stremio/stremio-beamup-cli) y usa tu nombre de usuario GitHub (el dueño del proyecto Beamup). No es necesario compartir claves con este agente.
 2. Desde un clon con los cambios **confirmados** de este proyecto:
@@ -106,25 +114,19 @@ Solo para **pruebas locales**, `ALLOW_PRIVATE_NETWORK=1` permite servidores HTTP
    ```bash
    npm install -g beamup-cli
    beamup config a.baby-beamup.club TU_USUARIO_GITHUB
-   beamup init fanpelis-stremio   # solo la primera vez; reutiliza tu proyecto si ya existe
+   beamup init fanpelis-stremio-docker   # solo la primera vez; reutiliza tu proyecto si ya existe
    beamup deploy
    ```
 
-   Beamup genera una dirección de la forma `https://<hash>-fanpelis-stremio.baby-beamup.club`. **No la consideres publicada solo porque el CLI la imprima:** algunas versiones informan de la dirección incluso si falló el push. Beamup despliega el **commit**, no los cambios sin confirmar, y su remoto de despliegue usa `HEAD:master` (no es `main` de GitHub).
+   Beamup genera una dirección de la forma `https://<hash>-fanpelis-stremio-docker.baby-beamup.club`. **No la consideres publicada solo porque el CLI la imprima:** algunas versiones informan de la dirección incluso si falló el push. Beamup despliega el **commit**, no los cambios sin confirmar, y su remoto de despliegue usa `HEAD:master` (no es `main` de GitHub).
 3. Comprueba la URL real que imprimió el despliegue, **sin** añadirle `/manifest.json` al argumento:
 
    ```bash
-   node scripts/check-beamup.js 'https://<hash>-fanpelis-stremio.baby-beamup.club'
+   node scripts/check-beamup.js 'https://<hash>-fanpelis-stremio-docker.baby-beamup.club'
    ```
 
    Solo si `/health`, `/manifest.json`, las imágenes y `/configure` responden por HTTPS y corresponden a esta versión, el verificador imprime el enlace público `…/manifest.json` para instalar en Stremio. Si falla, revisa `beamup logs`. Si el manifiesto señala a HTTP o a otro host, configura `PUBLIC_URL` con la dirección HTTPS real mediante `beamup secrets` y vuelve a comprobar.
 4. **No necesitas claves para Nuvio/Cinemeta**: `/health` indica `streamOnly: true`, `/manifest.json` anuncia solo `stream` y un catálogo vacío, y las rutas públicas `/catalog/*` y `/meta/*` responden 404. Una `TMDB_API_KEY` antigua, si existe, solo mejora los metadatos **internos** de streams; nunca reactiva catálogos. `CONFIG_SECRET` solo se necesita para mantener enlaces personales cifrados anteriores o para `POST /config-link` con clave propia. No lo cambies si aún se usan esos enlaces.
-
-### Despliegue manual desde GitHub Actions
-
-Tras llevar [`.github/workflows/deploy-beamup.yml`](.github/workflows/deploy-beamup.yml) a la rama predeterminada de GitHub, añade la **misma clave pública** a tu cuenta GitHub y guarda la **privada** exclusivamente como secreto de Actions `BEAMUP_SSH_PRIVATE_KEY` (Settings → Secrets and variables → Actions). En Actions → **Publicar en Beamup** → Run workflow elige la revisión que quieras publicar y el nombre del proyecto. El flujo ejecuta auditoría y pruebas, usa la [acción oficial de Stremio fijada a un commit](https://github.com/Stremio/beamup-deploy-action) para desplegar y solo muestra la URL de instalación en el resumen **después** de verificar el servicio. Es deliberadamente manual: un push o PR normal nunca publica ni reemplaza un addon. La acción oficial descubre la clave del host mediante `ssh-keyscan` (no fija su huella); si tu política exige verificar la huella por un canal independiente, usa un despliegue desde un equipo donde hayas comprobado `known_hosts` antes de conectar.
-
-**Estado de esta rama:** el alojamiento Beamup **no se ha publicado** desde este entorno: aquí no hay clave SSH disponible, la integración de GitHub no permite consultar/gestionar secretos de Actions (403) y la red del sandbox no admite conexiones al host de Beamup. No hay enlace público que podamos dar por verificado todavía. El diagnóstico anterior en GitHub Actions tampoco prueba el egreso de Beamup ni que todas las fuentes reproduzcan en él.
 
 ## Alternativa: despliegue en Render.com
 
