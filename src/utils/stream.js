@@ -431,7 +431,9 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
         ...candidate,
         ...cached.facts,
         language: resolveVerifiedLanguage(candidate.language, cached.facts.detectedLanguage),
-        format: kind,
+        // A DASH manifest may have resolved to a playable HLS/MP4 rendition.
+        // Keep that format on a cache hit instead of labeling it DASH again.
+        format: cached.facts.format || kind,
         verified: true,
       };
     }
@@ -468,6 +470,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
           const detectedLanguage = verified.detectedLanguage || dashLang;
           const facts = {
             finalUrl: verified.finalUrl || playable.url,
+            format: verified.format,
             detectedHeight: verified.detectedHeight || declaredHeight,
             ...(detectedLanguage ? { detectedLanguage } : {}),
             ...(verified.videoSize ? { videoSize: verified.videoSize, videoSizeEstimated: verified.videoSizeEstimated } : {}),

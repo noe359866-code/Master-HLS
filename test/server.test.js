@@ -109,6 +109,11 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   const badRes = await fetch(`${addonBase}/stream/movie/kitsu:999.json`);
   assert.equal(badRes.status, 200);
   assert.deepEqual(await badRes.json(), { streams: [] });
+  for (const id of ['tmdb:tv:550', 'tmdb:550:1:1', 'tmdb:550::']) {
+    const response = await fetch(`${addonBase}/stream/movie/${id}.json`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { streams: [] }, `reject the mismatched catalog ID ${id}`);
+  }
 });
 
 test('/health exposes limits, provider metrics and HTTP stats; landing shows scraper status', async (t) => {

@@ -57,7 +57,7 @@ test('LaMovie is registered and ignores related titles when extracting its playe
   t.mock.method(globalThis, 'fetch', (input, options) => {
     const url = new URL(input);
     if (url.hostname === 'api.themoviedb.org' && url.pathname === '/3/movie/98201') {
-      return Promise.resolve(Response.json({ title: 'Horizonte' }));
+      return Promise.resolve(Response.json({ id: 98201, title: 'Horizonte' }));
     }
     assert.equal(url.origin, origin);
     return realFetch(input, options);

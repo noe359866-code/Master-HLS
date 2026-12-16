@@ -466,8 +466,11 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         const providerSummary = Object.entries(result.diagnostics?.providers || {})
           .map(([name, s]) => `${name}:${s.found}${s.timedOut ? '(timeout)' : s.error ? '(err)' : ''}`)
           .join(' ');
+        const metadataStatus = result.diagnostics?.metadataError
+          ? `metadata:${result.diagnostics.metadataError}`
+          : result.diagnostics?.metadataIncomplete ? 'metadata:partial' : '';
         console.log(
-          `[stream] ${target.type}/${target.rawId} -> ${result.streams.length} streams in ${result.diagnostics?.elapsedMs}ms${result.diagnostics?.cacheHit ? ' (cache)' : ''} | ${providerSummary}`,
+          `[stream] ${target.type}/${target.rawId} -> ${result.streams.length} streams in ${result.diagnostics?.elapsedMs}ms${result.diagnostics?.cacheHit ? ' (cache)' : ''}${result.diagnostics?.cachePruned ? ' (pruned)' : ''} | ${[metadataStatus, providerSummary].filter(Boolean).join(' ')}`,
         );
       }
 

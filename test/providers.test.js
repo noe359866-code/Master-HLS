@@ -59,8 +59,23 @@ test('parseStremioId handles IMDb, TMDB, and rejects unsupported prefixes', () =
     episode: 4,
   });
 
+  assert.equal(parseStremioId('movie', 'tmdb:movie:550')?.tmdbId, '550');
+  assert.equal(parseStremioId('series', 'tmdb:tv:1396:0:1')?.episode, 1);
   assert.equal(parseStremioId('series', 'tt0903747'), null);
   assert.equal(parseStremioId('movie', 'kitsu:1234'), null);
+  // IDs supplied by another catalog must match the requested media/episode
+  // exactly. A trailing field or a partially parsed number must never play
+  // a different title or a neighboring episode.
+  for (const [type, id] of [
+    ['movie', 'tmdb:tv:550'], ['series', 'tmdb:movie:1396:1:3'],
+    ['series', 'tt0903747:1:3:4'], ['series', 'tt0903747:1:3oops'],
+    ['series', 'tt0903747:1::3'], ['series', 'tmdb:1396:1:3:4'],
+    ['series', 'tmdb:1396:1:0'], ['series', 'tt0903747:1:3.5'],
+    ['movie', 'tt0137523:'], ['movie', 'tmdb:550::'],
+    ['movie', 'tmdb:550?type=series'], ['series', 'tt0903747:1:3#wrong'],
+  ]) {
+    assert.equal(parseStremioId(type, id), null, `${type}/${id}`);
+  }
 });
 
 test('Pelis182 catalog and detail parsers handle movies and multi-season series', () => {

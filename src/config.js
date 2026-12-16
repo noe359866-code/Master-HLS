@@ -163,7 +163,6 @@ export function parseStremioId(type, rawId, { requireEpisode = true } = {}) {
   }
 
   let id = String(rawId || '').trim();
-  id = id.split('?')[0].split('#')[0];
   try {
     id = decodeURIComponent(id);
   } catch {
@@ -172,55 +171,26 @@ export function parseStremioId(type, rawId, { requireEpisode = true } = {}) {
   id = id.replace(/\.json$/i, '').trim();
   if (!id) return null;
 
-  const parts = id.split(':').map((p) => p.trim()).filter(Boolean);
-  if (parts.length === 0) return null;
+  // IDs are supplied by another addon's catalog. Never accept extra fields,
+  // a mismatched typed prefix (movie vs TV), or partly parsed episode numbers:
+  // treating them as valid could show a stream for the wrong title/episode.
+  const imdb = id.match(type === 'movie'
+    ? /^(tt\d{5,12})$/i
+    : /^(tt\d{5,12})(?::(\d{1,3}):(\d{1,4}))?$/i);
+  const tmdb = imdb ? null : id.match(type === 'movie'
+    ? /^tmdb:(?:movie:)?(\d{1,12})$/i
+    : /^tmdb:(?:(?:series|tv):)?(\d{1,12})(?::(\d{1,3}):(\d{1,4}))?$/i);
+  if (!imdb && !tmdb) return null;
 
-  let imdbId = null;
-  let tmdbId = null;
-  let season = null;
-  let episode = null;
-
-  if (/^tt\d{5,12}$/i.test(parts[0])) {
-    imdbId = parts[0].toLowerCase();
-    if (type === 'series') {
-      if (parts.length >= 3) {
-        season = Number.parseInt(parts[1], 10);
-        episode = Number.parseInt(parts[2], 10);
-      } else if (requireEpisode || parts.length > 1) {
-        return null;
-      }
-    } else if (parts.length > 1) {
-      return null;
-    }
-  } else if (/^tmdb$/i.test(parts[0])) {
-    let idx = 1;
-    if (parts[idx] && /^(movie|series|tv)$/i.test(parts[idx])) {
-      idx += 1;
-    }
-    const rawNum = parts[idx];
-    if (!rawNum || !/^\d{1,12}$/.test(rawNum)) return null;
-    tmdbId = rawNum;
-    idx += 1;
-
-    if (type === 'series') {
-      if (parts.length >= idx + 2) {
-        season = Number.parseInt(parts[idx], 10);
-        episode = Number.parseInt(parts[idx + 1], 10);
-      } else if (requireEpisode || parts.length > idx) {
-        return null;
-      }
-    } else if (parts.length > idx) {
-      return null;
-    }
-  } else {
-    return null;
-  }
-
-  if (type === 'series' && (requireEpisode || season !== null || episode !== null)) {
-    if (!Number.isInteger(season) || season < 0 || !Number.isInteger(episode) || episode < 1) {
-      return null;
-    }
-  }
+  const imdbId = imdb ? imdb[1].toLowerCase() : null;
+  const tmdbId = tmdb ? tmdb[1] : null;
+  const seasonText = imdb?.[2] ?? tmdb?.[2];
+  const episodeText = imdb?.[3] ?? tmdb?.[3];
+  if (type === 'series' && requireEpisode && seasonText === undefined) return null;
+  const season = seasonText === undefined ? null : Number(seasonText);
+  const episode = episodeText === undefined ? null : Number(episodeText);
+  if (season !== null && (!Number.isSafeInteger(season) || season < 0 ||
+      !Number.isSafeInteger(episode) || episode < 1)) return null;
 
   return {
     type,

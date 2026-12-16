@@ -258,6 +258,64 @@ test('a stream-cache miss does not reuse a still-cached positive verification of
   assert.equal(mediaHits, 2, 'verification must probe the link again on a cache miss');
 });
 
+test('stream cache separates the TMDB API origin used by an older personal key', async (t) => {
+  clearStreamCache();
+  const hits = { first: 0, second: 0, provider: 0 };
+  const tmdb = (name) => (req, res) => {
+    hits[name]++;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ id: 886, title: `Title from ${name}`, release_date: '2020-01-01' }));
+  };
+  const first = await listen(t, tmdb('first'));
+  const second = await listen(t, tmdb('second'));
+  const provider = await listen(t, (req, res) => {
+    hits.provider++;
+    res.end('<video src="https://cdn.example.com/origin-fixture.mp4"></video>');
+  });
+  const target = parseStremioId('movie', 'tmdb:886');
+  const config = videoAppOnly(provider, { tmdbApiKey: 'legacy-key', tmdbApiBase: first });
+  const a = await resolveAllStreams(target, config);
+  const b = await resolveAllStreams(target, { ...config, tmdbApiBase: second });
+  assert.equal(a.meta.title, 'Title from first');
+  assert.equal(b.meta.title, 'Title from second');
+  assert.equal(b.diagnostics.cacheHit, false);
+  assert.equal((await resolveAllStreams(target, config)).diagnostics.cacheHit, true);
+  assert.deepEqual(hits, { first: 1, second: 1, provider: 2 });
+});
+
+test('rechecking a cache hit keeps healthy streams and evicts an expired sibling', async (t) => {
+  clearStreamCache();
+  clearVerifyCache();
+  let providerHits = 0;
+  let dead = false;
+  const base = await listen(t, (req, res) => {
+    if (req.url === '/e/movie/887') {
+      providerHits++;
+      return res.end(`<video src="${base}/dead.m3u8"></video><video src="${base}/good.m3u8"></video>`);
+    }
+    if (req.url === '/dead.m3u8' && dead) return res.writeHead(403).end();
+    if (req.url.endsWith('.m3u8')) {
+      return res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })
+        .end('#EXTM3U\n#EXTINF:10,\nsegment.ts\n');
+    }
+    res.writeHead(404).end();
+  });
+  const config = videoAppOnly(base, { verifyStreams: true });
+  const target = parseStremioId('movie', 'tmdb:887');
+  const first = await resolveAllStreams(target, config);
+  assert.equal(first.streams.length, 2);
+  dead = true;
+  const second = await resolveAllStreams(target, config);
+  assert.equal(second.diagnostics.cacheHit, true);
+  assert.equal(second.diagnostics.cachePruned, true);
+  assert.deepEqual(second.streams.map(({ url }) => url), [`${base}/good.m3u8`]);
+  assert.equal(providerHits, 1, 'the verified surviving URL can be returned immediately');
+  const third = await resolveAllStreams(target, config);
+  assert.equal(third.diagnostics.cacheHit, false, 'the pruned cache must re-scrape next time');
+  assert.deepEqual(third.streams.map(({ url }) => url), [`${base}/good.m3u8`]);
+  assert.equal(providerHits, 2);
+});
+
 test('MP4 download attachments and missing media types cannot masquerade as streams', async (t) => {
   clearVerifyCache();
   const base = await listen(t, (req, res) => {

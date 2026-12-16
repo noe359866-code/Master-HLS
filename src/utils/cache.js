@@ -12,7 +12,7 @@ export class TtlCache {
   get(key) {
     const entry = this.store.get(key);
     if (!entry) return undefined;
-    if (Date.now() > entry.expiresAt) {
+    if (Date.now() >= entry.expiresAt) {
       this.store.delete(key);
       return undefined;
     }
@@ -23,12 +23,16 @@ export class TtlCache {
   }
 
   set(key, value, ttlMs = this.defaultTtlMs) {
-    if (this.store.has(key)) {
-      this.store.delete(key);
-    } else if (this.store.size >= this.maxEntries) {
-      const oldestKey = this.store.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.store.delete(oldestKey);
+    if (this.store.has(key)) this.store.delete(key);
+    if (this.store.size >= this.maxEntries) {
+      // Expired entries can be more recent than healthy ones. Reclaim them
+      // first so an outage does not evict useful metadata or working links.
+      const now = Date.now();
+      for (const [oldKey, entry] of this.store) {
+        if (now >= entry.expiresAt) this.store.delete(oldKey);
+      }
+      if (this.store.size >= this.maxEntries) {
+        this.store.delete(this.store.keys().next().value);
       }
     }
     this.store.set(key, {
@@ -53,7 +57,7 @@ export class TtlCache {
   size() {
     const now = Date.now();
     for (const [k, v] of this.store.entries()) {
-      if (now > v.expiresAt) this.store.delete(k);
+      if (now >= v.expiresAt) this.store.delete(k);
     }
     return this.store.size;
   }

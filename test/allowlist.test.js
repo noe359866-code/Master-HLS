@@ -181,6 +181,9 @@ test('verification downgrades a DASH manifest to its HLS rendition', async (t) =
   assert.equal(verified.finalUrl, `${base}/a/fallback.m3u8`);
   assert.equal(verified.detectedHeight, 1080);
   assert.equal(verified.verified, true);
+  const cached = await verifyCandidateStream({ url: `${base}/manifest.mpd`, provider: 'Fixture' }, 4000);
+  assert.equal(cached.format, 'hls', 'the verification cache must keep the playable format, not stale DASH');
+  assert.equal(cached.finalUrl, `${base}/a/fallback.m3u8`);
 });
 
 test('verification keeps a DASH-only manifest but flags it', async (t) => {

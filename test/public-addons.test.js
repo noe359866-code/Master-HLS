@@ -161,6 +161,65 @@ test('Cinemeta supplies a missing episode title without replacing a localized Nu
   assert.equal(meta.episodeTitle, 'Pilot');
 });
 
+test('a legacy TMDB key falls back to Nuvio when the requested episode lookup fails', async (t) => {
+  const { base } = await fixture(t, (url) => {
+    if (url.pathname === '/tv/1396') return { data: {
+      id: 1396, name: 'Breaking Bad', external_ids: { imdb_id: SERIES.id },
+    } };
+    if (url.pathname === '/tv/1396/season/1/episode/1') return { status: 503, data: {} };
+    if (url.pathname === `/${LOCALE}/meta/series/tt0903747.json`) return { data: { meta: SERIES } };
+    if (url.pathname === '/meta/series/tt0903747.json') return { data: { meta: {
+      id: SERIES.id, type: 'series', name: 'Breaking Bad',
+      videos: [{ id: 'tt0903747:1:1', name: 'Pilot', season: 1, episode: 1 }],
+    } } };
+    return null;
+  });
+  const config = keyless(base);
+  const meta = await resolveMediaMetadata(
+    parseStremioId('series', 'tmdb:tv:1396:1:1'), 'legacy-key', base, config,
+  );
+  assert.equal(meta.episodeTitle, 'Principio del fin');
+  assert.equal(meta.imdbId, SERIES.id);
+  assert.equal(meta.metadataIncomplete, true, 'a failed legacy lookup cannot pin this result for six hours');
+});
+
+test('a movie IMDb ID cannot inherit a TV match from a legacy TMDB /find reply', async (t) => {
+  const { base } = await fixture(t, (url) => {
+    if (url.pathname === '/find/tt0123456') return { data: {
+      movie_results: [], tv_results: [{ id: 444, name: 'Wrong TV title' }],
+    } };
+    if (url.pathname === '/meta/movie/tt0123456.json') return { data: { meta: {
+      id: 'tt0123456', type: 'movie', name: 'Correct Movie', moviedb_id: 555,
+    } } };
+    return null;
+  });
+  const config = keyless(base);
+  const meta = await resolveMediaMetadata(
+    parseStremioId('movie', 'tt0123456'), 'legacy-key', base, config,
+  );
+  assert.equal(meta.title, 'Correct Movie');
+  assert.equal(meta.tmdbId, '555');
+  assert.ok(!meta.titles.includes('Wrong TV title'));
+});
+
+test('legacy TMDB detail must match the requested title ID before its metadata is used', async (t) => {
+  const { base } = await fixture(t, (url) => {
+    if (url.pathname === '/movie/712') return { data: {
+      id: 713, title: 'Wrong Movie', external_ids: { imdb_id: 'tt9999999' },
+    } };
+    if (url.pathname === `/${LOCALE}/meta/movie/tmdb%3A712.json`) return { data: { meta: {
+      id: 'tmdb:712', type: 'movie', name: 'Correct Movie',
+    } } };
+    return null;
+  });
+  const config = keyless(base);
+  const meta = await resolveMediaMetadata(parseStremioId('movie', 'tmdb:712'), 'legacy-key', base, config);
+  assert.equal(meta.title, 'Correct Movie');
+  assert.equal(meta.tmdbId, '712');
+  assert.equal(meta.imdbId, null);
+  assert.equal(meta.metadataIncomplete, true);
+});
+
 test('stream resolver combines Interestelar and Interstellar, maps TMDB and localizes the exact episode', async (t) => {
   const { base } = await fixture(t, (url) => {
     if (url.pathname === `/${LOCALE}/meta/movie/tt0816692.json` ||

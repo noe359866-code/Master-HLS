@@ -1,4 +1,4 @@
-import { formatTitleLabel, resolveMediaMetadata } from '../tmdb.js';
+import { PARTIAL_METADATA_TTL_MS, formatTitleLabel, resolveMediaMetadata } from '../tmdb.js';
 import { buildMediaHostRules, findHostRule } from '../utils/allowlist.js';
 import { TtlCache } from '../utils/cache.js';
 import { credentialFingerprint } from '../utils/cache-key.js';
@@ -282,6 +282,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     sources: credentialFingerprint(JSON.stringify(sources)),
     metadata: credentialFingerprint(JSON.stringify([
       config.nuvioBase, config.cinemetaBase, config.metadataLanguage, config.metadataRegion,
+      config.tmdbApiBase,
     ])),
     pt: config.providerTimeoutMs,
     vt: config.verifyTimeoutMs,
@@ -294,9 +295,11 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
 
   let cached = !bypassCache ? streamCache.get(cacheKey) : undefined;
   let cacheHit = Boolean(cached);
+  let cachePruned = false;
   // A cached signed link may have expired since its first check. Re-verify on
-  // every cache hit (bypassing the short verification cache), and re-scrape if
-  // any link has died. Never return a previously verified-but-now-dead URL.
+  // every cache hit (bypassing the short verification cache). Never return a
+  // previously verified-but-now-dead URL; keep independently verified healthy
+  // siblings for this response and re-scrape on the next request.
   if (cached?.candidates.length && verifyRequired) {
     const available = Math.max(0, remainingBudgetMs() - 150);
     const fresh = available > 100
@@ -312,12 +315,18 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
         throw error;
       })
       : [];
-    if (fresh.length === cached.candidates.length && fresh.every(allowedFinal)) {
-      cached = { ...cached, candidates: fresh };
+    const live = fresh.filter(allowedFinal);
+    if (live.length === cached.candidates.length) {
+      cached = { ...cached, candidates: live };
     } else {
       streamCache.delete(cacheKey);
-      cached = undefined;
-      cacheHit = false;
+      if (live.length > 0) {
+        cached = { ...cached, candidates: live, verifiedCount: live.length };
+        cachePruned = true;
+      } else {
+        cached = undefined;
+        cacheHit = false;
+      }
     }
   }
 
@@ -326,12 +335,17 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     // budgets inherit the outer deadline; they cannot extend the client time.
     const totalMs = config.providerTimeoutMs || 18_000;
     const metaMs = Math.max(1, Math.min(3500, Math.floor(totalMs * 0.20), remainingBudgetMs() - 150));
+    let metadataError = null;
     const meta = await withBudget(metaMs, () => resolveMediaMetadata(target, config.tmdbApiKey, config.tmdbApiBase, config),
       { enforce: true }).catch((error) => {
-      if (!(error instanceof BudgetExceededError)) throw error;
-      // TMDB is optional: direct-ID providers can still use the remaining
-      // budget even when metadata lookup exhausted its short allowance.
-      return { ...target, title: target.imdbId || `TMDB ${target.tmdbId || ''}`, titles: [], year: null };
+      // Metadata is optional for providers that use the supplied IMDb/TMDB ID
+      // directly. Do not fail the entire stream request (or cache an empty
+      // response) if an upstream lookup times out or returns malformed data.
+      metadataError = error instanceof BudgetExceededError ? 'timeout' : 'error';
+      return {
+        ...target, title: target.imdbId || `TMDB ${target.tmdbId || ''}`,
+        titles: [], year: null, metadataIncomplete: true,
+      };
     });
 
     const remaining = remainingBudgetMs();
@@ -424,14 +438,26 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
       providerStats,
       rawCount: rawCandidates.length,
       verifiedCount,
+      metadataError,
     };
 
     const incomplete = verificationIncomplete
       || (verifyRequired && rawCandidates.length > 0 && finalCandidates.length === 0)
       || Object.values(providerStats).some((stat) => stat.timedOut || stat.error);
     if (!incomplete && remainingBudgetMs() > 0) {
-      const ttl = finalCandidates.length > 0 ? config.streamCacheTtlMs : 2 * 60 * 1000;
-      streamCache.set(cacheKey, cached, ttl);
+      // Positive results with incomplete metadata stay usable but expire soon;
+      // a missing title/ID or provider outage must never create a long-lived
+      // empty response that hides recovery for users of another catalog.
+      const maxTtl = config.streamCacheTtlMs || 30 * 60 * 1000;
+      if (finalCandidates.length > 0) {
+        // With verification switched off there is no safe recheck on a cache
+        // hit. Limit unverified signed links to a brief window as well.
+        const ttl = meta.metadataIncomplete || !verifyRequired
+          ? Math.min(maxTtl, PARTIAL_METADATA_TTL_MS) : maxTtl;
+        streamCache.set(cacheKey, cached, ttl);
+      } else if (!meta.metadataIncomplete && Array.isArray(meta.titles) && meta.titles.length > 0) {
+        streamCache.set(cacheKey, cached, Math.min(maxTtl, PARTIAL_METADATA_TTL_MS));
+      }
     }
   }
 
@@ -445,6 +471,9 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     diagnostics: {
       elapsedMs: Date.now() - startedAt,
       cacheHit,
+      cachePruned,
+      metadataIncomplete: Boolean(cached.meta?.metadataIncomplete),
+      ...(cached.metadataError ? { metadataError: cached.metadataError } : {}),
       providers: cached.providerStats,
       rawCandidates: cached.rawCount,
       verifiedCandidates: cached.verifiedCount,

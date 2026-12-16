@@ -251,7 +251,7 @@ test('configured stream endpoint only returns direct results, even for old P2P-o
   t.mock.method(globalThis, 'fetch', (input, init) => {
     const url = new URL(input);
     if (url.hostname === 'api.themoviedb.org' && url.pathname === '/3/movie/921234') {
-      return Promise.resolve(Response.json({ title: 'Fixture', external_ids: { imdb_id: 'tt9212345' } }));
+      return Promise.resolve(Response.json({ id: 921234, title: 'Fixture', external_ids: { imdb_id: 'tt9212345' } }));
     }
     if (url.hostname !== '127.0.0.1') {
       externalRequests.push(url.host);
