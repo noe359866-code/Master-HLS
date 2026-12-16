@@ -1,15 +1,18 @@
 name: Publicar en Beamup
 
-# Manual only: deploying this branch must never happen on an ordinary push/PR.
-# Beamup's Dokku remote uses HEAD:master; it is NOT a push to GitHub main.
+# Manual only. Each run creates a temporary SSH key on the runner, registers its
+# public half on the GitHub owner's account, syncs Beamup and revokes it at the
+# end. A one-time BEAMUP_GH_TOKEN (account Git SSH keys: Read and write) is
+# required; GITHUB_TOKEN cannot manage an account's SSH keys.
+# Beamup's remote uses HEAD:master, not GitHub's main branch.
 on:
   workflow_dispatch:
     inputs:
       project_name:
-        description: 'Nombre ya registrado en Beamup (o nuevo); minúsculas, sin "docker"'
+        description: 'Nombre Beamup; debe incluir docker porque el repositorio contiene Dockerfile'
         required: true
         type: string
-        default: fanpelis-stremio
+        default: fanpelis-stremio-docker
 
 permissions:
   contents: read
@@ -20,51 +23,82 @@ concurrency:
 
 jobs:
   deploy:
+    # Secrets are never exposed to runs dispatched from an unmerged branch.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       BEAMUP_PROJECT: ${{ inputs.project_name }}
     steps:
-      - name: Comprobar configuración de despliegue
-        shell: bash
-        env:
-          BEAMUP_SSH_PRIVATE_KEY: ${{ secrets.BEAMUP_SSH_PRIVATE_KEY }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$BEAMUP_PROJECT" =~ ^[a-z][a-z0-9-]{1,48}[a-z0-9]$ || "$BEAMUP_PROJECT" == *docker* ]]; then
-            echo '::error::El nombre debe ser minúsculo, alfanumérico con guiones, sin docker; consulta el README.'
-            exit 1
-          fi
-          if [[ -z "$BEAMUP_SSH_PRIVATE_KEY" ]]; then
-            echo '::error::Falta BEAMUP_SSH_PRIVATE_KEY en los secretos de Actions; no pegues la clave privada en el código o en el chat.'
-            exit 1
-          fi
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          fetch-depth: 0  # Beamup's Dokku remote rejects shallow updates.
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm audit --audit-level=moderate
-      - run: npm test
+      - name: Validar proyecto y ejecutar pruebas antes de solicitar acceso SSH
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$BEAMUP_PROJECT" =~ ^[a-z][a-z0-9-]{1,48}[a-z0-9]$ || ( -f Dockerfile && "$BEAMUP_PROJECT" != *docker* ) ]]; then
+            echo '::error::El nombre debe ser minúsculo y contener docker (este proyecto usa Dockerfile en Beamup).'
+            exit 1
+          fi
+          npm ci
+          npm audit --audit-level=moderate
+          npm test
+
+      - name: Preparar cliente Beamup antes de generar credenciales
+        run: npm install --global beamup-cli@1.3.2 --ignore-scripts --no-audit --no-fund --silent
+
+      - name: Generar clave SSH efímera y registrar la pública en GitHub
+        env:
+          BEAMUP_GH_TOKEN: ${{ secrets.BEAMUP_GH_TOKEN }}
+        run: node scripts/beamup-ephemeral-key.js register
+
+      - name: Sincronizar las claves públicas de GitHub con Beamup
+        shell: bash
+        run: |
+          set -euo pipefail
+          for intento in 1 2 3; do
+            if timeout 60s node scripts/beamup-sync-keys.js; then exit 0; fi
+            echo "Sincronización pendiente ($intento/3); reintentando…"
+            sleep 5
+          done
+          echo '::error::Beamup no sincronizó las claves de la cuenta GitHub.'
+          exit 1
+
       - name: Desplegar el commit probado en Beamup
         id: deploy
-        # Official Stremio action v1.0.1, pinned to its immutable commit.
-        # It syncs the account's public GitHub SSH keys, then pushes to Beamup.
-        uses: Stremio/beamup-deploy-action@76fe4d33120685ad4decc61ae8480fa7dbeb0a60
-        with:
-          ssh_private_key: ${{ secrets.BEAMUP_SSH_PRIVATE_KEY }}
-          beamup_host: a.baby-beamup.club
-          username_github: ${{ github.repository_owner }}
-          project_name: ${{ inputs.project_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_dir="$RUNNER_TEMP/beamup-ephemeral"
+          test -s "$key_dir/id_ed25519"
+          # The sync step obtained this host key; reuse it for the push.
+          test -s "$key_dir/known_hosts"
+          username_hashed=$(printf '%s\n' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]' | sha256sum | cut -c1-12)
+          git remote add beamup "dokku@a.baby-beamup.club:${username_hashed}/${BEAMUP_PROJECT}"
+          # No key material in the checkout, environment outputs or action logs.
+          GIT_SSH_COMMAND="ssh -i $key_dir/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$key_dir/known_hosts -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
+            git push --force beamup HEAD:master
+          echo "username_hashed=$username_hashed" >> "$GITHUB_OUTPUT"
+
       - name: Comprobar HTTPS, salud y solo stream sin catálogos antes de anunciar el enlace
         env:
           BEAMUP_ORIGIN: https://${{ steps.deploy.outputs.username_hashed }}-${{ inputs.project_name }}.baby-beamup.club
         run: node scripts/check-beamup.js "$BEAMUP_ORIGIN"
-      - name: Publicar enlace verificado en el resumen de la acción
+
+      - name: Revocar la clave SSH y borrar la privada del runner
+        if: always()
+        env:
+          BEAMUP_GH_TOKEN: ${{ secrets.BEAMUP_GH_TOKEN }}
+        run: node scripts/beamup-ephemeral-key.js revoke
+
+      - name: Publicar enlace solo después de verificar y revocar la clave
+        if: success()
         env:
           BEAMUP_ORIGIN: https://${{ steps.deploy.outputs.username_hashed }}-${{ inputs.project_name }}.baby-beamup.club
         shell: bash

@@ -5,7 +5,7 @@ import { getBaseConfig } from '../src/config.js';
 import { createApp } from '../src/server.js';
 import { checkBeamup, normalizeBeamupOrigin } from '../scripts/check-beamup.js';
 
-const origin = 'https://a1b2c3d4e5f6-fanpelis-stremio.baby-beamup.club';
+const origin = 'https://a1b2c3d4e5f6-fanpelis-stremio-docker.baby-beamup.club';
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const manifest = {
   id: 'com.fanpelis.stremio', version: VERSION, resources: ['stream'], catalogs: [],
@@ -18,7 +18,7 @@ test('Beamup accepts only a public HTTPS deployment origin, not install links or
   assert.equal(normalizeBeamupOrigin(`${origin}/`), origin);
   for (const value of [
     '', origin.replace('https:', 'http:'), 'https://localhost', 'https://127.0.0.1',
-    'https://a1b2c3d4e5f6-fanpelis-stremio.baby-beamup.club.evil.test',
+    'https://a1b2c3d4e5f6-fanpelis-stremio-docker.baby-beamup.club.evil.test',
     origin.replace('https://', 'https://user:secret@'), `${origin}:8443`,
     `${origin}/manifest.json`, `${origin}/?cfg=token`, `${origin}/#secret`,
   ]) {
