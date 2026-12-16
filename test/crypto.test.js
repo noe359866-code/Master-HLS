@@ -73,7 +73,7 @@ test('evaluateJsConcatSubstrings resolves Streamtape botlink expressions', () =>
   assert.equal(evaluateJsConcatSubstrings(expr), '//streamtape.com/get_video?id=123');
 });
 
-test('resolveEmbed69Html solves PoW + AES-CBC, LINK_CHALLENGE, dot-base64 and .ODDIV links', () => {
+test('resolveEmbed69Html solves PoW + AES-CBC, LINK_CHALLENGE, dot-base64 and .ODDIV links', async () => {
   const challenge = 'testchal';
   const salt = 'testsalt';
   const aesKey = solvePow(challenge, 2, salt);
@@ -109,7 +109,7 @@ test('resolveEmbed69Html solves PoW + AES-CBC, LINK_CHALLENGE, dot-base64 and .O
     </script>
   `;
 
-  const servers = resolveEmbed69Html(html);
+  const servers = await resolveEmbed69Html(html);
   assert.equal(servers.length, 2);
   assert.equal(servers[0].url, 'https://morencius.com/embed/abc123');
   assert.equal(servers[0].language, 'LAT');

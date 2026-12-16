@@ -1,3 +1,4 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import {
   CLIENT_APP_IDS,
   TIMEOUT_MAX_MS,
@@ -5,7 +6,6 @@ import {
   getClientApp,
   verifyBudgetFor,
 } from './clientapps.js';
-import { getCatalogKeys } from './catalog.js';
 import { MEDIA_HOST_RULES } from './utils/allowlist.js';
 
 /**
@@ -26,45 +26,59 @@ export function getMediaAllowlist(providerIds = []) {
 export const CONFIG_LANGS = ['es-MX', 'es-ES', 'en-US', 'pt-BR', 'fr-FR', 'de-DE', 'it-IT'];
 export const CONFIG_REGIONS = ['US', 'MX', 'ES', 'AR', 'CO', 'CL', 'PE', 'BR', 'GB', 'CA', 'DE', 'FR', 'IT'];
 
-/** Encode a user config object into a URL-safe path segment. */
+// Legacy, readable segments remain valid so existing Stremio installations do
+// not break. The installer now uses encrypted segments whenever a key is set.
 export function encodeUserConfig(obj) {
   return Buffer.from(JSON.stringify(obj || {}), 'utf8').toString('base64url');
 }
 
-/**
- * Decode + validate a user config segment. Returns a sanitized object or null.
- * The TMDB key travels in the URL (base64, not encrypted) — it is the user's own
- * key, exactly like other configurable Stremio addons.
- */
-export function parseUserConfig(raw) {
+const TOKEN_PREFIX = 'v2_';
+const TOKEN_AAD = Buffer.from('fanpelis-user-config-v2');
+
+export function encryptUserConfig(obj, secret) {
+  if (typeof secret !== 'string' || secret.length < 32) {
+    throw new Error('CONFIG_SECRET must contain at least 32 characters');
+  }
+  const key = createHash('sha256').update(secret).digest();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(TOKEN_AAD);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(obj), 'utf8'), cipher.final()]);
+  return TOKEN_PREFIX + Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
+}
+
+/** Decode and validate either an encrypted segment or an old installation URL. */
+export function parseUserConfig(raw, secret = '') {
   if (!raw || typeof raw !== 'string' || raw.length > 4000) return null;
   let obj;
   try {
-    obj = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (raw.startsWith(TOKEN_PREFIX)) {
+      if (!secret || secret.length < 32) return null;
+      const payload = Buffer.from(raw.slice(TOKEN_PREFIX.length), 'base64url');
+      if (payload.length < 30) return null;
+      const decipher = createDecipheriv('aes-256-gcm', createHash('sha256').update(secret).digest(), payload.subarray(0, 12));
+      decipher.setAAD(TOKEN_AAD);
+      decipher.setAuthTag(payload.subarray(12, 28));
+      obj = JSON.parse(Buffer.concat([decipher.update(payload.subarray(28)), decipher.final()]).toString('utf8'));
+    } else {
+      obj = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    }
   } catch {
     return null;
   }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
 
   const out = {};
-  // Accept both TMDB credentials: the v3 API key (32 hex chars) AND the v4 Read
-  // Access Token (a JWT that typically runs ~250-350 chars). The old 200-char cap
-  // silently dropped v4 tokens — the credential TMDB recommends — so catalogs came
-  // back empty for anyone pasting their Read Access Token. 1000 is comfortably above
-  // any real TMDB token while still bounded by the 4000-char segment limit below.
+  // Legacy personal TMDB credentials remain valid for stream metadata lookups,
+  // but never enable catalog/meta resources. Accept v3 keys and longer v4 Read
+  // Access Tokens, bounded by the 4000-character config segment limit.
   if (typeof obj.tmdb === 'string' && obj.tmdb.trim() && obj.tmdb.trim().length <= 1000) {
     out.tmdb = obj.tmdb.trim();
   }
   if (CONFIG_LANGS.includes(obj.lang)) out.lang = obj.lang;
   if (CONFIG_REGIONS.includes(obj.region)) out.region = obj.region;
-  if (Array.isArray(obj.types)) {
-    const t = [...new Set(obj.types.filter((x) => x === 'movie' || x === 'series'))];
-    if (t.length) out.types = t;
-  }
-  if (Array.isArray(obj.cats)) {
-    const valid = new Set(getCatalogKeys());
-    out.cats = [...new Set(obj.cats.filter((x) => valid.has(x)))];
-  }
+  // Ignore the old `types` and `cats` fields: installed URLs stay usable for
+  // streams, but those preferences can no longer expose Stremio shelves/fiches.
   // Extra media hosts for the playback allowlist (kept short and validated: a
   // hostname plus optional roles). Anything else is ignored, never trusted.
   if (typeof obj.hosts === 'string' && obj.hosts.trim() && obj.hosts.length <= 500) {
@@ -102,10 +116,8 @@ export function mergeConfig(base, user) {
   return {
     ...base,
     tmdbApiKey: user.tmdb || base.tmdbApiKey,
-    catalogLanguage: user.lang || base.catalogLanguage,
-    catalogRegion: user.region || base.catalogRegion,
-    catalogTypes: user.types || ['movie', 'series'],
-    catalogKeys: Array.isArray(user.cats) ? user.cats : null,
+    metadataLanguage: user.lang || base.metadataLanguage,
+    metadataRegion: user.region || base.metadataRegion,
     maxStreams: Math.min(user.maxStreams ?? Infinity, base.maxStreams ?? 15),
     maxStreamsPerProvider: Math.min(user.maxStreamsPerProvider ?? Infinity, base.maxStreamsPerProvider ?? 5),
     // Verification shrinks with the budget so the whole response still fits in

@@ -57,6 +57,134 @@ test('Vimeos extractor no longer throws and attaches subtitles (regression)', as
   assert.equal(streams[0].subtitles[0].url, 'https://cdn.vimeos.net/x/es.srt');
 });
 
+test('Vimeos submits its single-use playback form with the GET cookie before extracting HLS', async (t) => {
+  let base = '';
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    const body = [];
+    for await (const chunk of req) body.push(chunk);
+    requests.push({ method: req.method, url: req.url, headers: req.headers, body: Buffer.concat(body).toString() });
+    res.setHeader('Content-Type', 'text/html');
+    if (req.method === 'GET' && req.url === '/embed-abc.html?cf=fixture') {
+      res.setHeader('Set-Cookie', 'pg_session=fixture-cookie; Path=/; HttpOnly');
+      return res.end(`<html><h1>Loading video</h1>
+        <form id="playback" method="post" action="/embed-abc.html?cf=fixture">
+          <input value="playback" name="op" type="hidden">
+          <input name="file_code" value="abc" type="hidden">
+          <input type="hidden" value="challenge token" name="pg_challenge">
+          <input name="pg_credential" value="credential" type="hidden">
+          <input name="pg_context" value="ctx" type="hidden">
+        </form></html>`);
+    }
+    if (req.method === 'POST' && req.url === '/embed-abc.html?cf=fixture' &&
+        req.headers.cookie === 'pg_session=fixture-cookie' &&
+        new URLSearchParams(Buffer.concat(body).toString()).get('pg_challenge') === 'challenge token') {
+      return res.end(`<script>window.VIDAPI_CF_STREAM_RESPONSE={"data":{"stream_urls":["${base}/hls2/film_,n,h,.urlset/master.m3u8?t=fixture&v=1,2"]}};</script>`);
+    }
+    res.writeHead(403).end('No stream');
+  });
+  await listen(server);
+  t.after(() => server.close());
+  base = `http://127.0.0.1:${server.address().port}`;
+
+  const streams = await extractStreamsFromEmbed(`${base}/embed-abc.html?cf=fixture`, {
+    host: 'vimeos.net', referer: 'https://videoapi.la/e/movie/550', language: 'LAT',
+  });
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, `${base}/hls2/film_,n,h,.urlset/master.m3u8?t=fixture&v=1,2`);
+  assert.equal(streams[0].format, 'hls');
+  assert.deepEqual(requests.map((r) => r.method), ['GET', 'POST']);
+  assert.equal(requests[1].headers.origin, base);
+  assert.equal(requests[1].headers.referer, 'https://videoapi.la/e/movie/550');
+  assert.equal(new URLSearchParams(requests[1].body).get('pg_context'), 'ctx');
+});
+
+test('Vimeos refuses a cross-origin playback form even if it claims to return HLS', async (t) => {
+  const offsiteRequests = [];
+  const offsite = http.createServer((req, res) => {
+    offsiteRequests.push(req.method);
+    res.end('<script>file="https://cdn.example.com/unsafe.m3u8"</script>');
+  });
+  await listen(offsite);
+  t.after(() => offsite.close());
+  const outside = `http://127.0.0.1:${offsite.address().port}`;
+  const player = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    res.end(`<form id="playback" method="post" action="${outside}/steal">
+      <input name="op" value="playback"><input name="file_code" value="abc">
+      <input name="pg_challenge" value="secret"><input name="pg_credential" value="token">
+    </form>`);
+  });
+  await listen(player);
+  t.after(() => player.close());
+  const base = `http://127.0.0.1:${player.address().port}`;
+  assert.deepEqual(await extractStreamsFromEmbed(`${base}/embed-abc.html`, { host: 'vimeos.net' }), []);
+  assert.deepEqual(offsiteRequests, []);
+});
+
+test('Vimeos never follows a POST redirect with a challenge cookie to another origin', async (t) => {
+  const offsiteRequests = [];
+  const offsite = http.createServer((req, res) => {
+    offsiteRequests.push(req.url);
+    res.end('unexpected');
+  });
+  await listen(offsite);
+  t.after(() => offsite.close());
+  const outside = `http://127.0.0.1:${offsite.address().port}`;
+  const player = http.createServer(async (req, res) => {
+    if (req.method === 'GET') {
+      res.setHeader('Set-Cookie', 'pg_session=secret; Path=/');
+      return res.end(`<form id="playback" action="/embed-abc.html" method="post">
+        <input name="op" value="playback"><input name="file_code" value="abc">
+        <input name="pg_challenge" value="challenge"><input name="pg_credential" value="credential">
+      </form>`);
+    }
+    for await (const _ of req) { /* consume form */ }
+    res.writeHead(302, { Location: `${outside}/stolen` }).end();
+  });
+  await listen(player);
+  t.after(() => player.close());
+  const base = `http://127.0.0.1:${player.address().port}`;
+  assert.deepEqual(await extractStreamsFromEmbed(`${base}/embed-abc.html`, { host: 'vimeos.net' }), []);
+  assert.deepEqual(offsiteRequests, []);
+});
+
+test('Vimeos does not replay a single-use POST on a same-origin HTTP 307', async (t) => {
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    if (req.method === 'GET') {
+      return res.end(`<form id="playback" action="/submit" method="post">
+        <input name="op" value="playback"><input name="file_code" value="abc">
+        <input name="pg_challenge" value="challenge"><input name="pg_credential" value="credential">
+      </form>`);
+    }
+    for await (const _ of req) { /* consume form */ }
+    res.writeHead(307, { Location: '/submit-again' }).end();
+  });
+  await listen(server);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  assert.deepEqual(await extractStreamsFromEmbed(`${base}/embed-abc.html`, { host: 'vimeos.net' }), []);
+  assert.deepEqual(requests, ['GET /embed-abc.html', 'POST /submit']);
+});
+
+test('Vimeos only submits a #playback form, not an unrelated POST form', async (t) => {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push(req.method);
+    res.end(`<form id="unrelated" method="post" action="/submit">
+      <input name="op" value="playback"><input name="file_code" value="abc">
+      <input name="pg_challenge" value="challenge"><input name="pg_credential" value="credential">
+    </form>`);
+  });
+  await listen(server);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  assert.deepEqual(await extractStreamsFromEmbed(`${base}/embed-abc.html`, { host: 'vimeos.net' }), []);
+  assert.deepEqual(requests, ['GET']);
+});
+
 test('Uqload and Vidguard packed players resolve through the generic extractor', async (t) => {
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });

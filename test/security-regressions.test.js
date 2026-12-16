@@ -1,0 +1,330 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import http from 'node:http';
+import test from 'node:test';
+import { getBaseConfig, parseStremioId } from '../src/config.js';
+import { resolveMediaMetadata } from '../src/tmdb.js';
+import { allowlistCandidate, clearStreamCache, resolveAllStreams } from '../src/providers/index.js';
+import { buildMediaHostRules, resetMediaHosts } from '../src/utils/allowlist.js';
+import { BudgetExceededError, getRequestContext, withBudget } from '../src/utils/context.js';
+import { isBlockedIp, assertOutboundUrl } from '../src/utils/outbound.js';
+import { solveAltchaChallengeAsync, solveAnubisChallengeAsync } from '../src/utils/crypto.js';
+import { clearVerifyCache, verifyCandidateStream } from '../src/utils/stream.js';
+import { registerFixtureHosts } from './helpers/hosts.js';
+
+async function listen(t, handler, host = '127.0.0.1') {
+  const server = http.createServer(handler);
+  await new Promise((resolve) => server.listen(0, host, resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+function videoAppOnly(base, overrides = {}) {
+  const config = { ...getBaseConfig({}), videoappBaseUrl: base, verifyStreams: false, logRequests: false, ...overrides };
+  for (const key of Object.keys(config)) {
+    if (key.startsWith('enable') && key !== 'enableVideoApp') config[key] = false;
+  }
+  config.enableVideoApp = true;
+  return config;
+}
+
+test('nested budgets inherit the deadline and can race an uncooperative task', async () => {
+  let childSignal;
+  const started = Date.now();
+  await assert.rejects(
+    withBudget(120, () => withBudget(900, () => {
+      childSignal = getRequestContext().signal;
+      return new Promise(() => {}); // deliberately ignores the signal
+    }, { enforce: true }), { enforce: true }),
+    BudgetExceededError,
+  );
+  assert.equal(childSignal.aborted, true);
+  assert.ok(Date.now() - started < 450);
+});
+
+test('Anubis proof-of-work is cancelled without blocking the HTTP event loop', async () => {
+  const started = Date.now();
+  const solving = withBudget(240, () => solveAnubisChallengeAsync('very-hard-fixture', 7));
+  await new Promise((resolve) => setTimeout(resolve, 35));
+  assert.ok(Date.now() - started < 200, 'the timer must run while the worker hashes');
+  assert.equal(await solving, null);
+  assert.ok(Date.now() - started < 700, 'cancellation must stop the worker promptly');
+});
+
+test('VOE Altcha and Anubis worker paths still produce valid solutions', async () => {
+  const salt = 'fixture-salt-';
+  const challenge = createHash('sha256').update(`${salt}2`).digest('hex');
+  const encoded = await solveAltchaChallengeAsync({ algorithm: 'SHA-256', salt, challenge, maxnumber: 10, signature: 'test-sig' });
+  assert.equal(JSON.parse(Buffer.from(encoded, 'base64').toString()).number, 2);
+  const result = await solveAnubisChallengeAsync('fixture-seed', 1);
+  assert.ok(result?.hash.startsWith('0'));
+});
+
+test('outbound URLs reject private IPs and redirect hops before a connection', () => {
+  for (const address of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '100.100.100.200', '::1', '::ffff:127.0.0.1']) {
+    assert.equal(isBlockedIp(address), true);
+    const host = address.includes(':') ? `[${address}]` : address;
+    assert.throws(() => assertOutboundUrl(`http://${host}/`, { allowPrivate: false }), /Blocked private outbound address/);
+  }
+  assert.equal(isBlockedIp('8.8.8.8'), false);
+  assert.equal(isBlockedIp('2606:4700::1111'), false);
+  assert.throws(() => assertOutboundUrl('http://localhost/private', { allowPrivate: false }));
+
+  // node --test permits local fixtures, so run this one isolated child without
+  // the fixture exception and stub fetch to see if a private hop was contacted.
+  const script = `
+    import { fetchText } from './src/utils/http.js';
+    const requested = [];
+    globalThis.fetch = async (url) => {
+      requested.push(url);
+      return new Response(null, { status: 302, headers: { Location: 'http://127.0.0.1/latest/meta-data/' } });
+    };
+    const result = await fetchText('https://public.example/start', { retries: 0 });
+    console.log(JSON.stringify({ requested, result }));
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: process.cwd(), encoding: 'utf8', timeout: 3000,
+    env: { ...process.env, NODE_TEST_CONTEXT: '', ALLOW_PRIVATE_NETWORK: '' },
+  });
+  assert.equal(child.status, 0, child.stderr);
+  const { requested, result } = JSON.parse(child.stdout.trim());
+  assert.deepEqual(requested, ['https://public.example/start']);
+  assert.match(result.error, /private outbound address/i);
+});
+
+test('strict media allowlist requires video role, not just a catalog/player host', () => {
+  const rules = buildMediaHostRules({ mediaHostAllowlist: 'catalog-only.fixture.test:catalog|player' });
+  const candidate = { url: 'https://catalog-only.fixture.test/movie.mp4' };
+  assert.equal(allowlistCandidate(candidate, { rules, strictHosts: true }).ok, false);
+  assert.equal(allowlistCandidate(candidate, { rules, strictHosts: false }).ok, true);
+});
+
+test('strict verification checks every redirect before fetching the target host', async (t) => {
+  resetMediaHosts();
+  t.after(registerFixtureHosts);
+  clearVerifyCache();
+  clearStreamCache();
+  let finalHits = 0;
+  let originHits = 0;
+  const base = await listen(t, (req, res) => {
+    if (req.url === '/e/movie/770') {
+      originHits++;
+      res.end(`<video src="${base}/redirect.mp4"></video>`);
+    } else if (req.url === '/redirect.mp4') {
+      res.writeHead(302, { Location: `http://localhost:${new URL(base).port}/final.mp4` }).end();
+    } else if (req.url === '/final.mp4') {
+      finalHits++;
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': '24000' }).end();
+    } else res.writeHead(404).end();
+  }, '::');
+  const target = parseStremioId('movie', 'tmdb:770');
+  const restricted = videoAppOnly(base, {
+    verifyStreams: true,
+    strictMediaHostAllowlist: true,
+    mediaHostAllowlist: '127.0.0.1:video,localhost:catalog|player',
+  });
+  const blocked = await resolveAllStreams(target, restricted);
+  assert.equal(blocked.diagnostics.providers.VideoApp.found, 1);
+  assert.deepEqual(blocked.streams, []);
+  assert.equal(finalHits, 0, 'must not contact a redirect target with only a player role');
+
+  const permitted = await resolveAllStreams(target, { ...restricted, mediaHostAllowlist: '127.0.0.1:video,localhost:video' });
+  assert.equal(permitted.streams.length, 1);
+  assert.match(permitted.streams[0].url, /\/final\.mp4$/);
+  assert.equal(finalHits, 1);
+  assert.equal(originHits, 2);
+});
+
+test('verification cache is separated by authorization headers, not only URL', async (t) => {
+  clearVerifyCache();
+  let hits = 0;
+  const base = await listen(t, (req, res) => {
+    hits++;
+    if (req.headers.authorization === 'Bearer user-A') {
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': '24000' }).end();
+    } else res.writeHead(403).end();
+  });
+  const a = { url: `${base}/film.mp4`, headers: { Authorization: 'Bearer user-A' } };
+  const b = { url: a.url, headers: { Authorization: 'Bearer user-B' } };
+  assert.equal((await verifyCandidateStream(a))?.verified, true);
+  assert.equal(await verifyCandidateStream(b), null);
+  assert.ok(hits >= 2);
+});
+
+test('internal metadata cache isolates optional TMDB keys and API origins', async (t) => {
+  const hits = [];
+  const serve = (origin) => (req, res) => {
+    const url = new URL(req.url, 'http://test');
+    hits.push(`${origin}:${url.searchParams.get('api_key')}:${url.pathname}`);
+    const title = `${origin}-${url.searchParams.get('api_key')}`;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ id: 881, title, release_date: '2020-01-01' }));
+  };
+  const a = await listen(t, serve('one'));
+  const b = await listen(t, serve('two'));
+  const target = parseStremioId('movie', 'tmdb:881');
+  assert.equal((await resolveMediaMetadata(target, 'user-A', a)).title, 'one-user-A');
+  assert.equal((await resolveMediaMetadata(target, 'user-B', a)).title, 'one-user-B');
+  assert.equal((await resolveMediaMetadata(target, 'user-A', b)).title, 'two-user-A');
+  const before = hits.length;
+  assert.equal((await resolveMediaMetadata(target, 'user-A', a)).title, 'one-user-A');
+  assert.equal(hits.length, before, 'same credentials and origin should reuse the metadata cache');
+  assert.equal(hits.length, 3);
+});
+
+test('stream cache isolates the TMDB key and the provider origin', async (t) => {
+  clearStreamCache();
+  let firstHits = 0;
+  let secondHits = 0;
+  const first = await listen(t, (req, res) => { firstHits++; res.end('<video src="https://cdn.example.com/first.mp4"></video>'); });
+  const second = await listen(t, (req, res) => { secondHits++; res.end('<video src="https://cdn.example.com/second.mp4"></video>'); });
+  const previousFetch = globalThis.fetch;
+  const tmdbKeys = [];
+  globalThis.fetch = (url, options) => {
+    if (!String(url).startsWith('https://api.themoviedb.org/')) return previousFetch(url, options);
+    const key = new URL(url).searchParams.get('api_key');
+    tmdbKeys.push(key);
+    return Promise.resolve(new Response(JSON.stringify({ id: 882, title: `Title ${key}`, release_date: '2020-01-01' }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  };
+  t.after(() => { globalThis.fetch = previousFetch; });
+  const target = parseStremioId('movie', 'tmdb:882');
+  const config = (base, key) => videoAppOnly(base, { tmdbApiKey: key });
+  const a = await resolveAllStreams(target, config(first, 'user-A'));
+  const b = await resolveAllStreams(target, config(first, 'user-B'));
+  const c = await resolveAllStreams(target, config(second, 'user-A'));
+  const cached = await resolveAllStreams(target, config(first, 'user-A'));
+  assert.equal(a.meta.title, 'Title user-A');
+  assert.equal(b.meta.title, 'Title user-B');
+  assert.match(c.streams[0].url, /second\.mp4/);
+  assert.equal(cached.diagnostics.cacheHit, true);
+  assert.equal(firstHits, 2);
+  assert.equal(secondHits, 1);
+  assert.deepEqual(tmdbKeys, ['user-A', 'user-B']);
+});
+
+test('signed HLS links are rechecked on a stream-cache hit; expired ones are never delivered', async (t) => {
+  clearStreamCache();
+  clearVerifyCache();
+  let providerHits = 0;
+  let mediaHits = 0;
+  const base = await listen(t, (req, res) => {
+    if (req.url === '/e/movie/883') {
+      providerHits++;
+      res.end(`<video src="${base}/signed.m3u8?token=short-lived"></video>`);
+    } else if (req.url.startsWith('/signed.m3u8')) {
+      mediaHits++;
+      if (mediaHits > 1) res.writeHead(403).end();
+      else res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })
+        .end('#EXTM3U\n#EXTINF:10,\nsegment.ts\n#EXT-X-ENDLIST\n');
+    } else res.writeHead(404).end();
+  });
+  const config = videoAppOnly(base, { verifyStreams: true });
+  const target = parseStremioId('movie', 'tmdb:883');
+  const initial = await resolveAllStreams(target, config);
+  assert.equal(initial.streams.length, 1);
+  assert.equal(initial.candidates[0].verified, true);
+  const expired = await resolveAllStreams(target, config);
+  assert.deepEqual(expired.streams, []);
+  assert.equal(expired.diagnostics.cacheHit, false);
+  assert.equal(providerHits, 2, 'should attempt to re-scrape when a signed URL dies');
+  assert.equal(mediaHits, 3, 'cache recheck and re-scrape must not reuse a stale verification');
+});
+
+test('a stream-cache miss does not reuse a still-cached positive verification of an expired URL', async (t) => {
+  clearStreamCache();
+  clearVerifyCache();
+  let alive = true;
+  let mediaHits = 0;
+  const base = await listen(t, (req, res) => {
+    if (req.url === '/e/movie/885') {
+      res.end(`<video src="${base}/signed.m3u8"></video>`);
+    } else if (req.url === '/signed.m3u8') {
+      mediaHits++;
+      if (alive) res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })
+        .end('#EXTM3U\n#EXTINF:10,\nsegment.ts\n');
+      else res.writeHead(403).end();
+    } else res.writeHead(404).end();
+  });
+  const config = videoAppOnly(base, { verifyStreams: true });
+  const target = parseStremioId('movie', 'tmdb:885');
+  assert.equal((await resolveAllStreams(target, config)).streams.length, 1);
+  alive = false;
+  const differentConfig = { ...config, maxStreams: 1 }; // different stream-cache key
+  const again = await resolveAllStreams(target, differentConfig);
+  assert.equal(again.diagnostics.cacheHit, false);
+  assert.deepEqual(again.streams, []);
+  assert.equal(mediaHits, 2, 'verification must probe the link again on a cache miss');
+});
+
+test('stream cache separates the TMDB API origin used by an older personal key', async (t) => {
+  clearStreamCache();
+  const hits = { first: 0, second: 0, provider: 0 };
+  const tmdb = (name) => (req, res) => {
+    hits[name]++;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ id: 886, title: `Title from ${name}`, release_date: '2020-01-01' }));
+  };
+  const first = await listen(t, tmdb('first'));
+  const second = await listen(t, tmdb('second'));
+  const provider = await listen(t, (req, res) => {
+    hits.provider++;
+    res.end('<video src="https://cdn.example.com/origin-fixture.mp4"></video>');
+  });
+  const target = parseStremioId('movie', 'tmdb:886');
+  const config = videoAppOnly(provider, { tmdbApiKey: 'legacy-key', tmdbApiBase: first });
+  const a = await resolveAllStreams(target, config);
+  const b = await resolveAllStreams(target, { ...config, tmdbApiBase: second });
+  assert.equal(a.meta.title, 'Title from first');
+  assert.equal(b.meta.title, 'Title from second');
+  assert.equal(b.diagnostics.cacheHit, false);
+  assert.equal((await resolveAllStreams(target, config)).diagnostics.cacheHit, true);
+  assert.deepEqual(hits, { first: 1, second: 1, provider: 2 });
+});
+
+test('rechecking a cache hit keeps healthy streams and evicts an expired sibling', async (t) => {
+  clearStreamCache();
+  clearVerifyCache();
+  let providerHits = 0;
+  let dead = false;
+  const base = await listen(t, (req, res) => {
+    if (req.url === '/e/movie/887') {
+      providerHits++;
+      return res.end(`<video src="${base}/dead.m3u8"></video><video src="${base}/good.m3u8"></video>`);
+    }
+    if (req.url === '/dead.m3u8' && dead) return res.writeHead(403).end();
+    if (req.url.endsWith('.m3u8')) {
+      return res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })
+        .end('#EXTM3U\n#EXTINF:10,\nsegment.ts\n');
+    }
+    res.writeHead(404).end();
+  });
+  const config = videoAppOnly(base, { verifyStreams: true });
+  const target = parseStremioId('movie', 'tmdb:887');
+  const first = await resolveAllStreams(target, config);
+  assert.equal(first.streams.length, 2);
+  dead = true;
+  const second = await resolveAllStreams(target, config);
+  assert.equal(second.diagnostics.cacheHit, true);
+  assert.equal(second.diagnostics.cachePruned, true);
+  assert.deepEqual(second.streams.map(({ url }) => url), [`${base}/good.m3u8`]);
+  assert.equal(providerHits, 1, 'the verified surviving URL can be returned immediately');
+  const third = await resolveAllStreams(target, config);
+  assert.equal(third.diagnostics.cacheHit, false, 'the pruned cache must re-scrape next time');
+  assert.deepEqual(third.streams.map(({ url }) => url), [`${base}/good.m3u8`]);
+  assert.equal(providerHits, 2);
+});
+
+test('MP4 download attachments and missing media types cannot masquerade as streams', async (t) => {
+  clearVerifyCache();
+  const base = await listen(t, (req, res) => {
+    if (req.url === '/download.mp4') {
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': '24000', 'Content-Disposition': 'attachment; filename="movie.mp4"' }).end();
+    } else {
+      res.writeHead(200, { 'Content-Length': '24000' }).end();
+    }
+  });
+  assert.equal(await verifyCandidateStream({ url: `${base}/download.mp4` }), null);
+  assert.equal(await verifyCandidateStream({ url: `${base}/missing-type.mp4` }), null);
+});

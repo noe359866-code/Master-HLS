@@ -1,7 +1,9 @@
-import { formatTitleLabel, resolveMediaMetadata } from '../tmdb.js';
+import { PARTIAL_METADATA_TTL_MS, formatTitleLabel, resolveMediaMetadata } from '../tmdb.js';
 import { buildMediaHostRules, findHostRule } from '../utils/allowlist.js';
 import { TtlCache } from '../utils/cache.js';
-import { runWithRequestContext, withBudget } from '../utils/context.js';
+import { credentialFingerprint } from '../utils/cache-key.js';
+import { BudgetExceededError, getRequestContext, remainingBudgetMs, runWithRequestContext, withBudget } from '../utils/context.js';
+import { assertOutboundUrl } from '../utils/outbound.js';
 import {
   classifyMediaUrl,
   detectQuality,
@@ -41,8 +43,13 @@ const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000
 export function allowlistCandidate(candidate, { rules = buildMediaHostRules(), strictHosts = true } = {}) {
   const fmt = classifyMediaUrl(candidate?.url, candidate?.format);
   if (!fmt) return { ok: false, reason: 'formato' };
+  try {
+    assertOutboundUrl(candidate.url);
+  } catch {
+    return { ok: false, reason: 'host' };
+  }
   const match = findHostRule(candidate.url, { rules });
-  if (!match && strictHosts) return { ok: false, reason: 'host' };
+  if (strictHosts && !match?.roles.includes('video')) return { ok: false, reason: 'host' };
   return {
     ok: true,
     format: fmt,
@@ -108,13 +115,27 @@ function recordProviderMetric(name, { ok, found, error, timedOut, elapsedMs }) {
  * AbortSignal fires, so pending fetches are actually cancelled instead of
  * running as zombies after the response was already sent.
  */
+function safeProviderError(error, config) {
+  let message = String(error?.message || error || 'Unknown error');
+  for (const credential of [config.tmdbApiKey, config.youplexScraperSecret, config.configSecret]) {
+    if (typeof credential === 'string' && credential.length >= 3) {
+      message = message.replaceAll(credential, '[redacted]');
+      message = message.replaceAll(encodeURIComponent(credential), '[redacted]');
+    }
+  }
+  message = message.replace(/([?&](?:api_key|token|sig|key)=)[^&\s]+/gi, '$1[redacted]')
+    .replace(/Bearer\s+[a-zA-Z0-9._~+/-]+/gi, 'Bearer [redacted]');
+  return message.slice(0, 200);
+}
+
 function runProvider(name, resolver, meta, config) {
-  const ms = config.providerTimeoutMs || 18_000;
+  const parent = getRequestContext();
+  const ms = Math.max(1, Math.min(config.providerTimeoutMs || 18_000, remainingBudgetMs()));
   const startedAt = Date.now();
 
   return new Promise((resolve) => {
     const controller = new AbortController();
-    const deadlineAt = startedAt + ms;
+    const deadlineAt = Math.min(startedAt + ms, parent?.deadlineAt ?? Infinity);
     let settled = false;
     let timer;
 
@@ -122,8 +143,9 @@ function runProvider(name, resolver, meta, config) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      parent?.signal?.removeEventListener('abort', onParentAbort);
       const elapsedMs = Date.now() - startedAt;
-      if (controller.signal.aborted || elapsedMs >= ms) {
+      if (controller.signal.aborted || parent?.signal?.aborted || elapsedMs >= ms) {
         controller.abort();
         resolve({ ok: false, streams: [], error: `Timeout (${ms}ms) in ${name}`, timedOut: true, elapsedMs });
       } else {
@@ -131,14 +153,18 @@ function runProvider(name, resolver, meta, config) {
       }
     };
 
-    timer = setTimeout(() => {
+    const onParentAbort = () => {
       controller.abort();
       finish();
-    }, ms);
+    };
+    if (parent?.signal?.aborted) return onParentAbort();
+    parent?.signal?.addEventListener('abort', onParentAbort, { once: true });
+    timer = setTimeout(onParentAbort, ms);
 
-    runWithRequestContext({ signal: controller.signal, deadlineAt }, () => resolver(meta, config))
+    Promise.resolve()
+      .then(() => runWithRequestContext({ signal: controller.signal, deadlineAt }, () => resolver(meta, config)))
       .then((streams) => finish({ ok: true, streams: Array.isArray(streams) ? streams : [] }))
-      .catch((err) => finish({ ok: false, streams: [], error: err?.message || String(err) }));
+      .catch((err) => finish({ ok: false, streams: [], error: safeProviderError(err, config) }));
   });
 }
 
@@ -211,42 +237,129 @@ const PROVIDER_RESOLVERS = [
 
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {
   const startedAt = Date.now();
+  // The entire response, including TMDB, providers, verification AND a cache
+  // recheck, has one deadline. A hanging stage cannot hold the HTTP response.
+  try {
+    return await withBudget(config.providerTimeoutMs || 18_000, () =>
+      resolveAllStreamsWithinBudget(target, config, { bypassCache, startedAt }), { enforce: true });
+  } catch (error) {
+    if (!(error instanceof BudgetExceededError)) throw error;
+    return {
+      meta: null, streams: [], candidates: [],
+      diagnostics: {
+        elapsedMs: Date.now() - startedAt,
+        cacheHit: false,
+        timedOut: true,
+        providers: {}, rawCandidates: 0, verifiedCandidates: 0, totalStreams: 0,
+      },
+    };
+  }
+}
+
+async function resolveAllStreamsWithinBudget(target, config, { bypassCache, startedAt }) {
   const enabledProviders = PROVIDER_RESOLVERS.filter(([, flag]) => config[flag]);
   const strictHosts = Boolean(config.strictMediaHostAllowlist);
+  // With strict hosts, skipping verification would let the playback client's
+  // own redirects evade the final-host policy. Strict mode always probes URLs.
+  const verifyRequired = Boolean(config.verifyStreams || strictHosts);
+  const hostRules = buildMediaHostRules(config);
+  const allowUrl = (url, candidate) => allowlistCandidate(
+    { url, format: candidate.format || candidate.declaredType },
+    { rules: hostRules, strictHosts },
+  ).ok;
+  const allowedFinal = (candidate) => allowUrl(candidate.finalUrl || candidate.url, candidate);
+  // Providers can point at different origins or use a different scraper key on
+  // the same process. Keep those results isolated without storing credentials
+  // or signed provider URLs as plaintext cache keys.
+  const sources = Object.entries(config)
+    .filter(([name]) => /(?:BaseUrl|ApiUrl)$/.test(name) || name === 'youplexScraperSecret')
+    .sort(([a], [b]) => a.localeCompare(b));
   const cacheKey = JSON.stringify({
     raw: target.rawId,
     type: target.type,
     providers: enabledProviders.map(([name]) => name),
-    tk: Boolean(config.tmdbApiKey),
-    v: Boolean(config.verifyStreams),
+    tk: credentialFingerprint(config.tmdbApiKey),
+    sources: credentialFingerprint(JSON.stringify(sources)),
+    metadata: credentialFingerprint(JSON.stringify([
+      config.nuvioBase, config.cinemetaBase, config.metadataLanguage, config.metadataRegion,
+      config.tmdbApiBase,
+    ])),
+    pt: config.providerTimeoutMs,
+    vt: config.verifyTimeoutMs,
+    v: verifyRequired,
     ms: config.maxStreams,
     msp: config.maxStreamsPerProvider,
     sh: strictHosts,
-    mha: strictHosts ? config.mediaHostAllowlist || '' : '',
+    mha: config.mediaHostAllowlist || '',
   });
 
   let cached = !bypassCache ? streamCache.get(cacheKey) : undefined;
-  const cacheHit = Boolean(cached);
+  let cacheHit = Boolean(cached);
+  let cachePruned = false;
+  // A cached signed link may have expired since its first check. Re-verify on
+  // every cache hit (bypassing the short verification cache). Never return a
+  // previously verified-but-now-dead URL; keep independently verified healthy
+  // siblings for this response and re-scrape on the next request.
+  if (cached?.candidates.length && verifyRequired) {
+    const available = Math.max(0, remainingBudgetMs() - 150);
+    const fresh = available > 100
+      ? await withBudget(available, () => verifyCandidatesParallel(
+        cached.candidates.map((candidate) => ({
+          ...candidate,
+          url: candidate.finalUrl || candidate.url,
+          format: classifyMediaUrl(candidate.finalUrl || candidate.url, candidate.format),
+        })),
+        { timeoutMs: Math.min(config.verifyTimeoutMs || 5500, available), concurrency: 8, bypassCache: true, allowUrl },
+      ), { enforce: true }).catch((error) => {
+        if (error instanceof BudgetExceededError) return [];
+        throw error;
+      })
+      : [];
+    const live = fresh.filter(allowedFinal);
+    if (live.length === cached.candidates.length) {
+      cached = { ...cached, candidates: live };
+    } else {
+      streamCache.delete(cacheKey);
+      if (live.length > 0) {
+        cached = { ...cached, candidates: live, verifiedCount: live.length };
+        cachePruned = true;
+      } else {
+        cached = undefined;
+        cacheHit = false;
+      }
+    }
+  }
 
   if (!cached) {
-    // Metadata lookup has its own budget so a slow TMDB/Cinemeta can't
-    // eat the whole request before the scrapers even start.
-    const meta = await withBudget(8000, () => resolveMediaMetadata(target, config.tmdbApiKey));
+    // Reserve most of the request for providers and verification. Nested
+    // budgets inherit the outer deadline; they cannot extend the client time.
+    const totalMs = config.providerTimeoutMs || 18_000;
+    const metaMs = Math.max(1, Math.min(3500, Math.floor(totalMs * 0.20), remainingBudgetMs() - 150));
+    let metadataError = null;
+    const meta = await withBudget(metaMs, () => resolveMediaMetadata(target, config.tmdbApiKey, config.tmdbApiBase, config),
+      { enforce: true }).catch((error) => {
+      // Metadata is optional for providers that use the supplied IMDb/TMDB ID
+      // directly. Do not fail the entire stream request (or cache an empty
+      // response) if an upstream lookup times out or returns malformed data.
+      metadataError = error instanceof BudgetExceededError ? 'timeout' : 'error';
+      return {
+        ...target, title: target.imdbId || `TMDB ${target.tmdbId || ''}`,
+        titles: [], year: null, metadataIncomplete: true,
+      };
+    });
 
-    const tasks = enabledProviders.map(([name, , resolver]) => ({
-      name,
-      promise: runProvider(name, resolver, meta, config),
-    }));
-
-    const settled = await Promise.all(tasks.map((t) => t.promise));
+    const remaining = remainingBudgetMs();
+    const verifyReserve = verifyRequired ? Math.min(4000, Math.floor(remaining * 0.25)) : 0;
+    const providerMs = Math.max(1, remaining - verifyReserve - 150);
+    const settled = await withBudget(providerMs, () => Promise.all(
+      enabledProviders.map(([name, , resolver]) => runProvider(name, resolver, meta, config)),
+    ));
     const providerStats = {};
     const rawCandidates = [];
     const seenUrls = new Set();
 
-    const hostRules = buildMediaHostRules(config);
-
     settled.forEach((res, idx) => {
-      const providerName = tasks[idx].name;
+      const providerName = enabledProviders[idx][0];
       const rejected = { host: 0, formato: 0 };
       const validOnly = res.streams.filter((s) => {
         const decision = allowlistCandidate(s, { rules: hostRules, strictHosts });
@@ -283,22 +396,35 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
 
     let finalCandidates = rawCandidates;
     let verifiedCount = null;
-    if (config.verifyStreams && rawCandidates.length > 0) {
+    let verificationIncomplete = false;
+    if (verifyRequired && rawCandidates.length > 0) {
       // Pre-trim before paying the verification cost: keep a generous working
       // set (2x the final caps) so we don't probe streams we'd discard anyway.
       const working = limitCandidates(sortCandidates(rawCandidates), {
         maxTotal: (config.maxStreams ?? 15) * 2,
         maxPerProvider: (config.maxStreamsPerProvider ?? 5) + 2,
       });
-      const verifyTimeout = config.verifyTimeoutMs || 5500;
-      finalCandidates = await withBudget(verifyTimeout * 2 + 4000, () =>
-        verifyCandidatesParallel(working, {
-          timeoutMs: verifyTimeout,
+      const available = Math.max(0, remainingBudgetMs() - 100);
+      finalCandidates = available > 100
+        ? await withBudget(available, () => verifyCandidatesParallel(working, {
+          timeoutMs: Math.min(config.verifyTimeoutMs || 5500, available),
           concurrency: 8,
-          bypassCache,
-        }),
-      );
+          // A stream-cache MISS must not reuse a five-minute positive result
+          // from another user's config after a signed URL has expired.
+          bypassCache: true,
+          allowUrl,
+        }), { enforce: true }).catch((error) => {
+          if (error instanceof BudgetExceededError) {
+            verificationIncomplete = true;
+            return [];
+          }
+          throw error;
+        })
+        : [];
+      finalCandidates = finalCandidates.filter(allowedFinal);
       verifiedCount = finalCandidates.length;
+    } else {
+      finalCandidates = finalCandidates.filter(allowedFinal);
     }
 
     finalCandidates = limitCandidates(sortCandidates(finalCandidates), {
@@ -312,10 +438,27 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
       providerStats,
       rawCount: rawCandidates.length,
       verifiedCount,
+      metadataError,
     };
 
-    const ttl = finalCandidates.length > 0 ? config.streamCacheTtlMs : 2 * 60 * 1000;
-    streamCache.set(cacheKey, cached, ttl);
+    const incomplete = verificationIncomplete
+      || (verifyRequired && rawCandidates.length > 0 && finalCandidates.length === 0)
+      || Object.values(providerStats).some((stat) => stat.timedOut || stat.error);
+    if (!incomplete && remainingBudgetMs() > 0) {
+      // Positive results with incomplete metadata stay usable but expire soon;
+      // a missing title/ID or provider outage must never create a long-lived
+      // empty response that hides recovery for users of another catalog.
+      const maxTtl = config.streamCacheTtlMs || 30 * 60 * 1000;
+      if (finalCandidates.length > 0) {
+        // With verification switched off there is no safe recheck on a cache
+        // hit. Limit unverified signed links to a brief window as well.
+        const ttl = meta.metadataIncomplete || !verifyRequired
+          ? Math.min(maxTtl, PARTIAL_METADATA_TTL_MS) : maxTtl;
+        streamCache.set(cacheKey, cached, ttl);
+      } else if (!meta.metadataIncomplete && Array.isArray(meta.titles) && meta.titles.length > 0) {
+        streamCache.set(cacheKey, cached, Math.min(maxTtl, PARTIAL_METADATA_TTL_MS));
+      }
+    }
   }
 
   const titleLabel = formatTitleLabel(cached.meta);
@@ -328,6 +471,9 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
     diagnostics: {
       elapsedMs: Date.now() - startedAt,
       cacheHit,
+      cachePruned,
+      metadataIncomplete: Boolean(cached.meta?.metadataIncomplete),
+      ...(cached.metadataError ? { metadataError: cached.metadataError } : {}),
       providers: cached.providerStats,
       rawCandidates: cached.rawCount,
       verifiedCandidates: cached.verifiedCount,

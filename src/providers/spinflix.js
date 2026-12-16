@@ -165,7 +165,7 @@ function selectHlsCandidates(streamData, fallbackStreamUrl, blocked) {
   return [...new Set(all)];
 }
 
-export async function resolveSpinFlixStreams(media, config = {}) {
+export async function resolveSpinFlixStreams(media, config = {}, { observe } = {}) {
   const apiUrl = String(config.spinflixApiUrl || DEFAULT_API_URL).replace(/\/+$/, '');
   const timeoutMs = config.providerTimeoutMs || 15_000;
   const headers = buildApiHeaders({ Referer: 'https://spinoff.link/' });
@@ -179,14 +179,16 @@ export async function resolveSpinFlixStreams(media, config = {}) {
 
   let candidates = [];
   for (const q of queries.slice(0, 3)) {
-    const res = await fetchJson(`${apiUrl}/search?q=${encodeURIComponent(q)}&page=1`, {
+    const searchUrl = `${apiUrl}/search?q=${encodeURIComponent(q)}&page=1`;
+    const res = await fetchJson(searchUrl, {
       headers,
       timeoutMs: Math.min(timeoutMs, 7000),
       retries: 1,
     });
-    if (!res.ok || !res.data) continue;
     const items = Array.isArray(res.data?.results) ? res.data.results : res.data?.items;
-    candidates = pickSpinFlixCandidates(items, media);
+    candidates = res.ok && res.data ? pickSpinFlixCandidates(items, media) : [];
+    observe?.({ stage: 'search', format: 'json', requestedUrl: searchUrl, response: res,
+      matched: candidates.length > 0, entries: Array.isArray(items) ? items.length : null });
     if (candidates.length > 0) break;
   }
 
@@ -194,13 +196,15 @@ export async function resolveSpinFlixStreams(media, config = {}) {
 
   let targetDetail = null;
   for (const cand of candidates) {
-    const detailRes = await fetchJson(`${apiUrl}${cand.key}`, {
+    const detailUrl = `${apiUrl}${cand.key}`;
+    const detailRes = await fetchJson(detailUrl, {
       headers,
       timeoutMs: 7000,
       retries: 1,
     });
-    if (!detailRes.ok || !detailRes.data) continue;
-    if (!detailMatchesMedia(detailRes.data, cand.kind, media)) continue;
+    const matches = detailRes.ok && detailMatchesMedia(detailRes.data, cand.kind, media);
+    observe?.({ stage: 'detail', format: 'json', requestedUrl: detailUrl, response: detailRes, matched: matches });
+    if (!matches) continue;
 
     if (cand.kind === 'pelicula') {
       targetDetail = detailRes.data;
@@ -208,10 +212,10 @@ export async function resolveSpinFlixStreams(media, config = {}) {
     }
 
     if (media.season >= 1 && media.episode >= 1) {
-      const epRes = await fetchJson(
-        `${apiUrl}/${cand.kind}/${cand.slug}/${media.season}/${media.episode}`,
-        { headers, timeoutMs: 7000, retries: 1 },
-      );
+      const episodeUrl = `${apiUrl}/${cand.kind}/${cand.slug}/${media.season}/${media.episode}`;
+      const epRes = await fetchJson(episodeUrl, { headers, timeoutMs: 7000, retries: 1 });
+      observe?.({ stage: 'episode', format: 'json', requestedUrl: episodeUrl, response: epRes,
+        matched: Boolean(epRes.ok && epRes.data) });
       if (epRes.ok && epRes.data) {
         targetDetail = epRes.data;
         break;
@@ -239,34 +243,32 @@ export async function resolveSpinFlixStreams(media, config = {}) {
 
     let resolvedHere = [];
     if (link) {
-      const suRes = await fetchJson(`${apiUrl}/streamurl?url=${encodeURIComponent(link)}`, {
-        headers,
-        timeoutMs: 6000,
-        retries: 0,
-      });
-      const streamData = suRes.ok ? suRes.data : null;
-      const blocked = blockedStreamUrls(streamData);
-      const hlsList = selectHlsCandidates(streamData, streamUrl, blocked);
-      for (const u of hlsList.slice(0, 2)) {
-        const fmt = classifyMediaUrl(u);
-        if (fmt) {
-          resolvedHere.push({
-            url: u,
-            format: fmt,
-            provider: 'SpinFlix',
-            host: 'Vimeos',
-            language: lang,
-            quality,
-            headers: { Referer: 'https://vimeos.net/', Origin: 'https://vimeos.net' },
-          });
+      const blocked = new Set();
+      let hlsList = [];
+      // LaMovieBot clients use `embed_url`; some older instances accept only `url`.
+      // Try both, then the live player, before the possibly expired catalog URL.
+      for (const param of ['embed_url', 'url']) {
+        const playerUrl = `${apiUrl}/streamurl?${new URLSearchParams({ [param]: link })}`;
+        const suRes = await fetchJson(playerUrl, {
+          headers,
+          timeoutMs: Math.min(timeoutMs, 6000),
+          retries: 0,
+        });
+        const streamData = suRes.ok ? suRes.data : null;
+        for (const url of blockedStreamUrls(streamData)) blocked.add(url);
+        const candidates = selectHlsCandidates(streamData, '', blocked);
+        observe?.({ stage: 'player', format: 'json', requestedUrl: playerUrl, response: suRes,
+          entries: candidates.length, matched: candidates.length > 0 });
+        if (candidates.length > 0) {
+          hlsList = candidates;
+          break;
         }
       }
-
-      if (resolvedHere.length === 0) {
+      if (hlsList.length === 0) {
         const extracted = await extractStreamsFromEmbed(link, {
           referer: 'https://spinoff.link/',
           language: lang,
-          timeoutMs: 7000,
+          timeoutMs: Math.min(timeoutMs, 7000),
         });
         resolvedHere = extracted.filter((s) => !blocked.has(s.url)).map((s) => ({
           ...s,
@@ -274,6 +276,25 @@ export async function resolveSpinFlixStreams(media, config = {}) {
           language: s.language && s.language !== 'No identificado' ? s.language : lang,
           quality: s.quality || quality,
         }));
+      }
+
+      if (resolvedHere.length === 0) {
+        // The catalog stream_url is last: it may be a signed, expired playlist.
+        const candidates = hlsList.length ? hlsList : selectHlsCandidates(null, streamUrl, blocked);
+        for (const u of candidates.slice(0, 2)) {
+          const fmt = classifyMediaUrl(u);
+          if (fmt) {
+            resolvedHere.push({
+              url: u,
+              format: fmt,
+              provider: 'SpinFlix',
+              host: 'Vimeos',
+              language: lang,
+              quality,
+              headers: { Referer: 'https://vimeos.net/', Origin: 'https://vimeos.net' },
+            });
+          }
+        }
       }
     } else if (streamUrl) {
       const fmt = classifyMediaUrl(streamUrl);

@@ -30,13 +30,24 @@ export function normalizeOrigin(url, fallback) {
 export function getBaseConfig(env = process.env) {
   return {
     port: envInt(env.PORT, 7000, 1),
+    // TMDB remains optional for stream metadata and older personal links; it
+    // never enables a catalog or meta resource on this addon.
     tmdbApiKey: String(env.TMDB_API_KEY || '').trim(),
-    enableCatalogs: envBool(env.ENABLE_CATALOGS, true),
-    catalogLanguage: String(env.CATALOG_LANGUAGE || 'es-MX').trim(),
-    catalogRegion: String(env.CATALOG_REGION || 'US').trim().toUpperCase(),
+    // Preserve existing deployment settings as fallbacks for internal lookups.
+    metadataLanguage: String(env.METADATA_LANGUAGE || env.CATALOG_LANGUAGE || 'es-MX').trim(),
+    metadataRegion: String(env.METADATA_REGION || env.CATALOG_REGION || 'US').trim().toUpperCase(),
+    // Nuvio/Cinemeta only identify titles and IDs during stream resolution.
+    // Bases are deployment-only overrides (also used by offline HTTP fixtures).
+    nuvioBase: normalizeOrigin(env.NUVIO_BASE_URL, 'https://catalog.nuvio.tv'),
+    cinemetaBase: normalizeOrigin(env.CINEMETA_BASE_URL, 'https://v3-cinemeta.strem.io'),
     tmdbApiBase: String(env.TMDB_API_BASE || 'https://api.themoviedb.org/3').trim().replace(/\/+$/, ''),
     verifyStreams: envBool(env.VERIFY_STREAMS, true),
     publicUrl: normalizeOrigin(env.PUBLIC_URL, ''),
+    configSecret: String(env.CONFIG_SECRET || ''),
+    debugToken: String(env.DEBUG_TOKEN || ''),
+    requestsPerMinute: envInt(env.REQUESTS_PER_MINUTE, 60, 1),
+    maxActiveResolutions: envInt(env.MAX_ACTIVE_RESOLUTIONS, 8, 1),
+    trustProxyHops: envInt(env.TRUST_PROXY_HOPS, 0, 0),
     providerTimeoutMs: envInt(env.PROVIDER_TIMEOUT_MS, 18_000, 2000),
     streamCacheTtlMs: envInt(env.STREAM_CACHE_TTL_MS, 30 * 60 * 1000, 1000),
     // Final stream list caps (Stremio UX: avoid 40 near-duplicate entries).
@@ -59,8 +70,8 @@ export function getBaseConfig(env = process.env) {
     enableCuevana3: envBool(env.ENABLE_CUEVANA3, true),
     enableFanPelis: envBool(env.ENABLE_FANPELIS, true),
     enablePelisForte: envBool(env.ENABLE_PELISFORTE, Boolean(env.PELISFORTE_BASE_URL)),
-    // FlixLatam (flixlatam.com / embed69.org) resolves movies and series in LAT/CAST/SUB
-    // with Anubis PoW + AES-CBC link decryption.
+    // FlixLatam (flixlatam.com / embed69.org) attempts LAT/CAST/SUB playback
+    // with Anubis PoW + AES-CBC link decryption; live CDN availability varies.
     enableFlixLatam: envBool(env.ENABLE_FLIXLATAM, true),
     // Youplex's scraper backend (api.youplex.site) sits behind a WAF that returns 403
     // to datacenter/non-browser clients even with valid HMAC signing + browser headers
@@ -72,12 +83,16 @@ export function getBaseConfig(env = process.env) {
     // El plan gratis de Render (512 MB, 0.1 CPU, 750 h/mes compartidas) no aguanta
     // 11 scrapeos en paralelo: las peticiones se pisan, la verificación se queda sin
     // presupuesto y el servicio puede acabar suspendido por volumen de tráfico
-    // saliente. El conjunto por defecto se limita a las fuentes con más aciertos en
-    // producción (Pelis182, FlixLatam), el catálogo base (Cuevana3, FanPelis,
-    // SpinFlix) y el anime (AnimeAV1).
-    // CineCalidad, PelisJuanita, LaMovie, VideoApp y VideoAPI comparten el mismo
-    // reproductor (videoapp.mov / WP-API) y entregan 0 streams hoy, tanto en el
-    // sondeo en vivo como en el despliegue real; quedan apagados por defecto.
+    // saliente. Por carga se habilitan Pelis182, SpinFlix, Cuevana3, FanPelis,
+    // FlixLatam y AnimeAV1; activación no significa disponibilidad garantizada.
+    // En el sondeo directo del 15-12-2026 solo Pelis182 (con alias español) y
+    // AnimeAV1 dieron streams para las muestras. La ruta antigua sin TMDB
+    // entregó 0: Cinemeta solo aportó el título inglés de Interstellar.
+    // Ahora Nuvio configurado también aporta el título localizado cuando está disponible.
+    // CineCalidad, PelisJuanita, LaMovie, VideoApp y VideoAPI tampoco
+    // verificaron esas muestras: comparten parte
+    // de la cadena de reproducción VideoApp/Vimeos y quedan apagados por defecto.
+    // No se ha validado aquí la disponibilidad del despliegue Render.
     // Todos siguen disponibles activándolos con `ENABLE_*=1`.
     enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, false),
     enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, false),
@@ -95,9 +110,9 @@ export function getBaseConfig(env = process.env) {
     enableVidRift: envBool(env.ENABLE_VIDRIFT, false),
     // GanoVideo (ganovideo.com), DramaFun (dah.dramafuntv.com) and FlixHQ
     // (flixhqz.com) have no TMDB-keyed player: their only entry point is the
-    // site's own search/catalog, which this addon never lists (catalogs come from
-    // TMDB). They stay in the registry but OFF by default, so they only look up
-    // the player for a title TMDB already resolved; opt in with
+    // site's own search/catalog, which this addon never lists. Nuvio and
+    // Cinemeta identify requested titles internally. They stay OFF by default and only look up
+    // the player for a title resolved by those metadata services; opt in with
     // ENABLE_GANOVIDEO / ENABLE_DRAMAFUN / ENABLE_FLIXHQ=1.
     enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, false),
     enableDramaFun: envBool(env.ENABLE_DRAMAFUN, false),
@@ -148,7 +163,6 @@ export function parseStremioId(type, rawId, { requireEpisode = true } = {}) {
   }
 
   let id = String(rawId || '').trim();
-  id = id.split('?')[0].split('#')[0];
   try {
     id = decodeURIComponent(id);
   } catch {
@@ -157,55 +171,26 @@ export function parseStremioId(type, rawId, { requireEpisode = true } = {}) {
   id = id.replace(/\.json$/i, '').trim();
   if (!id) return null;
 
-  const parts = id.split(':').map((p) => p.trim()).filter(Boolean);
-  if (parts.length === 0) return null;
+  // IDs are supplied by another addon's catalog. Never accept extra fields,
+  // a mismatched typed prefix (movie vs TV), or partly parsed episode numbers:
+  // treating them as valid could show a stream for the wrong title/episode.
+  const imdb = id.match(type === 'movie'
+    ? /^(tt\d{5,12})$/i
+    : /^(tt\d{5,12})(?::(\d{1,3}):(\d{1,4}))?$/i);
+  const tmdb = imdb ? null : id.match(type === 'movie'
+    ? /^tmdb:(?:movie:)?(\d{1,12})$/i
+    : /^tmdb:(?:(?:series|tv):)?(\d{1,12})(?::(\d{1,3}):(\d{1,4}))?$/i);
+  if (!imdb && !tmdb) return null;
 
-  let imdbId = null;
-  let tmdbId = null;
-  let season = null;
-  let episode = null;
-
-  if (/^tt\d{5,12}$/i.test(parts[0])) {
-    imdbId = parts[0].toLowerCase();
-    if (type === 'series') {
-      if (parts.length >= 3) {
-        season = Number.parseInt(parts[1], 10);
-        episode = Number.parseInt(parts[2], 10);
-      } else if (requireEpisode || parts.length > 1) {
-        return null;
-      }
-    } else if (parts.length > 1) {
-      return null;
-    }
-  } else if (/^tmdb$/i.test(parts[0])) {
-    let idx = 1;
-    if (parts[idx] && /^(movie|series|tv)$/i.test(parts[idx])) {
-      idx += 1;
-    }
-    const rawNum = parts[idx];
-    if (!rawNum || !/^\d{1,12}$/.test(rawNum)) return null;
-    tmdbId = rawNum;
-    idx += 1;
-
-    if (type === 'series') {
-      if (parts.length >= idx + 2) {
-        season = Number.parseInt(parts[idx], 10);
-        episode = Number.parseInt(parts[idx + 1], 10);
-      } else if (requireEpisode || parts.length > idx) {
-        return null;
-      }
-    } else if (parts.length > idx) {
-      return null;
-    }
-  } else {
-    return null;
-  }
-
-  if (type === 'series' && (requireEpisode || season !== null || episode !== null)) {
-    if (!Number.isInteger(season) || season < 0 || !Number.isInteger(episode) || episode < 1) {
-      return null;
-    }
-  }
+  const imdbId = imdb ? imdb[1].toLowerCase() : null;
+  const tmdbId = tmdb ? tmdb[1] : null;
+  const seasonText = imdb?.[2] ?? tmdb?.[2];
+  const episodeText = imdb?.[3] ?? tmdb?.[3];
+  if (type === 'series' && requireEpisode && seasonText === undefined) return null;
+  const season = seasonText === undefined ? null : Number(seasonText);
+  const episode = episodeText === undefined ? null : Number(episodeText);
+  if (season !== null && (!Number.isSafeInteger(season) || season < 0 ||
+      !Number.isSafeInteger(episode) || episode < 1)) return null;
 
   return {
     type,

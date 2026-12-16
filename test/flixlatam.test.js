@@ -25,12 +25,12 @@ test('normalizeFlixLatamPlayerUrl maps legacy customid to embed69 and resolves r
   );
 });
 
-test('resolveEmbed69Html reads dataLink direct embeds and keeps the audio language', () => {
+test('resolveEmbed69Html reads dataLink direct embeds and keeps the audio language', async () => {
   const html = `<script>var dataLink = [
     {"video_language":"LAT","sortedEmbeds":[{"link":"https://morencius.com/e/abc","servername":"vidhide"}]},
     {"video_language":"ESP","sortedEmbeds":[{"link":"https://voe.sx/e/xyz","servername":"voe"}]}
   ];</script>`;
-  const servers = resolveEmbed69Html(html, 'https://embed69.org/f/tt1/');
+  const servers = await resolveEmbed69Html(html, 'https://embed69.org/f/tt1/');
   assert.equal(servers.length, 2);
   assert.equal(servers[0].url, 'https://morencius.com/e/abc');
   assert.equal(servers[0].language, 'LAT');
@@ -41,7 +41,7 @@ test('resolveEmbed69Html reads dataLink direct embeds and keeps the audio langua
   assert.equal(normalizeLanguage(servers[0].language).code, 'LAT');
 });
 
-test('resolveEmbed69Html decrypts AES-CBC links with SHA-256(LINK_CHALLENGE + LINK_SALT)', () => {
+test('resolveEmbed69Html decrypts AES-CBC links with SHA-256(LINK_CHALLENGE + LINK_SALT)', async () => {
   const challenge = 'challenge-abc';
   const salt = 'salt-xyz';
   const key = crypto.createHash('sha256').update(`${challenge}${salt}`, 'utf8').digest();
@@ -52,26 +52,26 @@ test('resolveEmbed69Html decrypts AES-CBC links with SHA-256(LINK_CHALLENGE + LI
   const html = `<script>LINK_CHALLENGE='${challenge}';LINK_SALT='${salt}';var dataLink=[
     {"video_language":"LAT","sortedEmbeds":[{"link":"${enc}","servername":"vidhide"}]}
   ];</script>`;
-  const servers = resolveEmbed69Html(html, 'https://embed69.org/f/tt2/');
+  const servers = await resolveEmbed69Html(html, 'https://embed69.org/f/tt2/');
   assert.equal(servers.length, 1);
   assert.equal(servers[0].url, target);
 });
 
-test('resolveEmbed69Html decodes dot-base64 links', () => {
+test('resolveEmbed69Html decodes dot-base64 links', async () => {
   const payload = Buffer.from(JSON.stringify({ link: 'https://voe.sx/e/dotbased' }), 'utf8').toString('base64url');
   const link = `prefix.${payload}.suffix`;
   const html = `<script>var dataLink=[
     {"video_language":"ESP","sortedEmbeds":[{"link":"${link}","servername":"voe"}]}
   ];</script>`;
-  const servers = resolveEmbed69Html(html, 'https://embed69.org/f/tt3/');
+  const servers = await resolveEmbed69Html(html, 'https://embed69.org/f/tt3/');
   assert.equal(servers.length, 1);
   assert.equal(servers[0].url, 'https://voe.sx/e/dotbased');
 });
 
-test('resolveEmbed69Html infers OD language from go_to_player onclick buttons', () => {
+test('resolveEmbed69Html infers OD language from go_to_player onclick buttons', async () => {
   const html = `<div>OD_LAT</div><a onclick="go_to_player('https://morencius.com/e/lat')" data-server="Vidhide"><span>Vidhide</span></a>
     <div>OD_SUB</div><a onclick="go_to_player('https://voe.sx/e/sub')" data-server="VOE"><span>VOE</span></a>`;
-  const servers = resolveEmbed69Html(html, 'https://embed69.org/f/tt4/');
+  const servers = await resolveEmbed69Html(html, 'https://embed69.org/f/tt4/');
   const byUrl = Object.fromEntries(servers.map((s) => [s.url, s.language]));
   assert.equal(byUrl['https://morencius.com/e/lat'], 'LAT');
   assert.equal(byUrl['https://voe.sx/e/sub'], 'SUB');

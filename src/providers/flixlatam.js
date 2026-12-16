@@ -1,6 +1,6 @@
 import * as cheerio from 'cheerio';
 import { extractMediaUrlsFromText, extractStreamsFromEmbed } from '../extractors/hosts.js';
-import { extractAnubisChallenge, resolveEmbed69Html, solveAnubisChallenge } from '../utils/crypto.js';
+import { extractAnubisChallenge, resolveEmbed69Html, solveAnubisChallengeAsync } from '../utils/crypto.js';
 import { buildTitleQueries } from '../utils/embeds.js';
 import { buildBrowserHeaders, fetchText, getOrigin, readBodyCapped, resolveUrl, withHttpResponse } from '../utils/http.js';
 
@@ -73,7 +73,7 @@ export async function fetchEmbed69Page(url, { referer = '', timeoutMs = 8500 } =
     }
 
     const started = Date.now();
-    const solved = solveAnubisChallenge(anubis.randomData, anubis.difficulty);
+    const solved = await solveAnubisChallengeAsync(anubis.randomData, anubis.difficulty);
     if (!solved) return { ok: false, status: first.status, url: first.url, text: '' };
 
     const targetUrl = new URL(first.url || url);
@@ -255,7 +255,7 @@ async function resolveFromPlayerHtml(html, pageUrl, timeoutMs, { skipUrls = new 
     }
   };
 
-  pushServers(resolveEmbed69Html(html, pageUrl));
+  pushServers(await resolveEmbed69Html(html, pageUrl));
 
   // Check player iframes (`div.pframe iframe`, Embed69, Moe, Xupalace, /vidurl/)
   if (servers.length === 0) {
@@ -272,7 +272,7 @@ async function resolveFromPlayerHtml(html, pageUrl, timeoutMs, { skipUrls = new 
         if (!sub.ok || !sub.text) return [];
 
         const subUrl = sub.url || iframeUrl;
-        const parsed = resolveEmbed69Html(sub.text, subUrl);
+        const parsed = await resolveEmbed69Html(sub.text, subUrl);
         if (parsed.length > 0) return parsed;
 
         // Case 3 (StreamFlix FlixLatamProvider): Direct child <iframe> inside intermediate player
@@ -285,7 +285,7 @@ async function resolveFromPlayerHtml(html, pageUrl, timeoutMs, { skipUrls = new 
               timeoutMs: Math.min(timeoutMs, 6500),
             });
             if (nested.ok && nested.text) {
-              childServers.push(...resolveEmbed69Html(nested.text, nested.url || childUrl));
+              childServers.push(...await resolveEmbed69Html(nested.text, nested.url || childUrl));
               continue;
             }
           }

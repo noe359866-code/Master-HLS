@@ -1,14 +1,15 @@
 import { readFileSync } from 'node:fs';
+import { timingSafeEqual } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
-import { getCatalogManifest, parseCatalogExtra, resolveCatalog, resolveTmdbMeta } from './catalog.js';
 import { getBaseConfig, parseStremioId } from './config.js';
 import { getClientAppPresets } from './clientapps.js';
 import { renderConfigurePage } from './configure.js';
-import { PLATFORM_TILES, WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
-import { getMediaAllowlist, mergeConfig, parseUserConfig } from './userconfig.js';
+import { WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
+import { encodeUserConfig, encryptUserConfig, getMediaAllowlist, mergeConfig, parseUserConfig } from './userconfig.js';
 import { getProviderMetrics, resolveAllStreams } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
+import { createResolutionGuard } from './utils/rate-limit.js';
 
 const { version: ADDON_VERSION } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const ASSETS_DIR = fileURLToPath(new URL('../public', import.meta.url));
@@ -43,15 +44,9 @@ export function buildManifest(config, baseUrl = '') {
     config.enableAnimeAV1 ? 'AnimeAV1' : null,
   ].filter(Boolean);
 
-  const catalogsEnabled = Boolean(config.enableCatalogs && config.tmdbApiKey);
-  const catalogs = catalogsEnabled ? getCatalogManifest(config) : [];
-  const types = Array.isArray(config.catalogTypes) && config.catalogTypes.length
-    ? config.catalogTypes
-    : ['movie', 'series'];
-  const resources = catalogsEnabled ? ['stream', 'catalog', 'meta'] : ['stream'];
-  const description = catalogsEnabled
-    ? 'Catálogo TMDB (plataformas, géneros, estrenos y en cines) con posters y metadatos, más streams directos HLS y MP4 en 🇲🇽 Latino, 🇪🇸 Castellano y 📝 audio original.'
-    : `Streams directos HLS (.m3u8) y MP4 en 🇲🇽 Latino, 🇪🇸 Castellano y 📝 audio original. ${activeProviders.length} fuentes integradas.`;
+  // Nuvio and Cinemeta only help resolve IMDb/TMDB IDs to titles internally.
+  // Stremio must never see a catalog or meta resource from this addon.
+  const description = `Solo streams directos HLS/MP4/DASH de proveedores independientes, sin clave TMDB obligatoria. Nuvio y Cinemeta identifican títulos internamente; ${activeProviders.length} fuentes de vídeo configuradas.`;
 
   const origin = baseUrl.replace(/\/+$/, '');
   const artwork = (filename) => `${origin}/assets/${filename}?v=${ADDON_VERSION}`;
@@ -61,10 +56,10 @@ export function buildManifest(config, baseUrl = '') {
     version: ADDON_VERSION,
     name: 'Fanpelis',
     description,
-    resources,
-    types,
+    resources: ['stream'],
+    types: ['movie', 'series'],
     idPrefixes: ['tt', 'tmdb:'],
-    catalogs,
+    catalogs: [],
     ...(origin
       ? { logo: artwork('logo-small.png'), background: artwork('hero.jpg') }
       : {}),
@@ -88,11 +83,6 @@ function renderLandingPage(req, config) {
   const baseUrl = getPublicBaseUrl(req, config);
   const manifestUrl = `${baseUrl}/manifest.json`;
   const stremioUrl = manifestUrl.replace(/^https?:\/\//i, 'stremio://');
-  const hasTmdb = Boolean(config.tmdbApiKey);
-  const tiles = PLATFORM_TILES.map(
-    (pl) => `<a class="tile ${pl.cls}" href="/configure#catalogos">${escapeHtml(pl.name)}<small>${escapeHtml(pl.sub || 'Catálogo')}</small></a>`,
-  ).join('\n        ');
-
   return `<!doctype html>
 <html lang="es">
 <head>
@@ -107,9 +97,9 @@ function renderLandingPage(req, config) {
 
   <header class="hero">
     <div class="hero-inner">
-      <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Apple TV+ · Netflix · Paramount+ · Prime Video</div>
-      <h1>Todo tu cine y series.<br>Sin barreras.</h1>
-      <p class="lead">Streams directos verificados en latino, castellano y audio original listos para Stremio sin necesitar API Key. Y si quieres aún más, activa los catálogos TMDB opcionales estilo plataforma.</p>
+      <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Solo streams · Películas · Series</div>
+      <h1>Enlaces para tu cine y series.<br>No añade catálogos.</h1>
+      <p class="lead">Instala Fanpelis junto a tus catálogos habituales de Stremio: este addon únicamente resuelve streams. Consulta Nuvio y Cinemeta internamente para identificar títulos y episodios, sin exigir tu clave TMDB. Los enlaces dependen de proveedores externos y pueden no estar disponibles o reproducirse en todas las redes.</p>
       <div class="row">
         <a class="btn btn-cinema" href="${escapeHtml(stremioUrl)}">▶ Instalar en Stremio</a>
         <a class="btn btn-primary" href="/configure">Personalizar addon</a>
@@ -118,8 +108,8 @@ function renderLandingPage(req, config) {
       </div>
       <div id="manifestBox" class="urlbox" style="margin-top: 22px;">${escapeHtml(manifestUrl)}</div>
       <div class="chips">
-        <span class="chip ${hasTmdb ? 'active' : 'active'}">${hasTmdb ? '✓ Catálogos TMDB activos' : '✓ Listo sin API Key de TMDB'}</span>
-        <span class="chip optional">${hasTmdb ? '✓ Modo completo' : '✦ TMDB 100% opcional'}</span>
+        <span class="chip active">✓ Solo recurso stream</span>
+        <span class="chip optional">✦ Sin clave TMDB obligatoria</span>
         <span class="chip">✓ HLS · MP4 directos</span>
         <span class="chip">✓ Subtítulos integrados</span>
         <span class="chip">🇲🇽 Latino · 🇪🇸 Castellano · 📝 Original</span>
@@ -128,37 +118,18 @@ function renderLandingPage(req, config) {
   </header>
 
   <div class="wrap">
-    <section>
-      <div class="section-head">
-        <div>
-          <h2>Tus plataformas, en filas</h2>
-          <p class="section-sub">Apple TV+, Netflix, Paramount+, Prime Video, Disney+, Max y Crunchyroll en un mismo lugar. Actívalas opcionalmente con TMDB.</p>
-        </div>
-        <a class="btn btn-glass" href="/configure#catalogos" style="padding: 9px 18px; font-size: 0.84rem;">Elegir catálogos →</a>
-      </div>
-      <div class="row-scroll">
-        ${tiles}
-      </div>
-    </section>
-
     <section id="calidad">
       <h2>Calidad de video, a la vista</h2>
-      <p class="section-sub">Desde 4K Ultra HD hasta SD para móvil. Cada enlace muestra resolución, tier, formato, idioma, subtítulos y peso real en celular, PC, laptop y TV.</p>
+      <p class="section-sub">Así se presentan las calidades, desde 4K hasta SD: resolución, formato, idioma y, si el proveedor los informa, subtítulos y tamaño. Son ejemplos de etiquetas, no enlaces disponibles para esos títulos.</p>
       ${renderQualityShowcase()}
-    </section>
-
-    <section id="estrenosSection" hidden>
-      <h2>Estrenos</h2>
-      <p class="section-sub">Lo último en cines y plataformas, directo de tu catálogo TMDB.</p>
-      <div class="row-scroll" id="estrenosRow"></div>
     </section>
 
     <div class="grid2">
       <div class="card feature-card">
-        <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
-        <h2>Catálogos TMDB <span class="chip optional" style="font-size:0.68rem;padding:2px 8px;margin-left:6px;vertical-align:middle;">Opcional</span></h2>
-        <p>27 catálogos opcionales con posters y fichas completas (episodios incluidos): <strong>Estrenos, En cines, Tendencia, Populares, Acción, Drama</strong> y una fila por plataforma — Apple TV+, Netflix, Paramount+, Prime Video, Disney+, Max y Crunchyroll.</p>
-        <p>No son obligatorios: sin TMDB el addon funciona al 100% con Cinemeta y los catálogos nativos de Stremio. Personalízalo en <a href="/configure">Configurar</a>.</p>
+        <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h13"/></svg></div>
+        <h2>Títulos para buscar enlaces</h2>
+        <p>Stremio envía un ID de película o episodio. Nuvio y Cinemeta ayudan internamente a asociarlo a títulos localizados, nombres originales e IDs equivalentes.</p>
+        <p>Este addon no publica sus catálogos ni fichas: solo entrega enlaces de proveedores independientes. La verificación activada por defecto comprueba cada enlace en ese momento, sin garantizar su disponibilidad posterior.</p>
       </div>
       <div class="card feature-card">
         <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="9"/></svg></div>
@@ -169,7 +140,7 @@ function renderLandingPage(req, config) {
       <div class="card feature-card">
         <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg></div>
         <h2>Streams directos, sin proxy</h2>
-        <p>HLS (<code>.m3u8</code>), MP4 y DASH verificados antes de entregarse: playlists con <code>#EXTM3U</code>, MP4 con 200/206, fuera HTML y paywalls.</p>
+        <p>Por defecto comprueba HLS (<code>.m3u8</code>), MP4 y DASH antes de entregarlos: playlists con <code>#EXTM3U</code>, MP4 con 200/206; rechaza HTML y paywalls disfrazados de vídeo.</p>
         <p>El addon nunca retransmite ni consume tu ancho de banda: Stremio reproduce la URL final directamente.</p>
       </div>
       <div class="card feature-card">
@@ -192,7 +163,7 @@ function renderLandingPage(req, config) {
     <section>
       <div class="card">
         <h2>Probar resolución de streams</h2>
-        <p>Inspecciona en vivo qué enlaces, calidades y diagnósticos devuelve <code>/debug</code> para cualquier película o episodio.</p>
+        <p>Diagnóstico de administración: <code>/debug</code> requiere el token privado <code>DEBUG_TOKEN</code>. Sin token, usa <code>/health</code> para ver las métricas.</p>
         <div class="form-grid">
           <div>
             <label class="field" for="testType">Tipo</label>
@@ -204,6 +175,10 @@ function renderLandingPage(req, config) {
           <div>
             <label class="field" for="testId">ID (IMDb tt… o tmdb:ID[:S:E])</label>
             <input id="testId" type="text" value="tt0137523" placeholder="Ej. tt0137523 o tmdb:550 o tt0903747:1:1" />
+          </div>
+          <div>
+            <label class="field" for="debugToken">Token de administración (no se guarda)</label>
+            <input id="debugToken" type="password" autocomplete="off" placeholder="DEBUG_TOKEN" />
           </div>
         </div>
         <div class="row" style="margin-top: 14px;">
@@ -272,9 +247,13 @@ function renderLandingPage(req, config) {
       const type = document.getElementById('testType').value;
       const id = encodeURIComponent(document.getElementById('testId').value.trim());
       const out = document.getElementById('probeOut');
+      const token = document.getElementById('debugToken').value;
+      if (!token) { out.textContent = 'Introduce DEBUG_TOKEN para usar el diagnóstico.'; return; }
       out.textContent = 'Resolviendo streams en los proveedores activos...';
       try {
-        const res = await fetch('/debug/' + type + '/' + id + '.json');
+        const res = await fetch('/debug/' + type + '/' + id + '.json', {
+          headers: { 'X-Debug-Token': token }, cache: 'no-store',
+        });
         const data = await res.json();
         out.textContent = JSON.stringify(data, null, 2);
         loadStatus();
@@ -282,30 +261,7 @@ function renderLandingPage(req, config) {
         out.textContent = 'Error: ' + err.message;
       }
     }
-    function escHtml(str) {
-      return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    }
-    async function loadEstrenos() {
-      // Solo datos reales del catálogo TMDB del addon: si no hay clave o no hay
-      // resultados, la fila permanece oculta (nada de contenido de relleno).
-      try {
-        const res = await fetch('/catalog/movie/mh-estrenos.json');
-        const data = await res.json();
-        const metas = (data.metas || []).filter((m) => m && m.poster).slice(0, 20);
-        if (metas.length === 0) return;
-        const row = document.getElementById('estrenosRow');
-        row.innerHTML = metas.map((m) => {
-          const tmdbId = String(m.id || '').replace(/^tmdb:/, '');
-          const href = 'https://www.themoviedb.org/movie/' + encodeURIComponent(tmdbId);
-          return '<a class="poster" href="' + href + '" target="_blank" rel="noopener">' +
-            '<img src="' + escHtml(m.poster) + '" alt="' + escHtml(m.name) + '" loading="lazy" />' +
-            '<div class="p-title">' + escHtml(m.name) + '</div></a>';
-        }).join('');
-        document.getElementById('estrenosSection').hidden = false;
-      } catch { /* sin catálogo: la fila no se muestra */ }
-    }
     loadStatus();
-    loadEstrenos();
   </script>
 </body>
 </html>`;
@@ -319,15 +275,24 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
 
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', true);
+  // Only trust forwarded client IPs behind an explicitly configured ingress.
+  // Direct deployments must not let callers evade limits via X-Forwarded-For.
+  app.set('trust proxy', baseConfig.trustProxyHops ?? 0);
+  const resolutionGuard = createResolutionGuard({
+    perMinute: baseConfig.requestsPerMinute ?? 60,
+    maxActive: baseConfig.maxActiveResolutions ?? 8,
+  });
+  const privateCache = (req, otherwise) => req.userConfig ? 'private, no-store' : otherwise;
 
   // Stremio CORS headers on all routes
   app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, User-Agent, Referer, Origin, Range, Accept, X-Requested-With',
+      'Content-Type, Authorization, User-Agent, Referer, Origin, Range, Accept, X-Requested-With, X-Debug-Token',
     );
     res.setHeader(
       'Access-Control-Expose-Headers',
@@ -350,6 +315,8 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       addon: 'Fanpelis',
       version: ADDON_VERSION,
       tmdbConfigured: Boolean(baseConfig.tmdbApiKey),
+      internalMetadataSources: baseConfig.tmdbApiKey ? ['tmdb', 'nuvio', 'cinemeta'] : ['nuvio', 'cinemeta'],
+      streamOnly: true,
       directStreamsOnly: true,
       providers: {
         pelis182: baseConfig.enablePelis182,
@@ -398,11 +365,12 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     res.json(buildManifest(baseConfig, getPublicBaseUrl(req, baseConfig)));
   });
 
-  // Per-user configuration: /configure renders the picker; every configured
-  // install gets its own /<base64url-config>/... namespace (Stremio-style).
+  // Per-user configuration: older base64url paths still work, but new links
+  // with a personal key use an authenticated, encrypted URL segment.
   function withUserConfig(handler) {
     return (req, res) => {
-      const user = parseUserConfig(req.params.cfg);
+      res.setHeader('Cache-Control', 'private, no-store');
+      const user = parseUserConfig(req.params.cfg, baseConfig.configSecret);
       if (!user) return res.status(404).json({ error: 'Invalid configuration' });
       req.userConfig = user;
       return handler(req, res);
@@ -413,21 +381,47 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
 
   function handleConfigure(req, res) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.send(
       renderConfigurePage({
         baseUrl: getPublicBaseUrl(req, baseConfig),
-        initial: req.userConfig || null,
+        // Never render a personal credential into HTML (even inside a script).
+        // Existing users can keep their installed URL or re-enter the key to
+        // generate an updated link.
+        initial: req.userConfig ? { ...req.userConfig, tmdb: undefined } : null,
         playbackDefaults: {
           maxStreams: baseConfig.maxStreams ?? 15,
           maxStreamsPerProvider: baseConfig.maxStreamsPerProvider ?? 5,
           providerTimeoutMs: baseConfig.providerTimeoutMs ?? 18_000,
         },
-        hasServerTmdb: Boolean(baseConfig.tmdbApiKey),
+        metadataDefaults: {
+          lang: baseConfig.metadataLanguage || 'es-MX',
+          region: baseConfig.metadataRegion || 'US',
+        },
         version: ADDON_VERSION,
       }),
     );
   }
+
+  app.post('/config-link', express.json({ limit: '8kb' }), (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (!req.body || Array.isArray(req.body) || typeof req.body !== 'object') {
+      return res.status(400).json({ error: 'Invalid configuration' });
+    }
+    const normalized = parseUserConfig(encodeUserConfig(req.body));
+    if (!normalized || (req.body.tmdb != null && req.body.tmdb !== ''
+      && (typeof req.body.tmdb !== 'string' || normalized.tmdb !== req.body.tmdb.trim()))) {
+      return res.status(400).json({ error: 'Invalid configuration' });
+    }
+    if (normalized.tmdb && baseConfig.configSecret?.length < 32) {
+      return res.status(503).json({ error: 'Encrypted configuration is unavailable (set CONFIG_SECRET).' });
+    }
+    const segment = normalized.tmdb
+      ? encryptUserConfig(normalized, baseConfig.configSecret)
+      : encodeUserConfig(normalized);
+    const installUrl = `${getPublicBaseUrl(req, baseConfig)}/${segment}/manifest.json`;
+    return res.json({ url: installUrl });
+  });
 
   app.get('/configure', handleConfigure);
   app.get('/:cfg/configure', withUserConfig(handleConfigure));
@@ -435,12 +429,24 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
   app.get(
     '/:cfg/manifest.json',
     withUserConfig((req, res) => {
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader('Cache-Control', 'private, no-store');
       res.json(buildManifest(configFor(req), getPublicBaseUrl(req, baseConfig)));
     }),
   );
 
+  function requireDebugToken(req, res, next) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const secret = baseConfig.debugToken;
+    const supplied = String(req.headers['x-debug-token'] || '');
+    if (!secret || !supplied || Buffer.byteLength(secret) !== Buffer.byteLength(supplied)
+      || !timingSafeEqual(Buffer.from(secret), Buffer.from(supplied))) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    return next();
+  }
+
   async function handleStream(req, res, isDebug = false) {
+    res.setHeader('Cache-Control', isDebug ? 'private, no-store' : privateCache(req, 'no-store'));
     const config = configFor(req);
     const target = parseStremioId(req.params.type, req.params.id);
 
@@ -460,8 +466,11 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         const providerSummary = Object.entries(result.diagnostics?.providers || {})
           .map(([name, s]) => `${name}:${s.found}${s.timedOut ? '(timeout)' : s.error ? '(err)' : ''}`)
           .join(' ');
+        const metadataStatus = result.diagnostics?.metadataError
+          ? `metadata:${result.diagnostics.metadataError}`
+          : result.diagnostics?.metadataIncomplete ? 'metadata:partial' : '';
         console.log(
-          `[stream] ${target.type}/${target.rawId} -> ${result.streams.length} streams in ${result.diagnostics?.elapsedMs}ms${result.diagnostics?.cacheHit ? ' (cache)' : ''} | ${providerSummary}`,
+          `[stream] ${target.type}/${target.rawId} -> ${result.streams.length} streams in ${result.diagnostics?.elapsedMs}ms${result.diagnostics?.cacheHit ? ' (cache)' : ''}${result.diagnostics?.cachePruned ? ' (pruned)' : ''} | ${[metadataStatus, providerSummary].filter(Boolean).join(' ')}`,
         );
       }
 
@@ -475,83 +484,41 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         });
       }
 
-      res.setHeader('Cache-Control', 'public, max-age=120');
+      // Verified links are short-lived and rechecked when served from the
+      // process cache; a public HTTP cache cannot perform that validation.
+      res.setHeader('Cache-Control', privateCache(req, 'no-store'));
       return res.json({ streams: result.streams });
     } catch (err) {
       if (isDebug) {
-        return res.status(500).json({ ok: false, error: err?.message || 'Internal error', streams: [] });
+        return res.status(500).json({ ok: false, error: 'Internal error', streams: [] });
       }
       return res.json({ streams: [] });
     }
   }
 
-  app.get(['/stream/:type/:id.json', '/stream/:type/:id'], (req, res) =>
+  app.get(['/stream/:type/:id.json', '/stream/:type/:id'], resolutionGuard, (req, res) =>
     handleStream(req, res, false),
   );
 
-  app.get(['/debug/:type/:id.json', '/debug/:type/:id'], (req, res) =>
+  app.get(['/debug/:type/:id.json', '/debug/:type/:id'], requireDebugToken, resolutionGuard, (req, res) =>
     handleStream(req, res, true),
   );
 
   app.get(
     ['/:cfg/stream/:type/:id.json', '/:cfg/stream/:type/:id'],
-    withUserConfig((req, res) => handleStream(req, res, false)),
+    withUserConfig((req, res) => resolutionGuard(req, res, () => handleStream(req, res, false))),
   );
 
-  async function handleCatalog(req, res) {
-    try {
-      const extra = parseCatalogExtra(req.params.extra);
-      const { metas } = await resolveCatalog(
-        { type: req.params.type, id: req.params.id, extra },
-        configFor(req),
-      );
-      res.setHeader('Cache-Control', metas.length > 0 ? 'public, max-age=1800' : 'no-store');
-      return res.json({ metas });
-    } catch {
-      res.setHeader('Cache-Control', 'no-store');
-      return res.json({ metas: [] });
-    }
-  }
-
-  app.get(
-    ['/catalog/:type/:id.json', '/catalog/:type/:id', '/catalog/:type/:id/:extra.json', '/catalog/:type/:id/:extra'],
-    handleCatalog,
-  );
-
-  app.get(
-    [
-      '/:cfg/catalog/:type/:id.json',
-      '/:cfg/catalog/:type/:id',
-      '/:cfg/catalog/:type/:id/:extra.json',
-      '/:cfg/catalog/:type/:id/:extra',
-    ],
-    withUserConfig(handleCatalog),
-  );
-
-  async function handleMeta(req, res) {
-    const target = parseStremioId(req.params.type, req.params.id, { requireEpisode: false });
-    if (!target) {
-      res.setHeader('Cache-Control', 'no-store');
-      return res.json({ meta: null });
-    }
-    try {
-      const { meta } = await resolveTmdbMeta(target, configFor(req));
-      res.setHeader('Cache-Control', meta ? 'public, max-age=21600' : 'no-store');
-      return res.json({ meta: meta || null });
-    } catch {
-      res.setHeader('Cache-Control', 'no-store');
-      return res.json({ meta: null });
-    }
-  }
-
-  app.get(['/meta/:type/:id.json', '/meta/:type/:id'], handleMeta);
-
-  app.get(
-    ['/:cfg/meta/:type/:id.json', '/:cfg/meta/:type/:id'],
-    withUserConfig(handleMeta),
-  );
-
+  app.use((error, _req, res, _next) => {
+    // express.json errors may include the POST body in their message; never
+    // reflect a personal key back in an error response or a shared cache.
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(error.status >= 400 && error.status < 500 ? error.status : 500)
+      .json({ error: 'Invalid request' });
+  });
   app.use((req, res) => {
+    // Unknown paths may contain a private configuration segment.
+    res.setHeader('Cache-Control', 'private, no-store');
     res.status(404).json({ error: 'Not found' });
   });
 
@@ -570,8 +537,8 @@ if (isMainModule) {
     );
   });
 
-  // Graceful shutdown for Render deploys/restarts: stop accepting new
-  // connections and let in-flight resolutions finish (max 10s).
+  // Graceful shutdown for Beamup/Render deploys and restarts: stop accepting
+  // new connections and let in-flight resolutions finish (max 10s).
   let shuttingDown = false;
   const shutdown = (signal) => {
     if (shuttingDown) return;

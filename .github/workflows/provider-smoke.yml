@@ -6,10 +6,15 @@ on:
     paths:
       - '.github/workflows/provider-smoke.yml'
       - 'scripts/smoke-providers.js'
+      - 'scripts/smoke-defaults.js'
+      - 'scripts/inspect-playback.js'
       - 'scripts/compare-lamovie.js'
       - 'scripts/trace-lamovie-browser.js'
       - 'scripts/trace-pelisjuanita.js'
       - 'src/config.js'
+      - 'src/public-addons.js'
+      - 'src/tmdb.js'
+      - 'src/catalog.js'
       - 'src/providers/spanish-catalogs.js'
       - 'src/providers/pelisjuanita.js'
       - 'src/providers/cuevana3.js'
@@ -17,6 +22,11 @@ on:
       - 'src/providers/videoapp.js'
       - 'src/providers/videoapi.js'
       - 'src/providers/flixlatam.js'
+      - 'src/providers/pelis182.js'
+      - 'src/providers/spinflix.js'
+      - 'src/providers/fanpelis.js'
+      - 'src/providers/animeav1.js'
+      - 'src/providers/animeflv.js'
       - 'src/extractors/hosts.js'
       - 'src/utils/crypto.js'
       - 'src/utils/embeds.js'
@@ -36,7 +46,7 @@ jobs:
   smoke:
     name: Proveedores activos sin credenciales
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v5
         with:
@@ -65,3 +75,9 @@ jobs:
       - name: Verificar otros proveedores sin credenciales
         if: success() || failure()
         run: node scripts/smoke-providers.js --general
+      - name: Diagnosticar reproductores sin exponer enlaces
+        if: success() || failure()
+        run: node scripts/inspect-playback.js
+      - name: Verificar proveedores habilitados por defecto
+        if: success() || failure()
+        run: node scripts/smoke-defaults.js

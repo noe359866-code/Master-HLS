@@ -1,8 +1,13 @@
+import { fetchCinemetaMeta, fetchNuvioMeta, nuvioTmdbId } from './public-addons.js';
 import { TtlCache } from './utils/cache.js';
+import { credentialFingerprint } from './utils/cache-key.js';
+import { remainingBudgetMs } from './utils/context.js';
 import { fetchJson } from './utils/http.js';
 
 const TMDB_API_BASE = 'https://api.themoviedb.org/3';
-const CINEMETA_BASE = 'https://v3-cinemeta.strem.io';
+// Missing/failed internal lookups must not hide a recovered localized title for
+// six hours, or freeze a partial stream result for the normal 30-minute TTL.
+export const PARTIAL_METADATA_TTL_MS = 30_000;
 
 const metaCache = new TtlCache({ maxEntries: 1000, defaultTtlMs: 6 * 60 * 60 * 1000 });
 
@@ -60,36 +65,22 @@ function extractYear(dateStr) {
   return m ? Number.parseInt(m[1], 10) : null;
 }
 
-async function fetchCinemeta(type, imdbId) {
-  if (!imdbId) return null;
-  const res = await fetchJson(`${CINEMETA_BASE}/meta/${type}/${imdbId}.json`, {
-    timeoutMs: 4000,
-    retries: 0,
-  });
-  const meta = res.ok ? res.data?.meta : null;
-  if (!meta) return null;
-
-  const year = extractYear(meta.releaseInfo || meta.year);
-  const titles = meta.name ? [String(meta.name).trim()] : [];
-  const tmdbId = meta.moviedb_id ? String(meta.moviedb_id).trim() : null;
-  return {
-    imdbId,
-    tmdbId,
-    title: meta.name || imdbId,
-    originalTitle: meta.name || imdbId,
-    titles,
-    year,
-    episodeTitle: null,
-  };
+function validTmdbId(value) {
+  return /^\d{1,12}$/.test(String(value ?? '')) && Number(value) > 0;
 }
 
 /**
- * Resolve rich metadata (imdbId, tmdbId, localized + original titles, year, episode title)
- * using TMDB API (with Cinemeta fallback if TMDB key is missing or fails).
+ * Resolve localized and original title aliases for stream providers. TMDB is
+ * optional: Nuvio (configured locale) + Cinemeta (IMDb/original title) are
+ * queried in parallel when no key is available, within the caller's budget.
  */
-export async function resolveMediaMetadata(target, tmdbApiKey = '') {
+export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase = TMDB_API_BASE, addonConfig = {}) {
   const { type, imdbId: rawImdb, tmdbId: rawTmdb, season, episode } = target;
-  const key = `${type}:${rawImdb || ''}:${rawTmdb || ''}:${season ?? ''}:${episode ?? ''}:${tmdbApiKey ? 'k' : 'nokey'}`;
+  const base = tmdbApiBase || TMDB_API_BASE;
+  const key = JSON.stringify([
+    type, rawImdb, rawTmdb, season, episode, base, credentialFingerprint(tmdbApiKey),
+    addonConfig.nuvioBase, addonConfig.cinemetaBase, addonConfig.metadataLanguage, addonConfig.metadataRegion,
+  ]);
   const cached = metaCache.get(key);
   if (cached) return cached;
 
@@ -100,6 +91,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '') {
   let titles = [];
   let year = null;
   let episodeTitle = null;
+  let metadataIncomplete = false;
 
   if (tmdbApiKey) {
     // 1. If only IMDb ID is known, map to TMDB via /find
@@ -107,14 +99,14 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '') {
       const findRes = await tmdbFetch(`/find/${imdbId}`, tmdbApiKey, {
         external_source: 'imdb_id',
         language: 'es-MX',
-      });
+      }, 5000, base);
+      if (!findRes) metadataIncomplete = true;
       if (findRes) {
-        const list =
-          type === 'movie'
-            ? [...(findRes.movie_results || []), ...(findRes.tv_results || [])]
-            : [...(findRes.tv_results || []), ...(findRes.movie_results || [])];
-        const first = list[0];
-        if (first?.id) {
+        // IMDb IDs can occasionally match another media type. Never borrow
+        // its TMDB ID for a movie/series supplied by a different catalog.
+        const list = type === 'movie' ? findRes.movie_results : findRes.tv_results;
+        const first = Array.isArray(list) ? list[0] : null;
+        if (validTmdbId(first?.id)) {
           tmdbId = String(first.id);
           title = first.title || first.name || null;
           originalTitle = first.original_title || first.original_name || null;
@@ -129,9 +121,11 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '') {
       const detail = await tmdbFetch(endpoint, tmdbApiKey, {
         language: 'es-MX',
         append_to_response: 'external_ids,translations',
-      });
-      if (detail) {
-        if (!imdbId && detail.external_ids?.imdb_id) {
+      }, 5000, base);
+      const detailMatches = validTmdbId(detail?.id) && Number(detail.id) === Number(tmdbId);
+      if (!detailMatches) metadataIncomplete = true;
+      if (detailMatches) {
+        if (!imdbId && /^tt\d{5,12}$/i.test(String(detail.external_ids?.imdb_id || ''))) {
           imdbId = String(detail.external_ids.imdb_id).toLowerCase();
         }
         title = detail.title || detail.name || title;
@@ -147,29 +141,59 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '') {
           tmdbApiKey,
           { language: 'es-MX' },
           3500,
+          base,
         );
-        if (epDetail?.name) {
+        const episodeMatches = epDetail &&
+          (epDetail.season_number == null || epDetail.season_number === season) &&
+          (epDetail.episode_number == null || epDetail.episode_number === episode);
+        if (!episodeMatches) metadataIncomplete = true;
+        if (episodeMatches && epDetail.name) {
           episodeTitle = String(epDetail.name).trim();
         }
       }
     }
   }
 
-  // 4. Cinemeta fallback if TMDB gave nothing and we have IMDb ID
-  if ((titles.length === 0 || !tmdbId) && imdbId) {
-    const cm = await fetchCinemeta(type, imdbId);
-    if (cm) {
-      tmdbId = tmdbId || cm.tmdbId;
-      title = title || cm.title;
-      originalTitle = originalTitle || cm.originalTitle;
-      if (titles.length === 0) titles = cm.titles;
-      year = year || cm.year;
+  // 4. No key, failed TMDB lookup or missing episode: Nuvio supplies the
+  // localized name and exact episode; Cinemeta supplies the original IMDb
+  // name and TMDB ID. Legacy personal keys must not block the public fallback.
+  const needsEpisode = type === 'series' && Number.isInteger(season) &&
+    Number.isInteger(episode) && !episodeTitle;
+  if (titles.length === 0 || (!tmdbId && imdbId) || needsEpisode) {
+    const nuvioId = imdbId || (tmdbId ? `tmdb:${tmdbId}` : null);
+    const [localized, original] = await Promise.all([
+      nuvioId ? fetchNuvioMeta(type, nuvioId, addonConfig) : null,
+      imdbId ? fetchCinemetaMeta(type, imdbId, addonConfig) : null,
+    ]);
+    const resolvedImdb = /^tt\d{5,12}$/i.test(localized?.id || '') ? localized.id.toLowerCase() : null;
+    imdbId = imdbId || resolvedImdb;
+    const cm = original || (resolvedImdb && remainingBudgetMs() > 600
+      ? await fetchCinemetaMeta(type, resolvedImdb, addonConfig) : null);
+    // Even a genuine 404 could become available later (e.g. newly indexed in
+    // Nuvio). Cache the usable partial response briefly, never for six hours.
+    if ((nuvioId && !localized) || (imdbId && !cm)) metadataIncomplete = true;
+    tmdbId = tmdbId || (cm?.moviedb_id && /^\d{1,12}$/.test(String(cm.moviedb_id))
+      ? String(cm.moviedb_id) : null) || nuvioTmdbId(localized, type);
+    title = title || localized?.name || cm?.name || null;
+    originalTitle = originalTitle || cm?.name || localized?.name || null;
+    year = year || extractYear(localized?.releaseInfo || localized?.released || cm?.releaseInfo || cm?.year);
+    if (type === 'series' && Number.isInteger(season) && Number.isInteger(episode) && !episodeTitle) {
+      const video = [localized, cm].flatMap((source) => Array.isArray(source?.videos) ? source.videos : [])
+        .find((v) => v?.season === season && (v.episode === episode || v.number === episode));
+      episodeTitle = video?.title || video?.name || null;
+    }
+    const seen = new Set();
+    for (const candidate of [title, localized?.name, cm?.name, originalTitle]) {
+      const clean = typeof candidate === 'string' ? candidate.trim() : '';
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        titles.push(clean);
+      }
     }
   }
 
-  if (titles.length === 0 && title) {
-    titles = [title];
-  }
+  if (titles.length === 0 && title) titles = [title];
+  if (needsEpisode && !episodeTitle) metadataIncomplete = true;
 
   const result = {
     type,
@@ -182,9 +206,13 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '') {
     season,
     episode,
     episodeTitle,
+    metadataIncomplete,
   };
 
-  metaCache.set(key, result, titles.length > 0 ? 6 * 60 * 60 * 1000 : 5 * 60 * 1000);
+  if (remainingBudgetMs() > 0) {
+    metaCache.set(key, result, metadataIncomplete || titles.length === 0
+      ? PARTIAL_METADATA_TTL_MS : 6 * 60 * 60 * 1000);
+  }
   return result;
 }
 

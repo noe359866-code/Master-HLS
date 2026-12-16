@@ -1,4 +1,3 @@
-import { getCatalogOptions } from './catalog.js';
 import {
   CLIENT_APPS,
   DEFAULT_CLIENT_APP,
@@ -42,7 +41,6 @@ const REGION_LABELS = {
 const ICON_PATHS = {
   play: '<path d="M9 6v12l10-6-10-6Z"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h1m-1 6h1m-1 6h1"/>',
-  grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
   link: '<path d="m10 13 4-4M8 16l-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m5-1 1-1a3 3 0 0 1 4 4l-4 4a3 3 0 0 1-4 0"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   external: '<path d="M14 4h6v6m0-6-9 9m7-1v7H5V6h7"/>',
@@ -76,9 +74,10 @@ function timeoutControl(maxSeconds) {
   </div>`;
 }
 
-/** Render the personal installer; preferences are encoded in its URL. */
-export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults, hasServerTmdb = false, version = '' }) {
-  const groups = getCatalogOptions();
+/** Render the personal installer; credentials are never embedded in its HTML. */
+export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults, metadataDefaults = {}, version = '' }) {
+  const defaultLang = CONFIG_LANGS.includes(metadataDefaults.lang) ? metadataDefaults.lang : 'es-MX';
+  const defaultRegion = CONFIG_REGIONS.includes(metadataDefaults.region) ? metadataDefaults.region : 'US';
   const timeoutMaxSec = Math.max(
     Math.round(TIMEOUT_MIN_MS / 1000),
     Math.min(
@@ -86,31 +85,13 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
       Math.floor((playbackDefaults.providerTimeoutMs ?? 18_000) / 1000),
     ),
   );
-  const options = groups.flatMap(({ items }) => items);
-  const initialJson = jsonForScript(initial || {});
+  const initialJson = jsonForScript({ ...(initial || {}), tmdb: undefined });
   const langOptions = CONFIG_LANGS.map(
     (l) => `<option value="${l}">${esc(LANG_LABELS[l] || l)}</option>`,
   ).join('');
   const regionOptions = CONFIG_REGIONS.map(
     (r) => `<option value="${r}">${esc(REGION_LABELS[r] || r)} (${r})</option>`,
   ).join('');
-
-  const catalogGroupsHtml = groups.map(({ key, label, caption, items }, index) => {
-    const checks = items.map((item) => `<label class="check"><input type="checkbox" class="cat" value="${esc(item.key)}" checked /> <span>${esc(item.label)}${item.types.length === 1 ? '<small>Solo películas</small>' : ''}</span></label>`).join('');
-    return `<details class="catalog-fold"${index === 0 ? ' open' : ''}>
-      <summary>
-        <span class="catalog-group-label"><strong>${esc(label)}</strong><small>${esc(caption)}</small></span>
-        <span class="group-count" data-count-group="${key}" aria-label="Opciones activas"></span>
-      </summary>
-      <div class="catalog-body">
-        <div class="checks" data-group="${key}">${checks}</div>
-        <div class="mini-actions">
-          <button type="button" class="catalog-text-btn" data-group="${key}" data-action="all" aria-label="Seleccionar todos en ${esc(label)}">Seleccionar</button>
-          <button type="button" class="catalog-text-btn" data-group="${key}" data-action="none" aria-label="Quitar todos en ${esc(label)}">Quitar</button>
-        </div>
-      </div>
-    </details>`;
-  }).join('');
 
   return `<!doctype html>
 <html lang="es">
@@ -136,8 +117,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
 
     <nav class="setup-path" aria-label="Secciones de configuración">
       <a href="#reproduccion"><span>01</span> Reproducción</a>
-      <a href="#catalogos"><span>02</span> Catálogos</a>
-      <a href="#metadatos"><span>03</span> Metadatos</a>
+      <a href="#identificacion"><span>02</span> Identificación</a>
     </nav>
 
     <div class="setup-layout">
@@ -167,71 +147,32 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
             <p class="setup-help" id="appHint">Cada app corta la búsqueda a su manera; el tiempo se ajusta a la que elijas y nunca supera el límite del servidor.</p>
           </div>
           <div class="quality-block">
-            <p class="field">Calidades de video disponibles</p>
+            <p class="field">Cómo se muestran las calidades de video</p>
             ${renderQualityShowcase()}
           </div>
         </section>
 
-        <section class="setup-panel" id="catalogos" aria-labelledby="catalog-title">
+        <section class="setup-panel" id="identificacion" aria-labelledby="metadata-title">
           <div class="setup-heading">
             <span class="setup-index" aria-hidden="true">02</span>
             <div>
-              <h2 id="catalog-title">Tu catálogo en Stremio <span class="optional-pill">Opcional</span></h2>
-              <p class="section-copy">Elige qué explorar en Apple TV+, Netflix, Paramount+, Prime Video y más. Solo requiere TMDB si deseas estas filas extra.</p>
+              <h2 id="metadata-title">Identificar títulos <span class="optional-pill">Sin clave</span></h2>
+              <p class="section-copy">Idioma y región para buscar los títulos que usan los proveedores. Nuvio y Cinemeta aportan alias, IDs y nombres de episodios internamente; Fanpelis no añade catálogos ni fichas a Stremio.</p>
             </div>
           </div>
-          <div class="catalog-controls">
+          <div class="metadata-banner">
             <div>
-              <p class="field">Tipos de contenido</p>
-              <div class="checks catalog-types">
-                <label class="check"><input type="checkbox" id="typeMovie" checked /> <span>Películas</span></label>
-                <label class="check"><input type="checkbox" id="typeSeries" checked /> <span>Series</span></label>
-              </div>
-            </div>
-            <div>
-              <p class="field">Selección rápida</p>
-              <div class="catalog-presets" role="group" aria-label="Selección rápida de catálogos">
-                <button type="button" data-catalog-preset="essential" aria-pressed="false">Esenciales</button>
-                <button type="button" data-catalog-preset="all" aria-pressed="true">Todos</button>
-                <button type="button" data-catalog-preset="none" aria-pressed="false">Ninguno</button>
-              </div>
+              <strong>✓ No necesitas una API Key de TMDB</strong>
+              <span>La búsqueda de streams usa Nuvio para títulos localizados y Cinemeta para nombres originales y equivalencias IMDb/TMDB. No ofrecen vídeo: cada enlace depende de proveedores independientes.</span>
             </div>
           </div>
-          ${catalogGroupsHtml}
-        </section>
-
-        <section class="setup-panel" id="metadatos" aria-labelledby="meta-title">
-          <div class="setup-heading">
-            <span class="setup-index" aria-hidden="true">03</span>
-            <div>
-              <h2 id="meta-title">TMDB y región <span class="optional-pill">Opcional</span></h2>
-              <p class="section-copy">Puedes instalar y reproducir al instante sin ninguna clave. Añade TMDB solo si quieres las filas de plataformas.</p>
-            </div>
-          </div>
-          <div class="tmdb-ready-banner">
-            <div>
-              <strong>${hasServerTmdb ? '✓ El servidor ya incluye TMDB para catálogos' : '✓ Listo para usar sin API Key de TMDB'}</strong>
-              <span>${hasServerTmdb
-                ? 'Puedes dejar la clave vacía y usar los catálogos directamente, o pegar una clave propia si prefieres.'
-                : 'Fanpelis funciona sin TMDB entregando streams directos HLS/MP4/DASH con Cinemeta. Solo pega una clave TMDB abajo si también quieres los 27 catálogos de plataformas.'}</span>
-            </div>
-          </div>
-          <details class="tmdb-fold"${initial?.tmdb ? ' open' : ''}>
-            <summary>Usar mi propia API Key de TMDB (v3 o v4) — opcional</summary>
-            <div class="tmdb-fold-body">
-              <label class="field" for="tmdb">Tu TMDB API Key (opcional)</label>
-              <input id="tmdb" type="password" autocomplete="off" placeholder="Opcional · Pega tu clave v3 o token v4 de TMDB" />
-              <div class="note">Tu clave es 100% opcional. Si la añades, viaja dentro de tu URL de instalación (base64, no cifrada): usa una clave personal gratuita.</div>
-              <p class="setup-help"><a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Cómo conseguir una clave gratuita de TMDB ${icon('external')}</a></p>
-            </div>
-          </details>
           <div class="form-grid" style="margin-top: 14px;">
             <div>
-              <label class="field" for="lang">Idioma de textos</label>
+              <label class="field" for="lang">Idioma de búsqueda</label>
               <select id="lang">${langOptions}</select>
             </div>
             <div>
-              <label class="field" for="region">Región de catálogos</label>
+              <label class="field" for="region">Región para los títulos</label>
               <select id="region">${regionOptions}</select>
             </div>
           </div>
@@ -241,13 +182,13 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
       <aside class="setup-panel setup-install" id="instalar" aria-labelledby="install-title">
         <p class="setup-kicker">Resumen de instalación</p>
         <h2 id="install-title">Tu addon de Stremio</h2>
-        <p class="section-copy">Listo para instalar con o sin TMDB. El enlace se actualiza con cada cambio.</p>
+        <p class="section-copy">Solo streams, sin clave personal TMDB. El enlace se actualiza con cada cambio.</p>
         <dl class="setup-summary">
           <div><dt>${icon('play')} Reproducción</dt><dd>Directos · HLS, MP4 y DASH</dd></div>
           <div><dt>${icon('list')} Tope de resultados</dt><dd id="summaryResults">—</dd></div>
           <div><dt>${icon('clock')} App y tiempo</dt><dd id="summaryApp">—</dd></div>
-          <div><dt>${icon('grid')} Catálogos elegidos</dt><dd id="summaryCatalogs" aria-live="polite">—</dd></div>
-          <div><dt>${icon('link')} API de TMDB</dt><dd id="summaryTmdb">${hasServerTmdb ? 'Activa (servidor)' : 'Opcional (no requerida)'}</dd></div>
+          <div><dt>${icon('link')} Recurso de Stremio</dt><dd>Solo stream</dd></div>
+          <div><dt>${icon('list')} Identificación interna</dt><dd>Nuvio + Cinemeta</dd></div>
         </dl>
         <label class="field" for="urlBox">${icon('link')} Enlace personal</label>
         <input id="urlBox" class="urlbox" type="text" readonly spellcheck="false" />
@@ -268,7 +209,8 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
   <script>
     const BASE = ${jsonForScript(baseUrl)};
     const INITIAL = ${initialJson};
-    const HAS_SERVER_TMDB = ${jsonForScript(Boolean(hasServerTmdb))};
+    const DEFAULT_LANG = ${jsonForScript(defaultLang)};
+    const DEFAULT_REGION = ${jsonForScript(defaultRegion)};
     const PLAYBACK = ${jsonForScript(playbackDefaults)};
     const LIMITS = ['maxStreams', 'maxStreamsPerProvider'];
     const APPS = ${jsonForScript(getClientAppPresets())};
@@ -276,25 +218,27 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
     const TIMEOUT_MIN = ${Math.round(TIMEOUT_MIN_MS / 1000)};
     const TIMEOUT_MAX = ${timeoutMaxSec};
     const TIMEOUT_FLOOR = Math.min(TIMEOUT_MIN, TIMEOUT_MAX);
-    const CATALOGS = ${jsonForScript(Object.fromEntries(options.map(({ key, types }) => [key, types])))};
-    const PRESETS = ${jsonForScript({
-      essential: options.filter((option) => option.essential).map(({ key }) => key),
-      all: options.map(({ key }) => key),
-      none: [],
-    })};
-    const catalogInputs = [...document.querySelectorAll('.cat')];
     const $ = (id) => document.getElementById(id);
+
+    function setInstallUrl(url) {
+      $('urlBox').value = url;
+      const ready = Boolean(url);
+      $('installBtn').href = ready ? url.replace(/^https?:\\/\\//i, 'stremio://') : '#instalar';
+      $('manifestBtn').href = ready ? url : '#instalar';
+      $('installBtn').setAttribute('aria-disabled', String(!ready));
+      $('manifestBtn').setAttribute('aria-disabled', String(!ready));
+      $('copyBtn').disabled = !ready;
+    }
+    for (const id of ['installBtn', 'manifestBtn']) {
+      $(id).addEventListener('click', (event) => {
+        if ($(id).getAttribute('aria-disabled') === 'true') event.preventDefault();
+      });
+    }
 
     // Restore a previous configuration when arriving via /<config>/configure.
     (function prefill() {
-      if (INITIAL.tmdb) $('tmdb').value = INITIAL.tmdb;
-      $('lang').value = INITIAL.lang || 'es-MX';
-      $('region').value = INITIAL.region || 'US';
-      $('typeMovie').checked = !INITIAL.types || INITIAL.types.includes('movie');
-      $('typeSeries').checked = !INITIAL.types || INITIAL.types.includes('series');
-      if (Array.isArray(INITIAL.cats)) {
-        document.querySelectorAll('.cat').forEach((c) => { c.checked = INITIAL.cats.includes(c.value); });
-      }
+      $('lang').value = INITIAL.lang || DEFAULT_LANG;
+      $('region').value = INITIAL.region || DEFAULT_REGION;
       LIMITS.forEach((key) => { $(key).value = String(Math.min(INITIAL[key] ?? PLAYBACK[key], PLAYBACK[key])); });
       const app = APPS.some((entry) => entry.id === INITIAL.app) ? INITIAL.app : DEFAULT_APP;
       document.querySelectorAll('input[name="clientApp"]').forEach((radio) => { radio.checked = radio.value === app; });
@@ -334,17 +278,8 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
 
     function buildConfig() {
       const cfg = {};
-      const tmdb = $('tmdb').value.trim();
-      if (tmdb) cfg.tmdb = tmdb;
-      if ($('lang').value !== 'es-MX') cfg.lang = $('lang').value;
-      if ($('region').value !== 'US') cfg.region = $('region').value;
-      const types = [];
-      if ($('typeMovie').checked) types.push('movie');
-      if ($('typeSeries').checked) types.push('series');
-      if (types.length === 0) { types.push('movie'); $('typeMovie').checked = true; }
-      if (types.length !== 2) cfg.types = types;
-      const cats = Array.from(document.querySelectorAll('.cat:checked')).map((c) => c.value);
-      if (cats.length !== PRESETS.all.length) cfg.cats = cats;
+      if ($('lang').value !== DEFAULT_LANG) cfg.lang = $('lang').value;
+      if ($('region').value !== DEFAULT_REGION) cfg.region = $('region').value;
       for (const key of LIMITS) {
         const value = resultLimit(key);
         if (value !== PLAYBACK[key]) cfg[key] = value;
@@ -359,8 +294,8 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
     function update() {
       const cfg = buildConfig();
       const hasCfg = Object.keys(cfg).length > 0;
-      const url = hasCfg ? BASE + '/' + b64url(JSON.stringify(cfg)) + '/manifest.json' : BASE + '/manifest.json';
-      $('urlBox').value = url;
+      setInstallUrl(hasCfg ? BASE + '/' + b64url(JSON.stringify(cfg)) + '/manifest.json' : BASE + '/manifest.json');
+      $('installStatus').textContent = '¿No se abre Stremio? Copia el enlace y pégalo en Addons.';
       $('summaryResults').textContent = resultLimit('maxStreams');
       const app = appPreset(currentApp());
       const seconds = clampTimeout($('timeout').valueAsNumber);
@@ -372,52 +307,18 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         const atBoundary = Number(btn.dataset.step) < 0 ? seconds <= TIMEOUT_FLOOR : seconds >= TIMEOUT_MAX;
         btn.setAttribute('aria-disabled', String(atBoundary));
       });
-      const types = new Set(cfg.types || ['movie', 'series']);
-      const countRows = (key) => CATALOGS[key].filter((type) => types.has(type)).length;
-      const activeOptions = cfg.cats ?? PRESETS.all;
-      const selected = new Set(activeOptions);
-      const total = PRESETS.all.reduce((sum, key) => sum + countRows(key), 0);
-      const count = activeOptions.reduce((sum, key) => sum + countRows(key), 0);
-      const hasTmdb = Boolean(cfg.tmdb || HAS_SERVER_TMDB);
-      $('summaryCatalogs').textContent = hasTmdb ? (count + ' de ' + total) : (count + ' de ' + total + ' (sin TMDB)');
-      $('summaryTmdb').textContent = cfg.tmdb ? 'Clave personal' : (HAS_SERVER_TMDB ? 'Activa (servidor)' : 'Opcional (no requerida)');
-      catalogInputs.forEach((input) => { input.disabled = countRows(input.value) === 0; });
-      document.querySelectorAll('[data-catalog-preset]').forEach((button) => {
-        const keys = PRESETS[button.dataset.catalogPreset];
-        button.setAttribute('aria-pressed', String(keys.length === selected.size && keys.every((key) => selected.has(key))));
-      });
-      document.querySelectorAll('[data-count-group]').forEach((count) => {
-        const group = document.querySelector('.checks[data-group="' + count.dataset.countGroup + '"]');
-        count.textContent = group.querySelectorAll('.cat:checked:not(:disabled)').length + '/' + group.querySelectorAll('.cat:not(:disabled)').length;
-      });
       document.querySelectorAll('[data-limit]').forEach((btn) => {
         const key = btn.dataset.limit;
         const value = resultLimit(key);
         const atBoundary = Number(btn.dataset.step) < 0 ? value <= 1 : value >= PLAYBACK[key];
         btn.setAttribute('aria-disabled', String(atBoundary));
       });
-      $('installBtn').href = url.replace(/^https?:\\/\\//i, 'stremio://');
-      $('manifestBtn').href = url;
     }
 
     document.querySelectorAll('input:not([readonly]), select').forEach((el) => {
       el.addEventListener('input', update);
       el.addEventListener('change', () => {
         if (LIMITS.includes(el.id)) el.value = String(resultLimit(el.id));
-        update();
-      });
-    });
-    document.querySelectorAll('[data-catalog-preset]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const keys = new Set(PRESETS[button.dataset.catalogPreset]);
-        catalogInputs.forEach((input) => { input.checked = keys.has(input.value); });
-        update();
-      });
-    });
-    document.querySelectorAll('.catalog-text-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const group = document.querySelector('.checks[data-group="' + btn.dataset.group + '"]');
-        group.querySelectorAll('.cat:not(:disabled)').forEach((c) => { c.checked = btn.dataset.action === 'all'; });
         update();
       });
     });

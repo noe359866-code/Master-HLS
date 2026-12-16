@@ -82,6 +82,9 @@ export async function probe(resolve, media, config) {
     });
     const { candidates, timedOut } = result;
     if (!candidates.length) {
+      // Several default resolvers do not expose stage observations yet. Do not
+      // mistake missing instrumentation for a failed HTTP search.
+      if (!trace.length) return makeResult(timedOut ? 'timeout-resolver' : 'sin-candidatos');
       const search = trace.filter((entry) => entry.stage === 'search');
       const watch = trace.findLast(({ stage }) => stage === 'detail' || stage === 'episode' || stage === 'player');
       if (timedOut) return makeResult('timeout-resolver');
@@ -102,7 +105,7 @@ export async function probe(resolve, media, config) {
   }
 }
 
-function compact(entry) {
+export function compact(entry) {
   if (!entry.host) return entry.stage;
   const shape = entry.kind === 'html'
     ? ` internos=${entry.internal} fichas=${entry.detailLinks} player=${entry.players} formas=${entry.fields.join(',') || '-'} rutas=${entry.prefixes.join(',') || '-'} titulo=${entry.title || '-'}`
@@ -135,10 +138,17 @@ async function main() {
   }));
   const summary = ['### Prueba de proveedores — película y episodio', '',
     '| Proveedor | Muestra | Resultado | Candidatos | Verificados (máx. 3) |', '| --- | --- | --- | ---: | ---: |'];
-  for (const { provider, media, reason, found, verified, trace } of runs.flat()) {
-    const label = media.type === 'series' ? `${media.title} S${media.season}E${media.episode}` : `${media.title} (${media.year})`;
-    annotate(verified ? 'notice' : 'warning', `${provider} / ${label}: ${reason}, ${found} candidatos, ${verified} verificados. ${trace.map(compact).join(' ~ ')}`);
-    summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} |`);
+  // GitHub Actions only retains ten annotations per step. Emit one per
+  // provider, not one per sample, so the last providers remain diagnosable.
+  for (const run of runs) {
+    const provider = run[0].provider;
+    const details = [];
+    for (const { media, reason, found, verified, trace } of run) {
+      const label = media.type === 'series' ? `${media.title} S${media.season}E${media.episode}` : `${media.title} (${media.year})`;
+      details.push(`${label}: ${reason}, ${found} candidatos, ${verified} verificados. ${trace.map(compact).join(' ~ ')}`);
+      summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} |`);
+    }
+    annotate(run.some(({ verified }) => verified > 0) ? 'notice' : 'warning', `${provider}: ${details.join(' | ')}`);
   }
   // Require a media verification for each content type supported by the provider.
   const failed = runs.filter((run) => {
