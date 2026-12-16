@@ -57,7 +57,9 @@ test('a single deadline covers metadata, provider work and verification', async 
   assert.ok(elapsed < 1650, `request must fit the 1300 ms budget (actual ${elapsed} ms)`);
   assert.equal(response.diagnostics.providers.VideoApp.found, 1);
   assert.equal(response.diagnostics.verifiedCandidates, 0);
-  assert.deepEqual(response.streams, []);
+  assert.equal(response.streams.length, 1, 'a timed-out probe leaves the allowlisted candidate visible');
+  assert.match(response.streams[0].title, /⚠ No verificado/);
+  assert.equal(response.candidates[0].verified, false);
 
   // A timed-out verification is not a negative cache hit. A retry must still
   // attempt the upstream provider instead of reusing the incomplete result.

@@ -131,7 +131,11 @@ function safeProviderError(error, config) {
 
 function runProvider(name, resolver, meta, config) {
   const parent = getRequestContext();
-  const ms = Math.max(1, Math.min(config.providerTimeoutMs || 18_000, remainingBudgetMs()));
+  const ms = Math.max(1, Math.min(
+    config.providerTimeoutMs || 18_000,
+    config.perProviderTimeoutMs || 7000,
+    remainingBudgetMs(),
+  ));
   const startedAt = Date.now();
 
   return new Promise((resolve) => {
@@ -181,6 +185,10 @@ function languagePriority(rawLang) {
 
 function sortCandidates(list) {
   return [...list].sort((a, b) => {
+    // Prefer positively verified candidates when the final stream cap is tight.
+    const verifiedPriority = Number(Boolean(b.verified)) - Number(Boolean(a.verified));
+    if (verifiedPriority !== 0) return verifiedPriority;
+
     const lp = languagePriority(b.language) - languagePriority(a.language);
     if (lp !== 0) return lp;
 
@@ -286,6 +294,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
       config.tmdbApiBase,
     ])),
     pt: config.providerTimeoutMs,
+    ppt: config.perProviderTimeoutMs,
     vt: config.verifyTimeoutMs,
     v: verifyRequired,
     ms: config.maxStreams,
@@ -297,6 +306,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
   let cached = !bypassCache ? streamCache.get(cacheKey) : undefined;
   let cacheHit = Boolean(cached);
   let cachePruned = false;
+  const failedCachedIdentities = new Set();
   // A cached signed link may have expired since its first check. Re-verify on
   // every cache hit (bypassing the short verification cache). Never return a
   // previously verified-but-now-dead URL; keep independently verified healthy
@@ -317,12 +327,22 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
       })
       : [];
     const live = fresh.filter(allowedFinal);
-    if (live.length === cached.candidates.length) {
-      cached = { ...cached, candidates: live };
+    const liveIdentities = new Set(live.map(candidateIdentity).filter(Boolean));
+    const previousUnverified = strictHosts ? [] : cached.candidates
+      .filter((candidate) => !candidate.verified)
+      .filter((candidate) => !liveIdentities.has(candidateIdentity(candidate)))
+      .map((candidate) => ({ ...candidate, verified: false }));
+    for (const candidate of cached.candidates) {
+      const identity = candidateIdentity(candidate);
+      if (candidate.verified && identity && !liveIdentities.has(identity)) failedCachedIdentities.add(identity);
+    }
+    const retained = [...live, ...previousUnverified];
+    if (retained.length === cached.candidates.length) {
+      cached = { ...cached, candidates: retained, verifiedCount: live.length };
     } else {
       streamCache.delete(cacheKey);
-      if (live.length > 0) {
-        cached = { ...cached, candidates: live, verifiedCount: live.length };
+      if (retained.length > 0) {
+        cached = { ...cached, candidates: retained, verifiedCount: live.length };
         cachePruned = true;
       } else {
         cached = undefined;
@@ -390,7 +410,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
       });
       for (const s of validOnly) {
         const identity = candidateIdentity(s);
-        if (!identity || seenCandidates.has(identity)) continue;
+        if (!identity || failedCachedIdentities.has(identity) || seenCandidates.has(identity)) continue;
         seenCandidates.add(identity);
         rawCandidates.push(s);
       }
@@ -407,7 +427,8 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
         maxPerProvider: (config.maxStreamsPerProvider ?? 5) + 2,
       });
       const available = Math.max(0, remainingBudgetMs() - 100);
-      finalCandidates = available > 100
+      if (available <= 100) verificationIncomplete = true;
+      const verifiedCandidates = available > 100
         ? await withBudget(available, () => verifyCandidatesParallel(working, {
           timeoutMs: Math.min(config.verifyTimeoutMs || 5500, available),
           concurrency: 8,
@@ -423,8 +444,17 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
           throw error;
         })
         : [];
-      finalCandidates = finalCandidates.filter(allowedFinal);
-      verifiedCount = finalCandidates.length;
+      const verifiedIdentities = new Set(verifiedCandidates.map(candidateIdentity).filter(Boolean));
+      // Keep candidates that passed format/allowlist checks even if probing did
+      // not confirm them. Verification is a best-effort availability signal,
+      // not a reason to hide otherwise playable provider results.
+      // Strict-host mode requires the redirect chain itself to verify against
+      // the video allowlist, so only that mode suppresses failed probes.
+      const unverifiedCandidates = strictHosts ? [] : working
+        .filter((candidate) => !verifiedIdentities.has(candidateIdentity(candidate)))
+        .map((candidate) => ({ ...candidate, verified: false }));
+      finalCandidates = [...verifiedCandidates, ...unverifiedCandidates].filter(allowedFinal);
+      verifiedCount = verifiedCandidates.filter(allowedFinal).length;
     } else {
       finalCandidates = finalCandidates.filter(allowedFinal);
     }

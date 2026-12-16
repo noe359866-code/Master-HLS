@@ -743,12 +743,14 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
   const sizeLabel = formatBytes(candidate.videoSize);
   const sizePrefix = candidate.videoSizeEstimated ? '≈ ' : '';
   const subBadge = formatSubtitleBadge(validSubtitles);
-  const statusBadge = candidate.dashOnly ? '⚠ DASH' : candidate.verified ? '✓ Directo' : '⚡ Directo';
+  const statusBadge = candidate.verified ? '✓ Verificado' : '⚠ No verificado';
+  const dashBadge = candidate.dashOnly ? '⚠ DASH' : '';
 
   const infoParts = [lang.label];
   if (subBadge) infoParts.push(subBadge);
   if (sizeLabel) infoParts.push(`💾 ${sizePrefix}${sizeLabel}`);
   infoParts.push(statusBadge);
+  if (dashBadge) infoParts.push(dashBadge);
 
   const cleanTitle = String(titleLabel || '').trim();
   const titlePrefix = /·\s*S\d{2}E\d{2}\b/.test(cleanTitle) ? '📺' : '🎬';

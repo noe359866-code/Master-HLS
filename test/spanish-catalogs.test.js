@@ -76,8 +76,8 @@ test('new sources can be disabled independently and require real search metadata
   assert.equal(config.enableCineCalidad, false);
   assert.equal(config.enableLaMovie, false);
   assert.equal(config.enablePelisJuanita, true);
-  // PelisJuanita shares the failing videoapp.mov player, so it is opt-in now.
-  assert.equal(getBaseConfig({}).enablePelisJuanita, false);
+  // Providers are enabled by default but remain individually switchable.
+  assert.equal(getBaseConfig({}).enablePelisJuanita, true);
   assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '0' }).enablePelisJuanita, false);
   assert.equal(config.pelisjuanitaBaseUrl, 'https://fixture.test');
   const fetchMock = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected request'); });

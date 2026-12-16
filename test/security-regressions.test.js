@@ -229,7 +229,7 @@ test('signed HLS links are rechecked on a stream-cache hit; expired ones are nev
   assert.deepEqual(expired.streams, []);
   assert.equal(expired.diagnostics.cacheHit, false);
   assert.equal(providerHits, 2, 'should attempt to re-scrape when a signed URL dies');
-  assert.equal(mediaHits, 3, 'cache recheck and re-scrape must not reuse a stale verification');
+  assert.equal(mediaHits, 2, 'the expired cached URL is not probed again during the same request');
 });
 
 test('a stream-cache miss does not reuse a still-cached positive verification of an expired URL', async (t) => {
@@ -254,7 +254,9 @@ test('a stream-cache miss does not reuse a still-cached positive verification of
   const differentConfig = { ...config, maxStreams: 1 }; // different stream-cache key
   const again = await resolveAllStreams(target, differentConfig);
   assert.equal(again.diagnostics.cacheHit, false);
-  assert.deepEqual(again.streams, []);
+  assert.equal(again.streams.length, 1, 'an allowlisted provider candidate remains visible after a failed probe');
+  assert.match(again.streams[0].title, /⚠ No verificado/);
+  assert.equal(again.candidates[0].verified, false);
   assert.equal(mediaHits, 2, 'verification must probe the link again on a cache miss');
 });
 
@@ -312,7 +314,8 @@ test('rechecking a cache hit keeps healthy streams and evicts an expired sibling
   assert.equal(providerHits, 1, 'the verified surviving URL can be returned immediately');
   const third = await resolveAllStreams(target, config);
   assert.equal(third.diagnostics.cacheHit, false, 'the pruned cache must re-scrape next time');
-  assert.deepEqual(third.streams.map(({ url }) => url), [`${base}/good.m3u8`]);
+  assert.deepEqual(third.streams.map(({ url }) => url).sort(), [`${base}/dead.m3u8`, `${base}/good.m3u8`].sort());
+  assert.equal(third.streams.find(({ url }) => url.endsWith('/dead.m3u8')).title.includes('⚠ No verificado'), true);
   assert.equal(providerHits, 2);
 });
 

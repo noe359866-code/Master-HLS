@@ -386,6 +386,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         maxStreams: baseConfig.maxStreams,
         maxStreamsPerProvider: baseConfig.maxStreamsPerProvider,
         providerTimeoutMs: baseConfig.providerTimeoutMs,
+        perProviderTimeoutMs: baseConfig.perProviderTimeoutMs,
         verifyTimeoutMs: baseConfig.verifyTimeoutMs,
       },
       // Time budget each client app (Stremio, Nuvio, Wuplay, …) gets from /configure.
