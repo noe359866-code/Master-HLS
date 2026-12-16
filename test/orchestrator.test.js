@@ -111,8 +111,11 @@ test('same CDN URL with distinct playback headers survives deduplication and ver
   const target = parseStremioId('movie', 'tmdb:551');
   const result = await resolveAllStreams(target, config, { bypassCache: true });
   assert.equal(result.diagnostics.rawCandidates, 2);
-  assert.equal(result.streams.length, 1);
+  assert.equal(result.streams.length, 2, 'verified and unverified candidates are both returned');
   assert.equal(result.streams[0].behaviorHints.proxyHeaders.request.Referer, `${apiBase}/e/movie/551`);
+  assert.match(result.streams[0].title, /✓ Verificado/);
+  assert.match(result.streams[1].title, /⚠ No verificado/);
+  assert.equal(result.candidates.filter((candidate) => candidate.verified).length, 1);
   assert.deepEqual(requests.sort(), [`${appBase}/e/movie/551`, `${apiBase}/e/movie/551`].sort());
 });
 
@@ -132,7 +135,10 @@ test('provider timeout cancels pending work and is reported in diagnostics', asy
   const port = await listen(server);
   t.after(() => server.close());
 
-  const config = onlyVideoApp(`http://127.0.0.1:${port}`, { providerTimeoutMs: 300 });
+  const config = onlyVideoApp(`http://127.0.0.1:${port}`, {
+    providerTimeoutMs: 5000,
+    perProviderTimeoutMs: 300,
+  });
   const target = parseStremioId('movie', 'tmdb:999');
 
   const started = Date.now();

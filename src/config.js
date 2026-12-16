@@ -49,6 +49,7 @@ export function getBaseConfig(env = process.env) {
     maxActiveResolutions: envInt(env.MAX_ACTIVE_RESOLUTIONS, 8, 1),
     trustProxyHops: envInt(env.TRUST_PROXY_HOPS, 0, 0),
     providerTimeoutMs: envInt(env.PROVIDER_TIMEOUT_MS, 18_000, 2000),
+    perProviderTimeoutMs: envInt(env.PER_PROVIDER_TIMEOUT_MS, 7000, 1000),
     streamCacheTtlMs: envInt(env.STREAM_CACHE_TTL_MS, 30 * 60 * 1000, 1000),
     // Final stream list caps (Stremio UX: avoid 40 near-duplicate entries).
     maxStreams: envInt(env.MAX_STREAMS, 15, 1),
@@ -69,55 +70,29 @@ export function getBaseConfig(env = process.env) {
     enableSpinFlix: envBool(env.ENABLE_SPINFLIX, true),
     enableCuevana3: envBool(env.ENABLE_CUEVANA3, true),
     enableFanPelis: envBool(env.ENABLE_FANPELIS, true),
-    enablePelisForte: envBool(env.ENABLE_PELISFORTE, Boolean(env.PELISFORTE_BASE_URL)),
+    enablePelisForte: envBool(env.ENABLE_PELISFORTE, true),
     // FlixLatam (flixlatam.com / embed69.org) attempts LAT/CAST/SUB playback
     // with Anubis PoW + AES-CBC link decryption; live CDN availability varies.
     enableFlixLatam: envBool(env.ENABLE_FLIXLATAM, true),
-    // Youplex's scraper backend (api.youplex.site) sits behind a WAF that returns 403
-    // to datacenter/non-browser clients even with valid HMAC signing + browser headers
-    // (confirmed via the "Youplex en vivo" GitHub Actions probe). It only resolves from
-    // a browser/residential egress, so it is off by default; opt in with ENABLE_YOUPLEX=1
-    // when routing through a working egress (e.g. a residential/HTTPS proxy).
-    enableYouplex: envBool(env.ENABLE_YOUPLEX, false),
-    // --- Proveedores curados por defecto -------------------------------------
-    // El plan gratis de Render (512 MB, 0.1 CPU, 750 h/mes compartidas) no aguanta
-    // 11 scrapeos en paralelo: las peticiones se pisan, la verificación se queda sin
-    // presupuesto y el servicio puede acabar suspendido por volumen de tráfico
-    // saliente. Por carga se habilitan Pelis182, SpinFlix, Cuevana3, FanPelis,
-    // FlixLatam y AnimeAV1; activación no significa disponibilidad garantizada.
-    // En el sondeo directo del 15-12-2026 solo Pelis182 (con alias español) y
-    // AnimeAV1 dieron streams para las muestras. La ruta antigua sin TMDB
-    // entregó 0: Cinemeta solo aportó el título inglés de Interstellar.
-    // Ahora Nuvio configurado también aporta el título localizado cuando está disponible.
-    // CineCalidad, PelisJuanita, LaMovie, VideoApp y VideoAPI tampoco
-    // verificaron esas muestras: comparten parte
-    // de la cadena de reproducción VideoApp/Vimeos y quedan apagados por defecto.
-    // No se ha validado aquí la disponibilidad del despliegue Render.
-    // Todos siguen disponibles activándolos con `ENABLE_*=1`.
-    enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, false),
-    enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, false),
-    enableLaMovie: envBool(env.ENABLE_LAMOVIE, false),
-    enableVideoApp: envBool(env.ENABLE_VIDEOAPP, false),
+    // Todos los resolvers registrados se consultan por defecto. Cada fuente se
+    // puede apagar con ENABLE_<PROVEEDOR>=0; maxStreamsPerProvider y maxStreams
+    // limitan cuántos resultados llegan a Stremio. La activación no garantiza
+    // que el sitio esté disponible desde la red del despliegue.
+    enableYouplex: envBool(env.ENABLE_YOUPLEX, true),
+    enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, true),
+    enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
+    enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),
+    enableVideoApp: envBool(env.ENABLE_VIDEOAPP, true),
     // VideoAPI (videoapi.la) serves a public TMDB-keyed player (`/e/movie/{tmdb}`,
     // `/e/tv/{tmdb}/{temporada}/{episodio}`). It is the same player contract as
     // VideoApp (it even hands out `videoapp.zip` embeds): it only resolves the
     // stream for a TMDB id, nothing else.
-    enableVideoAPI: envBool(env.ENABLE_VIDEOAPI, false),
-    // VidRift (vidrift.net) exposes a keyless TMDB-keyed embed
-    // (`embed.vidrift.net/embed/{movie|tv}/…`) that answers with its own
-    // `/api/boot` + `/api/source` JSON, but datacenter egresses receive 403.
-    // Off by default; opt in with ENABLE_VIDRIFT=1 on a non-blocked network.
-    enableVidRift: envBool(env.ENABLE_VIDRIFT, false),
-    // GanoVideo (ganovideo.com), DramaFun (dah.dramafuntv.com) and FlixHQ
-    // (flixhqz.com) have no TMDB-keyed player: their only entry point is the
-    // site's own search/catalog, which this addon never lists. Nuvio and
-    // Cinemeta identify requested titles internally. They stay OFF by default and only look up
-    // the player for a title resolved by those metadata services; opt in with
-    // ENABLE_GANOVIDEO / ENABLE_DRAMAFUN / ENABLE_FLIXHQ=1.
-    enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, false),
-    enableDramaFun: envBool(env.ENABLE_DRAMAFUN, false),
-    enableFlixHQ: envBool(env.ENABLE_FLIXHQ, false),
-    enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, Boolean(env.ANIMEFLV_BASE_URL)),
+    enableVideoAPI: envBool(env.ENABLE_VIDEOAPI, true),
+    enableVidRift: envBool(env.ENABLE_VIDRIFT, true),
+    enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, true),
+    enableDramaFun: envBool(env.ENABLE_DRAMAFUN, true),
+    enableFlixHQ: envBool(env.ENABLE_FLIXHQ, true),
+    enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, true),
     enableAnimeAV1: envBool(env.ENABLE_ANIMEAV1, true),
     pelis182BaseUrl: normalizeOrigin(env.PELIS182_BASE_URL, 'https://pelis182.net'),
     spinflixApiUrl: normalizeOrigin(env.SPINFLIX_API_URL, 'https://lamoviebot.tvymas.workers.dev'),

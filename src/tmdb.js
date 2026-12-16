@@ -30,7 +30,12 @@ export async function tmdbFetch(path, apiKey, params = {}, timeoutMs = 5000, bas
   return res.ok ? res.data : null;
 }
 
-function collectTitles(detail, extraTitle = '') {
+function localeParts(locale = '') {
+  const match = String(locale).match(/^([a-z]{2,3})-([A-Z]{2})$/);
+  return match ? { language: match[1].toLowerCase(), region: match[2].toUpperCase() } : null;
+}
+
+function collectTitles(detail, extraTitle = '', locale = 'es-MX') {
   const candidates = [];
   const push = (val) => {
     const clean = String(val || '').trim();
@@ -45,13 +50,27 @@ function collectTitles(detail, extraTitle = '') {
 
   const translations = detail?.translations?.translations;
   if (Array.isArray(translations)) {
-    // Prefer Latin American Spanish, Spain Spanish, then English
-    for (const pref of ['MX', 'ES', 'US']) {
-      for (const t of translations) {
-        if (t?.iso_3166_1 === pref) {
-          push(t?.data?.title || t?.data?.name);
-        }
-      }
+    const preferred = localeParts(locale) || { language: 'es', region: 'MX' };
+    // Try the configured locale first, then familiar Spanish/English variants,
+    // then other available translations so title-based providers can search
+    // catalogs published in a different language from the user's UI.
+    const ordered = [...translations].sort((a, b) => {
+      const rank = (entry) => {
+        const lang = String(entry?.iso_639_1 || '').toLowerCase();
+        const region = String(entry?.iso_3166_1 || '').toUpperCase();
+        if (lang === preferred.language && region === preferred.region) return 0;
+        if (lang === preferred.language) return 1;
+        if (lang === 'es' && region === 'MX') return 2;
+        if (lang === 'es' && region === 'ES') return 3;
+        if (lang === 'en' && region === 'US') return 4;
+        return 5;
+      };
+      return rank(a) - rank(b);
+    });
+    for (const translation of ordered) {
+      push(translation?.data?.title || translation?.data?.name);
+      // Keep the query fan-out bounded when TMDB has a very large translation list.
+      if (candidates.length >= 11) break;
     }
   }
 
@@ -77,6 +96,7 @@ function validTmdbId(value) {
 export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase = TMDB_API_BASE, addonConfig = {}) {
   const { type, imdbId: rawImdb, tmdbId: rawTmdb, season, episode } = target;
   const base = tmdbApiBase || TMDB_API_BASE;
+  const metadataLanguage = localeParts(addonConfig.metadataLanguage) ? addonConfig.metadataLanguage : 'es-MX';
   const key = JSON.stringify([
     type, rawImdb, rawTmdb, season, episode, base, credentialFingerprint(tmdbApiKey),
     addonConfig.nuvioBase, addonConfig.cinemetaBase, addonConfig.metadataLanguage, addonConfig.metadataRegion,
@@ -98,7 +118,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
     if (!tmdbId && imdbId) {
       const findRes = await tmdbFetch(`/find/${imdbId}`, tmdbApiKey, {
         external_source: 'imdb_id',
-        language: 'es-MX',
+        language: metadataLanguage,
       }, 5000, base);
       if (!findRes) metadataIncomplete = true;
       if (findRes) {
@@ -119,7 +139,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
     if (tmdbId) {
       const endpoint = type === 'movie' ? `/movie/${tmdbId}` : `/tv/${tmdbId}`;
       const detail = await tmdbFetch(endpoint, tmdbApiKey, {
-        language: 'es-MX',
+        language: metadataLanguage,
         append_to_response: 'external_ids,translations',
       }, 5000, base);
       const detailMatches = validTmdbId(detail?.id) && Number(detail.id) === Number(tmdbId);
@@ -131,7 +151,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
         title = detail.title || detail.name || title;
         originalTitle = detail.original_title || detail.original_name || originalTitle;
         year = extractYear(detail.release_date || detail.first_air_date) || year;
-        titles = collectTitles(detail, title);
+        titles = collectTitles(detail, title, metadataLanguage);
       }
 
       // 3. Episode title for series
@@ -139,7 +159,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
         const epDetail = await tmdbFetch(
           `/tv/${tmdbId}/season/${season}/episode/${episode}`,
           tmdbApiKey,
-          { language: 'es-MX' },
+          { language: metadataLanguage },
           3500,
           base,
         );

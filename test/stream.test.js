@@ -379,7 +379,7 @@ test('toStremioStream formats title icons, subtitle badges, and playback status 
   );
   assert.match(movie.title, /^🎬 Dune: Part Two \(2024\)\n/);
   assert.match(movie.title, /💬 Sub ES\/EN/);
-  assert.match(movie.title, /✓ Directo/);
+  assert.match(movie.title, /✓ Verificado/);
 
   const episode = toStremioStream(
     {

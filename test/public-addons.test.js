@@ -248,6 +248,32 @@ test('stream resolver combines Interestelar and Interstellar, maps TMDB and loca
   assert.equal(episode.episode, 1);
 });
 
+test('TMDB metadata searches title aliases across configured and other available languages', async (t) => {
+  const languages = [];
+  const { base } = await fixture(t, (url) => {
+    languages.push(url.searchParams.get('language'));
+    if (url.pathname === '/movie/987654') return { data: {
+      id: 987654, title: 'Interestelar (Brasil)', original_title: 'Interstellar', release_date: '2014-11-07',
+      translations: { translations: [
+        { iso_639_1: 'fr', iso_3166_1: 'FR', data: { title: 'Interstellar (France)' } },
+        { iso_639_1: 'es', iso_3166_1: 'ES', data: { title: 'Interestelar (España)' } },
+        { iso_639_1: 'pt', iso_3166_1: 'PT', data: { title: 'Interestelar (Portugal)' } },
+        { iso_639_1: 'pt', iso_3166_1: 'BR', data: { title: 'Interestelar (Brasil)' } },
+        { iso_639_1: 'en', iso_3166_1: 'US', data: { title: 'Interstellar' } },
+        { iso_639_1: 'es', iso_3166_1: 'MX', data: { title: 'Interestelar (Latino)' } },
+      ] },
+    } };
+    return null;
+  });
+  const config = { ...keyless(base), metadataLanguage: 'pt-BR', metadataRegion: 'BR' };
+  const meta = await resolveMediaMetadata(parseStremioId('movie', 'tmdb:987654'), 'legacy-key', base, config);
+  assert.deepEqual(meta.titles, [
+    'Interestelar (Brasil)', 'Interestelar (Portugal)', 'Interestelar (Latino)',
+    'Interestelar (España)', 'Interstellar', 'Interstellar (France)',
+  ]);
+  assert.ok(languages.includes('pt-BR'));
+});
+
 test('targeted series metadata finds an episode beyond the generic 2,000-entry cap without sharing its cache', async (t) => {
   const id = 'tt1234567';
   const videos = Array.from({ length: 2002 }, (_, index) => ({

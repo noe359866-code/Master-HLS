@@ -92,12 +92,15 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   assert.equal(streamRes.status, 200);
   assert.equal(streamRes.headers.get('cache-control'), 'no-store', 'signed streams must not be cached by a public proxy');
   const streamBody = await streamRes.json();
-  assert.equal(streamBody.streams.length, 2);
+  assert.equal(streamBody.streams.length, 3);
 
   const hlsStream = streamBody.streams.find((s) => s.name.includes('HLS'));
   const mp4Stream = streamBody.streams.find((s) => s.name.includes('MP4'));
+  const unverifiedStream = streamBody.streams.find((s) => s.url === `${upstreamBase}/cdn/dead.m3u8`);
   assert.ok(hlsStream);
   assert.ok(mp4Stream);
+  assert.ok(unverifiedStream);
+  assert.match(unverifiedStream.title, /⚠ No verificado/);
   assert.match(hlsStream.name, /720p · HD · HLS/);
   assert.equal(hlsStream.url, `${upstreamBase}/cdn/master.m3u8`);
   assert.equal(mp4Stream.url, `${upstreamBase}/cdn/movie.mp4`);
@@ -150,6 +153,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.ok(health.limits);
   assert.equal(health.limits.maxStreams, 15);
   assert.equal(health.limits.maxStreamsPerProvider, 5);
+  assert.equal(health.limits.perProviderTimeoutMs, 7000);
   assert.ok(health.metrics);
   assert.ok(health.http);
   assert.equal(typeof health.http.requests, 'number');
@@ -166,39 +170,26 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig keeps the curated defaults on and the rest opt-in', async (t) => {
+test('getBaseConfig enables all providers by default with per-provider and total stream limits', async (t) => {
   const defaults = getBaseConfig({});
-  for (const flag of [
-    'enablePelis182',
-    'enableSpinFlix',
-    'enableCuevana3',
-    'enableFanPelis',
-    'enableFlixLatam',
-    'enableAnimeAV1',
-  ]) {
+  const providerFlags = [
+    'enablePelis182', 'enableSpinFlix', 'enableCuevana3', 'enableFanPelis',
+    'enablePelisForte', 'enableFlixLatam', 'enableYouplex', 'enableCineCalidad',
+    'enablePelisJuanita', 'enableLaMovie', 'enableVideoApp', 'enableVideoAPI',
+    'enableVidRift', 'enableFlixHQ', 'enableGanoVideo', 'enableDramaFun',
+    'enableAnimeFLV', 'enableAnimeAV1',
+  ];
+  for (const flag of providerFlags) {
     assert.equal(defaults[flag], true, `${flag} should default to true`);
   }
-  // Same videoapp.mov / WP-API player family: 0 streams in the live smoke and in
-  // the real deployment, so they are opt-in to keep the free Render plan lean.
-  for (const flag of [
-    'enableCineCalidad',
-    'enablePelisJuanita',
-    'enableLaMovie',
-    'enableVideoApp',
-    'enableVideoAPI',
-  ]) {
-    assert.equal(defaults[flag], false, `${flag} should default to false`);
-  }
-  assert.equal(defaults.enableAnimeFLV, false);
-  assert.equal(defaults.enablePelisForte, false);
-  // Youplex and VidRift are WAF/403-blocked on datacenter egress -> off by default.
-  assert.equal(defaults.enableYouplex, false);
-  assert.equal(getBaseConfig({ ENABLE_YOUPLEX: '1' }).enableYouplex, true);
-  assert.equal(defaults.enableVidRift, false);
-  assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '1' }).enableVidRift, true);
-  assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '1' }).enableAnimeFLV, true);
-  assert.equal(getBaseConfig({ ANIMEFLV_BASE_URL: 'https://mirror.example' }).enableAnimeFLV, true);
-  assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '1' }).enablePelisForte, true);
+  assert.equal(defaults.maxStreams, 15, 'the addon caps the total result list');
+  assert.equal(defaults.maxStreamsPerProvider, 5, 'each provider is capped independently');
+  assert.equal(defaults.perProviderTimeoutMs, 7000, 'each provider has its own timeout cap');
+  assert.equal(getBaseConfig({ PER_PROVIDER_TIMEOUT_MS: '4200' }).perProviderTimeoutMs, 4200);
+  assert.equal(getBaseConfig({ ENABLE_YOUPLEX: '0' }).enableYouplex, false);
+  assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
+  assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
+  assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '0' }).enablePelisForte, false);
   assert.equal(getBaseConfig({ ENABLE_FLIXLATAM: '0' }).enableFlixLatam, false);
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
   assert.equal(defaults.pelisforteBaseUrl, 'https://www2.pelisforte.se');
@@ -230,40 +221,23 @@ test('getBaseConfig keeps the curated defaults on and the rest opt-in', async (t
   assert.ok(!Object.hasOwn(health, 'catalogSource'));
   assert.ok(!Object.hasOwn(health, 'catalogCount'));
   assert.equal(Object.keys(health.providers).length, 18);
-  assert.equal(health.providers.animeflv, false);
-  assert.equal(health.providers.pelisforte, false);
+  assert.equal(health.providers.animeflv, true);
+  assert.equal(health.providers.pelisforte, true);
   assert.equal(health.providers.flixlatam, true);
   assert.equal(health.providers.animeav1, true);
   assert.deepEqual(health.clientApps.map((app) => app.id), ['stremio', 'nuvio', 'wuplay', 'otras']);
   assert.equal(health.clientApps[0].timeoutMs, 18000);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
-  assert.equal(health.providers.cinecalidad, false);
-  assert.equal(health.providers.lamovie, false);
-  assert.equal(health.providers.videoapp, false);
-  // Keyless TMDB-keyed players are opt-in: VideoAPI shares the videoapp.mov player
-  // that is failing live; VidRift answers 403 to datacenter egress.
-  assert.equal(health.providers.videoapi, false);
-  assert.equal(health.providers.vidrift, false);
+  for (const provider of [
+    'animeflv', 'pelisforte', 'flixlatam', 'animeav1', 'cinecalidad', 'lamovie',
+    'videoapp', 'videoapi', 'vidrift', 'flixhq', 'ganovideo', 'dramafun', 'pelisjuanita',
+    'youplex', 'pelis182', 'spinflix', 'cuevana3', 'fanpelis',
+  ]) {
+    assert.equal(health.providers[provider], true, `${provider} should be enabled by default`);
+  }
   assert.equal(getBaseConfig({ ENABLE_VIDEOAPI: '0' }).enableVideoAPI, false);
   assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
-  // Heuristic HTML scrapers (Cloudflare mirror / "Capítulo N" numbering): off by default.
-  assert.equal(health.providers.flixhq, false);
-  assert.equal(health.providers.ganovideo, false);
-  assert.equal(health.providers.dramafun, false);
-  // Search-only sites (no TMDB-keyed player) are opt-in even with a mirror URL:
-  // the websites only ever resolve streams, never list their catalog.
-  assert.equal(getBaseConfig({ ENABLE_FLIXHQ: '1' }).enableFlixHQ, true);
-  assert.equal(getBaseConfig({ FLIXHQ_BASE_URL: 'https://mirror.example' }).enableFlixHQ, false);
-  assert.equal(getBaseConfig({ ENABLE_GANOVIDEO: '1' }).enableGanoVideo, true);
-  assert.equal(getBaseConfig({ GANOVIDEO_BASE_URL: 'https://mirror.example' }).enableGanoVideo, false);
-  assert.equal(getBaseConfig({ ENABLE_DRAMAFUN: '1' }).enableDramaFun, true);
-  assert.equal(getBaseConfig({ DRAMAFUN_BASE_URL: 'https://mirror.example' }).enableDramaFun, false);
-  // The TMDB-keyed players are opt-in: VideoAPI shares the failing videoapp.mov
-  // player; VidRift answers 403 to datacenter egress.
-  assert.equal(getBaseConfig({}).enableVideoAPI, false);
-  assert.equal(getBaseConfig({ ENABLE_VIDEOAPI: '1' }).enableVideoAPI, true);
-  assert.equal(getBaseConfig({}).enableVidRift, false);
   assert.equal(defaults.videoapiBaseUrl, 'https://videoapi.la');
   assert.equal(defaults.vidriftBaseUrl, 'https://embed.vidrift.net');
   assert.equal(defaults.flixhqBaseUrl, 'https://flixhqz.com');
@@ -273,7 +247,5 @@ test('getBaseConfig keeps the curated defaults on and the rest opt-in', async (t
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
   assert.equal(defaults.videoappBaseUrl, 'https://videoapp.mov');
   assert.equal(getBaseConfig({ ENABLE_VIDEOAPP: '0' }).enableVideoApp, false);
-  assert.equal(health.providers.pelisjuanita, false);
-  assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '1' }).enablePelisJuanita, true);
   assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '0' }).enablePelisJuanita, false);
 });
