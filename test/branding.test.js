@@ -12,9 +12,9 @@ async function start(t, env = {}) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-function manifestWithHost(base, host) {
+function manifestWithHost(base, host, extra = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request(`${base}/manifest.json`, { headers: { Host: host } }, (res) => {
+    const req = http.request(`${base}/manifest.json`, { headers: { Host: host, ...extra } }, (res) => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (chunk) => { body += chunk; });
@@ -55,7 +55,7 @@ test('default and personal manifests expose downloadable artwork with the correc
 });
 
 test('artwork points to the external HTTPS origin behind a proxy or with PUBLIC_URL', async (t) => {
-  const proxied = process.env.BRANDING_BASE_URL || await start(t);
+  const proxied = await start(t, { TRUST_PROXY_HOPS: '1' });
   const canonical = await start(t, { PUBLIC_URL: 'https://fanpelis.example/' });
   const headers = { 'X-Forwarded-Host': 'preview.example', 'X-Forwarded-Proto': 'https' };
   for (const [base, expected] of [[proxied, 'https://preview.example'], [canonical, 'https://fanpelis.example']]) {
@@ -73,14 +73,17 @@ test('artwork points to the external HTTPS origin behind a proxy or with PUBLIC_
 test('Beamup internal upstream hosts produce public HTTPS artwork and explicit PUBLIC_URL still wins', async (t) => {
   const base = await start(t);
   const canonical = await start(t, { PUBLIC_URL: 'https://fanpelis.example/' });
-  const slug = 'a1b2c3d4e5f6-fanpelis-stremio-docker';
+  const slug = 'a1b2c3d4e5f6-fanpelis-stremio';
+  const legacySlug = `${slug}-docker`;
   const publicHost = `${slug}.baby-beamup.club`;
   const manifests = [
     await manifestWithHost(base, slug),
     await manifestWithHost(base, `${slug}:8123`),
-    await (await fetch(`${base}/manifest.json`, { headers: { 'X-Forwarded-Host': slug, 'X-Forwarded-Proto': 'http' } })).json(),
-    await (await fetch(`${base}/manifest.json`, { headers: { 'X-Forwarded-Host': `${publicHost}:443`, 'X-Forwarded-Proto': 'http' } })).json(),
+    await manifestWithHost(base, slug, { 'X-Forwarded-Host': 'evil.example', 'X-Forwarded-Proto': 'http' }),
+    await manifestWithHost(base, `${publicHost}:443`, { 'X-Forwarded-Host': 'evil.example', 'X-Forwarded-Proto': 'http' }),
   ];
+  const legacy = await manifestWithHost(base, legacySlug);
+  assert.equal(new URL(legacy.logo).origin, `https://${legacySlug}.baby-beamup.club`);
   for (const manifest of manifests) {
     for (const [field, pathname] of files) {
       const asset = new URL(manifest[field]);
@@ -91,5 +94,24 @@ test('Beamup internal upstream hosts produce public HTTPS artwork and explicit P
   const manifest = await (await fetch(`${canonical}/manifest.json`, { headers: { 'X-Forwarded-Host': slug } })).json();
   assert.equal(new URL(manifest.logo).origin, 'https://fanpelis.example');
   const generic = await (await fetch(`${base}/manifest.json`, { headers: { 'X-Forwarded-Host': 'internal' } })).json();
-  assert.equal(new URL(generic.logo).origin, 'http://internal');
+  assert.equal(new URL(generic.logo).origin, base);
+  const trusted = await start(t, { TRUST_PROXY_HOPS: '1' });
+  const trustedManifest = await (await fetch(`${trusted}/manifest.json`, { headers: { 'X-Forwarded-Host': slug } })).json();
+  assert.equal(new URL(trustedManifest.logo).origin, `https://${publicHost}`);
+});
+
+test('untrusted forwarded headers cannot poison manifests and host-dependent responses vary', async (t) => {
+  const base = await start(t);
+  const spoof = await fetch(`${base}/manifest.json`, { headers: { 'X-Forwarded-Host': 'evil.example', 'X-Forwarded-Proto': 'https' } });
+  assert.equal(new URL((await spoof.json()).logo).origin, base);
+  assert.match(spoof.headers.get('vary'), /Host/i);
+  assert.match(spoof.headers.get('vary'), /X-Forwarded-Host/i);
+  assert.match(spoof.headers.get('vary'), /X-Forwarded-Proto/i);
+  const trusted = await start(t, { TRUST_PROXY_HOPS: '1' });
+  const forwarded = await fetch(`${trusted}/manifest.json`, { headers: {
+    'X-Forwarded-Host': 'evil.example, preview.example', 'X-Forwarded-Proto': 'http, https',
+  } });
+  assert.equal(new URL((await forwarded.json()).logo).origin, 'https://preview.example');
+  const invalid = await fetch(`${trusted}/manifest.json`, { headers: { 'X-Forwarded-Host': 'evil.example/path', 'X-Forwarded-Proto': 'javascript' } });
+  assert.equal(new URL((await invalid.json()).logo).origin, trusted);
 });

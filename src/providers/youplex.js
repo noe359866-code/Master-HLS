@@ -1,6 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
 import { buildBrowserHeaders, fetchText } from '../utils/http.js';
-import { classifyMediaUrl, detectQuality } from '../utils/stream.js';
+import { classifyMediaUrl, detectQuality, sanitizeSubtitle } from '../utils/stream.js';
 
 const BASE_URL = 'https://www.youplex.site';
 const API_URL = 'https://api.youplex.site';
@@ -141,8 +141,8 @@ function pickHeader(headers, ...names) {
 export function mapYouplexSources(payload) {
   const sources = Array.isArray(payload?.sources) ? payload.sources : [];
   const subtitles = (Array.isArray(payload?.subtitles) ? payload.subtitles : [])
-    .filter((c) => c?.url || c?.file)
-    .map((c) => ({ url: c.url || c.file, lang: c.lang || c.srclang || c.language || 'eng' }));
+    .map((c) => sanitizeSubtitle({ url: c?.url || c?.file, lang: c?.lang || c?.srclang || c?.language }, 'eng'))
+    .filter(Boolean);
 
   const out = [];
   const seen = new Set();

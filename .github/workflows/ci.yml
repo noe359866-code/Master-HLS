@@ -29,15 +29,45 @@ jobs:
       - run: npm ci
       - run: npm audit --audit-level=moderate
       - run: npm test
-      - name: Verify manifest artwork in the Docker image
+      - run: npm run check:beamup
+      - run: npm run smoke:http
+      - name: Verify optional Docker artwork, healthcheck and graceful shutdown
         if: matrix.node == 22
         run: |
-          docker build -t fanpelis-ci .
-          container=$(docker run --detach --publish 127.0.0.1::7000 fanpelis-ci)
+          docker build -f docker/Dockerfile -t fanpelis-ci .
+          # Beamup uses the Node buildpack; Docker is only an optional local image.
+          container=$(docker run --detach --env PORT=8123 --publish 127.0.0.1::8123 fanpelis-ci)
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
-          base="http://$(docker port "$container" 7000/tcp)"
+          base="http://$(docker port "$container" 8123/tcp)"
           if ! curl --fail --silent --show-error --noproxy '*' --max-time 3 --retry 12 --retry-all-errors --retry-delay 1 "$base/health" >/dev/null; then
             echo "::error::Container did not become ready at $base: $(docker logs "$container" 2>&1 | tail -n 8 | tr '\n' ' ')"
             exit 1
           fi
           BRANDING_BASE_URL="$base" node --test test/branding.test.js
+          if [[ "$(docker inspect -f '{{json .Config.Healthcheck}}' "$container")" == 'null' ]]; then
+            echo '::error::Container has no Docker healthcheck.'
+            exit 1
+          fi
+          for attempt in {1..50}; do
+            health=$(docker inspect -f '{{.State.Health.Status}}' "$container")
+            if [[ "$health" != 'starting' ]]; then break; fi
+            sleep 1
+          done
+          if [[ "$health" != 'healthy' ]]; then
+            echo "::error::Docker healthcheck did not become healthy ($health): $(docker inspect -f '{{json .State.Health}}' "$container")"
+            exit 1
+          fi
+          pid1=$(docker exec "$container" cat /proc/1/cmdline | tr '\0' ' ')
+          if [[ "$pid1" != 'node src/server.js ' ]]; then
+            echo "::error::Expected Node as PID 1, got: $pid1"
+            exit 1
+          fi
+          docker kill --signal=TERM "$container" >/dev/null
+          for attempt in {1..15}; do
+            if [[ "$(docker inspect -f '{{.State.Running}}' "$container")" == 'false' ]]; then break; fi
+            sleep 1
+          done
+          if [[ "$(docker inspect -f '{{.State.Running}}' "$container")" != 'false' ]] || ! docker logs "$container" 2>&1 | grep -F 'SIGTERM received, closing server'; then
+            echo '::error::Container did not shut down gracefully on SIGTERM.'
+            exit 1
+          fi

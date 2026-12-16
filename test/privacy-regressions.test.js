@@ -32,6 +32,7 @@ test('personal TMDB links are encrypted and private without reflecting the key i
   });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.equal(response.headers.get('x-accel-expires'), '0');
   assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
   const { url } = await response.json();
   const segment = new URL(url).pathname.split('/')[1];
@@ -96,6 +97,28 @@ test('no CONFIG_SECRET fails closed for personal keys and malformed JSON never e
   });
   assert.equal(noKey.status, 200);
   assert.deepEqual(parseUserConfig(new URL((await noKey.json()).url).pathname.split('/')[1]), { lang: 'en-US' });
+});
+
+test('cross-origin config-link preflight allows POST and simple text/plain JSON works on Beamup', async (t) => {
+  const base = await start(t, withoutProviders());
+  const preflight = await fetch(`${base}/config-link`, { method: 'OPTIONS', headers: {
+    Origin: 'https://web.stremio.com', 'Access-Control-Request-Method': 'POST',
+    'Access-Control-Request-Headers': 'content-type',
+  } });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+  assert.match(preflight.headers.get('access-control-allow-methods'), /\bPOST\b/);
+  assert.match(preflight.headers.get('access-control-allow-headers'), /Content-Type/i);
+  const response = await fetch(`${base}/config-link`, { method: 'POST', headers: {
+    Origin: 'https://web.stremio.com', 'Content-Type': 'text/plain',
+  }, body: JSON.stringify({ maxStreams: 4 }) });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('access-control-allow-origin'), '*');
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(parseUserConfig(new URL((await response.json()).url).pathname.split('/')[1]), { maxStreams: 4 });
+  const invalid = await fetch(`${base}/config-link`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '{bad' });
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(await invalid.json(), { error: 'Invalid configuration' });
 });
 
 test('unauthenticated /debug cannot re-scrape; configured token works only as a header', async (t) => {

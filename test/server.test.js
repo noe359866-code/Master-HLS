@@ -62,6 +62,8 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   // 1. /health
   const healthRes = await fetch(`${addonBase}/health`);
   assert.equal(healthRes.status, 200);
+  assert.equal(healthRes.headers.get('cache-control'), 'no-store');
+  assert.equal(healthRes.headers.get('x-accel-expires'), '0');
   const health = await healthRes.json();
   assert.equal(health.ok, true);
   assert.equal(health.directStreamsOnly, true);
@@ -72,6 +74,7 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   const manifestRes = await fetch(`${addonBase}/manifest.json`);
   assert.equal(manifestRes.status, 200);
   assert.equal(manifestRes.headers.get('access-control-allow-origin'), '*');
+  assert.equal(manifestRes.headers.get('x-accel-expires'), '60');
   const manifest = await manifestRes.json();
   assert.equal(manifest.id, 'com.fanpelis.stremio');
   assert.equal(manifest.name, 'Fanpelis');

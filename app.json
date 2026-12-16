@@ -1,0 +1,40 @@
+{
+  "name": "fanpelis-stremio",
+  "description": "Fanpelis: addon Stremio solo para streams HLS, MP4 y DASH; identifica títulos internamente sin clave TMDB obligatoria.",
+  "repository": "https://github.com/noe359866-code/Master-HLS",
+  "keywords": ["stremio", "addon", "node", "streams"],
+  "env": {
+    "NODE_ENV": {
+      "description": "Entorno de producción.",
+      "value": "production"
+    },
+    "PUBLIC_URL": {
+      "description": "Opcional. Origen HTTPS fijo si usas un dominio personalizado.",
+      "required": false
+    },
+    "CONFIG_SECRET": {
+      "description": "Opcional. Conserva el mismo valor si usas enlaces personales cifrados anteriores.",
+      "required": false
+    },
+    "TMDB_API_KEY": {
+      "description": "Opcional. Solo mejora la identificación interna de títulos; no publica catálogos.",
+      "required": false
+    }
+  },
+  "scripts": {
+    "start": "npm start"
+  },
+  "healthchecks": {
+    "web": [
+      {
+        "type": "startup",
+        "name": "web health",
+        "description": "Comprueba que el servicio web está disponible.",
+        "path": "/health",
+        "attempts": 3
+      }
+    ]
+  },
+  "stack": "heroku-22",
+  "buildpacks": [{ "url": "heroku/nodejs" }]
+}

@@ -248,6 +248,26 @@ test('stream resolver combines Interestelar and Interstellar, maps TMDB and loca
   assert.equal(episode.episode, 1);
 });
 
+test('targeted series metadata finds an episode beyond the generic 2,000-entry cap without sharing its cache', async (t) => {
+  const id = 'tt1234567';
+  const videos = Array.from({ length: 2002 }, (_, index) => ({
+    id: `${id}:1:${index + 1}`, title: `Episode ${index + 1}`, season: 1, episode: index + 1,
+  }));
+  const { base } = await fixture(t, (url) => {
+    if (url.pathname.endsWith(`/meta/series/${id}.json`)) return { data: { meta: { id, type: 'series', name: 'Long Series', videos } } };
+    return null;
+  });
+  const config = keyless(base);
+  const generic = await fetchNuvioMeta('series', id, config);
+  assert.equal(generic.videos.length, 2000);
+  const target = await resolveMediaMetadata(parseStremioId('series', `${id}:1:2001`), '', config.tmdbApiBase, config);
+  assert.equal(target.episodeTitle, 'Episode 2001');
+  assert.equal(target.metadataIncomplete, false);
+  const next = await resolveMediaMetadata(parseStremioId('series', `${id}:1:2002`), '', config.tmdbApiBase, config);
+  assert.equal(next.episodeTitle, 'Episode 2002');
+  assert.equal((await fetchNuvioMeta('series', id, config, { season: 1, episode: 2001 })).videos.length, 1);
+});
+
 test('end-to-end: IMDb ID without a TMDB key reaches a Spanish-only Pelis182 result and verified HLS', async (t) => {
   let base = '';
   const searches = [];

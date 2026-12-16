@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import { limitCandidates } from '../src/providers/index.js';
+import { DEFAULT_USER_AGENT } from '../src/utils/http.js';
 import {
+  candidateIdentity,
   clearVerifyCache,
   detectDashAudioLanguage,
   detectHlsAudioLanguage,
@@ -105,11 +107,48 @@ test('toStremioStream marks estimated quality (~) and estimated weight (≈)', (
   assert.ok(!auto.title.includes('💾'), 'no size is invented when unknown');
 });
 
+test('candidate identities normalize header casing and order without merging different playback access', () => {
+  const url = 'https://cdn.example/movie.m3u8';
+  const base = candidateIdentity({ url, headers: { Referer: 'https://first.example/', Origin: 'https://first.example' } });
+  assert.equal(base, candidateIdentity({ url, headers: { origin: 'https://first.example', referer: 'https://first.example/' } }));
+  assert.equal(candidateIdentity({ url }), candidateIdentity({ url, headers: { 'user-agent': DEFAULT_USER_AGENT } }));
+  assert.notEqual(base, candidateIdentity({ url, headers: { Referer: 'https://second.example/', Origin: 'https://first.example' } }));
+  assert.notEqual(base, candidateIdentity({ url: `${url}?token=other`, headers: { Referer: 'https://first.example/', Origin: 'https://first.example' } }));
+});
+
+test('subtitle URLs reject unsafe schemes, private hosts and credentials without breaking valid tracks', () => {
+  const stream = toStremioStream({ url: 'https://cdn.example/movie.m3u8', subtitles: [
+    { url: 'javascript:alert(1)', lang: 'spa' }, { url: 'data:text/vtt,unsafe', lang: 'spa' },
+    { url: 'http://127.0.0.1/private.vtt', lang: 'spa' }, { url: 'http://[::1]/private.vtt' },
+    { url: 'https://localhost/private.vtt' }, { url: 'https://user:pass@subs.example/private.vtt' },
+    { url: 'https://subs.example/thumbnail.vtt' }, { url: 'https://subs.example/es.vtt', lang: 'spa' },
+    { url: 'https://subs.example/en.vtt', lang: 42 },
+  ] });
+  assert.deepEqual(stream.subtitles, [
+    { id: 'sub-1', url: 'https://subs.example/es.vtt', lang: 'spa' },
+    { id: 'sub-2', url: 'https://subs.example/en.vtt', lang: 'spa' },
+  ]);
+  assert.equal(toStremioStream({ url: 'https://cdn.example/movie.m3u8', subtitles: [{ url: 'javascript:alert(1)' }] }).subtitles, undefined);
+});
+
 test('formatBytes renders human readable sizes', () => {
   assert.equal(formatBytes(1_500_000_000), '1.40 GB');
   assert.equal(formatBytes(734_003_200), '700.0 MB');
   assert.equal(formatBytes(0), '');
   assert.equal(formatBytes(undefined), '');
+});
+
+test('an opaque MP4 HEAD failure is not cached as a dead stream', async (t) => {
+  clearVerifyCache();
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return { status: 0, ok: false, headers: new Headers(), body: null };
+  });
+  const candidate = { url: 'https://cdn.example/opaque.mp4' };
+  assert.equal(await verifyCandidateStream(candidate), null);
+  assert.equal(await verifyCandidateStream(candidate), null);
+  assert.equal(calls, 2);
 });
 
 test('verifyCandidateStream reads HLS master height, estimates weight from the variant and caches', async (t) => {

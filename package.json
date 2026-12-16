@@ -1,13 +1,15 @@
 {
   "name": "fanpelis",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "description": "Fanpelis — addon de Stremio solo para streams HLS/MP4/DASH; identifica títulos internamente con Nuvio/Cinemeta sin clave TMDB personal.",
   "type": "module",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "check:beamup": "node scripts/check-beamup.js --offline",
+    "smoke:http": "node scripts/http-smoke.js"
   },
   "engines": {
     "node": ">=20.19.0"
@@ -19,5 +21,8 @@
   },
   "overrides": {
     "css-what": "^8.1.0"
+  },
+  "devDependencies": {
+    "stremio-addon-linter": "1.7.0"
   }
 }

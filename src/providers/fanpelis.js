@@ -256,29 +256,31 @@ async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs,
     observe?.({ stage: 'search', format: 'json', requestedUrl: searchUrl, response: res,
       entries: posts.length, matched: Boolean(candidate) });
 
+    // A 404/HTML at the final mirror still tells us where HTML fallback and
+    // relative card links belong. An explicit API override stays separate.
+    const redirectedOrigin = res.url ? getOrigin(res.url) : '';
+    if (!config.fanpelisApiUrl && redirectedOrigin && redirectedOrigin !== activeBase) {
+      activeBase = redirectedOrigin;
+      apiUrl = `${activeBase}/api/rest`;
+    }
     if (res.ok && res.data && typeof res.data === 'object') {
       apiAvailable = true;
-      const redirectedOrigin = res.url ? getOrigin(res.url) : '';
-      if (!config.fanpelisApiUrl && redirectedOrigin && redirectedOrigin !== activeBase) {
-        activeBase = redirectedOrigin;
-        apiUrl = `${activeBase}/api/rest`;
-      }
       if (candidate) {
         matchedPost = candidate;
         break;
       }
     } else if (!apiAvailable) {
       // Endpoint `/api/rest/search` is not available on this host; fall back to HTML immediately
-      return { apiAvailable: false, streams: [] };
+      return { apiAvailable: false, streams: [], baseUrl: activeBase };
     }
   }
 
-  if (!matchedPost) return { apiAvailable, streams: [] };
+  if (!matchedPost) return { apiAvailable, streams: [], baseUrl: activeBase };
 
   let targetPostIds = [matchedPost._id];
   if (meta.type === 'series') {
     if (!(Number.isInteger(meta.season) && Number.isInteger(meta.episode))) {
-      return { apiAvailable, streams: [] };
+      return { apiAvailable, streams: [], baseUrl: activeBase };
     }
     const epUrl = `${apiUrl}/episodes?${new URLSearchParams({ post_id: String(matchedPost._id) })}`;
     const epRes = await fetchJson(epUrl, {
@@ -290,7 +292,7 @@ async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs,
     const matchedEps = pickFanPelisApiEpisodes(epList, meta);
     observe?.({ stage: 'episode', format: 'json', requestedUrl: epUrl, response: epRes,
       entries: epList.length, matched: matchedEps.length > 0 });
-    if (!matchedEps.length) return { apiAvailable, streams: [] };
+    if (!matchedEps.length) return { apiAvailable, streams: [], baseUrl: activeBase };
     targetPostIds = matchedEps.slice(0, 2).map((ep) => ep._id);
   }
 
@@ -315,7 +317,7 @@ async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs,
     }
   }
 
-  if (!collectedEmbeds.length) return { apiAvailable, streams: [] };
+  if (!collectedEmbeds.length) return { apiAvailable, streams: [], baseUrl: activeBase };
 
   const groups = await mapLimit(collectedEmbeds.slice(0, 6), 3, (emb) =>
     extractFanPelisEmbedStreams(emb, {
@@ -325,7 +327,7 @@ async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs,
     }),
   );
 
-  return { apiAvailable, streams: fulfilledValues(groups) };
+  return { apiAvailable, streams: fulfilledValues(groups), baseUrl: activeBase };
 }
 
 export async function resolveFanPelisStreams(meta, config = {}, { observe } = {}) {
@@ -343,17 +345,18 @@ export async function resolveFanPelisStreams(meta, config = {}, { observe } = {}
   if (apiResult.streams.length > 0) return apiResult.streams;
 
   // 2. HTML fallback (`/?s=...` -> card page -> episode page -> embedded players)
-  const headers = buildBrowserHeaders({ Referer: `${baseUrl}/` });
+  const htmlBaseUrl = apiResult.baseUrl || baseUrl;
+  const headers = buildBrowserHeaders({ Referer: `${htmlBaseUrl}/` });
   let best = null;
   let bestScore = 0;
   for (const q of queries) {
-    const searchUrl = `${baseUrl}/?s=${encodeURIComponent(q)}`;
+    const searchUrl = `${htmlBaseUrl}/?s=${encodeURIComponent(q)}`;
     const res = await fetchText(searchUrl, {
       headers,
       timeoutMs: Math.min(timeoutMs, 7500),
       retries: 1,
     });
-    const cards = res.ok && res.text ? parseFanPelisCards(res.text, res.url || baseUrl) : [];
+    const cards = res.ok && res.text ? parseFanPelisCards(res.text, res.url || htmlBaseUrl) : [];
     for (const card of cards) {
       const score = scoreCard(card, meta);
       if (score > bestScore) {

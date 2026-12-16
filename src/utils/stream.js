@@ -3,6 +3,7 @@ import { TtlCache } from './cache.js';
 import { credentialFingerprint } from './cache-key.js';
 import { getRequestContext, remainingBudgetMs } from './context.js';
 import { DEFAULT_USER_AGENT, fetchText, fetchWithTimeout, readBodyCapped, resolveUrl, withHttpResponse } from './http.js';
+import { assertOutboundUrl } from './outbound.js';
 
 const BLACKLIST_PATTERNS = [
   /test-videos\.co\.uk/i,
@@ -19,6 +20,18 @@ const BLACKLIST_PATTERNS = [
 export function isBlacklistedUrl(url) {
   if (!url || typeof url !== 'string') return true;
   return BLACKLIST_PATTERNS.some((re) => re.test(url));
+}
+
+/** Subtitles are handed to the playback client: never emit unsafe or private URLs. */
+export function sanitizeSubtitle(subtitle, fallback = 'spa') {
+  const raw = typeof subtitle?.url === 'string' ? subtitle.url.trim() : '';
+  if (!/^https?:\/\//i.test(raw) || isBlacklistedUrl(raw)) return null;
+  try {
+    const parsed = new URL(assertOutboundUrl(raw, { allowPrivate: false }));
+    if (parsed.username || parsed.password) return null;
+    const lang = typeof subtitle.lang === 'string' ? subtitle.lang.trim().slice(0, 32) : '';
+    return { url: raw, lang: lang || fallback };
+  } catch { return null; }
 }
 
 /**
@@ -159,6 +172,10 @@ export function detectQuality(url = '', label = '', detectedHeight = 0) {
   for (const [re, value] of QUALITY_ALIASES) {
     if (re.test(combined)) return value;
   }
+  // Keep an explicit nonstandard provider claim (e.g. VidRift's 960p), but
+  // never treat it as measured or invent a marketing tier from it.
+  const numeric = String(label || '').match(/\b(\d{3,4})p\b/i);
+  if (numeric && Number(numeric[1]) > 0) return `${Number(numeric[1])}p`;
   // No measured height and no recognizable token: don't invent an "HD" claim.
   return 'Auto';
 }
@@ -395,11 +412,28 @@ export function clearVerifyCache() {
   verifyCache.clear();
 }
 
+function playbackHeaders(headers) {
+  const normalized = new Headers({ 'User-Agent': DEFAULT_USER_AGENT });
+  for (const [name, value] of new Headers(headers || {})) normalized.set(name, value);
+  return normalized;
+}
+
+/** The same CDN URL can require different Referer/Origin or credentials per provider. */
+export function candidateIdentity(candidate) {
+  try {
+    return credentialFingerprint(JSON.stringify([
+      candidate.url, [...playbackHeaders(candidate.headers)].sort(([a], [b]) => a.localeCompare(b)),
+    ]));
+  } catch {
+    return null; // malformed provider headers must not crash the whole resolution
+  }
+}
+
 function verifyCacheKey(candidate) {
-  const headers = [...new Headers(candidate.headers || {})].sort(([a], [b]) => a.localeCompare(b));
   // A stream authenticated under one set of headers must not validate another
   // user's URL; avoid putting tokens or signed query strings in the Map key.
-  return credentialFingerprint(JSON.stringify([candidate.url, candidate.format, headers]));
+  const identity = candidateIdentity(candidate);
+  return identity ? credentialFingerprint(JSON.stringify([identity, candidate.format])) : null;
 }
 
 function looksLikeHtml(snippet) {
@@ -423,6 +457,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
   } catch {
     return null; // malformed provider headers must not fail the entire request
   }
+  if (!cacheKey) return null;
   if (!bypassCache) {
     const cached = verifyCache.get(cacheKey);
     if (cached) {
@@ -444,10 +479,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
     return null;
   };
 
-  const headers = {
-    'User-Agent': DEFAULT_USER_AGENT,
-    ...(candidate.headers || {}),
-  };
+  const headers = Object.fromEntries(playbackHeaders(candidate.headers));
 
   try {
     if (kind === 'dash') {
@@ -570,6 +602,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
       acceptUrl,
     });
 
+    if (res.status === 0) return null; // opaque/transport failure is not proof of a dead URL
     if ([403, 405, 501].includes(res.status)) {
       const probe = await withHttpResponse(candidate.url, {
         headers: { ...headers, Range: 'bytes=0-1023' },
@@ -582,6 +615,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
       }));
       if (looksLikeHtml(probe.snippet)) return markDead();
       res = probe.response;
+      if (res.status === 0) return null;
     }
 
     const okStatus = res.status === 200 || res.status === 206;
@@ -699,12 +733,9 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
 
   const validSubtitles = Array.isArray(candidate.subtitles)
     ? candidate.subtitles
-        .filter((s) => s?.url && !isBlacklistedUrl(s.url))
-        .map((s, idx) => ({
-          id: `sub-${idx + 1}`,
-          url: s.url,
-          lang: s.lang || 'spa',
-        }))
+        .map((s) => sanitizeSubtitle(s))
+        .filter(Boolean)
+        .map((s, idx) => ({ id: `sub-${idx + 1}`, ...s }))
     : [];
 
   // Weight: exact for MP4 (Content-Length), approximate for HLS (bitrate x

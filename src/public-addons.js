@@ -42,21 +42,33 @@ function cacheMeta(key, value) {
 /** Keep only the title, release year, ID equivalence and exact episode names.
  * Provider searches do not use Stremio fiches, images, trailers or synopses.
  */
-function compactMeta(source, type) {
+function episodeKey(target) {
+  return Number.isInteger(target?.season) && target.season >= 0 && Number.isInteger(target?.episode) && target.episode >= 1
+    ? `${target.season}:${target.episode}` : '';
+}
+
+function compactMeta(source, type, target) {
   if (!source || source.type !== type || !validPublicId(source.id) || !text(source.name, 300)) return null;
   const id = source.id.toLowerCase();
   const tmdbId = nuvioTmdbId(source, type);
-  const videos = type === 'series' && Array.isArray(source.videos)
-    ? source.videos.slice(0, 2000).flatMap((video) => {
+  const requested = type === 'series' ? episodeKey(target) : '';
+  const videos = [];
+  if (type === 'series' && Array.isArray(source.videos)) {
+    // A generic lookup keeps a bounded sample. A stream request needs only the
+    // exact episode, even when it lies after the first 2,000 entries.
+    const entries = requested ? source.videos : source.videos.slice(0, 2000);
+    for (const video of entries) {
       const episode = video?.episode ?? video?.number;
       const videoId = typeof video?.id === 'string' ? video.id.toLowerCase() : '';
       if (!/^(?:tt\d{5,12}|tmdb:\d{1,12}):\d{1,3}:\d{1,4}$/.test(videoId) ||
           !Number.isInteger(video.season) || !Number.isInteger(episode) ||
-          video.season < 0 || episode < 1 ||
-          videoId !== `${id}:${video.season}:${episode}`) return [];
-      return { id: videoId, title: text(video.title || video.name, 300) || `Episodio ${episode}`,
-        season: video.season, episode };
-    }) : [];
+          video.season < 0 || episode < 1 || videoId !== `${id}:${video.season}:${episode}`) continue;
+      if (requested && `${video.season}:${episode}` !== requested) continue;
+      videos.push({ id: videoId, title: text(video.title || video.name, 300) || `Episodio ${episode}`,
+        season: video.season, episode });
+      if (requested) break;
+    }
+  }
   return {
     id, type, name: text(source.name, 300),
     ...(text(source.releaseInfo || source.year, 40) ? { releaseInfo: text(source.releaseInfo || source.year, 40) } : {}),
@@ -68,10 +80,10 @@ function compactMeta(source, type) {
 }
 
 /** Only validated IDs are ever requested; config bases are server-owned. */
-export async function fetchNuvioMeta(type, id, config = {}) {
+export async function fetchNuvioMeta(type, id, config = {}, target) {
   if (!['movie', 'series'].includes(type) || !validPublicId(id)) return null;
   const base = nuvioConfiguredBase(config);
-  const key = `nuvio:${base}:${type}:${id}`;
+  const key = `nuvio:${base}:${type}:${id}:${type === 'series' ? episodeKey(target) : ''}`;
   const cached = metadataCache.get(key);
   if (cached) return cached;
   const result = await fetchJson(`${base}/meta/${type}/${encodeURIComponent(id)}.json`, {
@@ -82,14 +94,14 @@ export async function fetchNuvioMeta(type, id, config = {}) {
   const requestedId = id.toLowerCase();
   if (requestedId.startsWith('tt') ? meta.id.toLowerCase() !== requestedId
     : meta.id.toLowerCase() !== requestedId && nuvioTmdbId(meta, type) !== requestedId.slice(5)) return null;
-  const compact = compactMeta(meta, type);
+  const compact = compactMeta(meta, type, target);
   return compact ? cacheMeta(key, compact) : null;
 }
 
-export async function fetchCinemetaMeta(type, imdbId, config = {}) {
+export async function fetchCinemetaMeta(type, imdbId, config = {}, target) {
   if (!['movie', 'series'].includes(type) || !/^tt\d{5,12}$/i.test(imdbId || '')) return null;
   const base = cinematBase(config);
-  const key = `cinemeta:${base}:${type}:${imdbId}`;
+  const key = `cinemeta:${base}:${type}:${imdbId}:${type === 'series' ? episodeKey(target) : ''}`;
   const cached = metadataCache.get(key);
   if (cached) return cached;
   const result = await fetchJson(`${base}/meta/${type}/${imdbId}.json`, {
@@ -99,7 +111,7 @@ export async function fetchCinemetaMeta(type, imdbId, config = {}) {
   if (!meta || meta.type !== type || String(meta.id || meta.imdb_id).toLowerCase() !== imdbId.toLowerCase()) {
     return null;
   }
-  const compact = compactMeta({ ...meta, id: meta.id || imdbId }, type);
+  const compact = compactMeta({ ...meta, id: meta.id || imdbId }, type, target);
   return compact ? cacheMeta(key, compact) : null;
 }
 

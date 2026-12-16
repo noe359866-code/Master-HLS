@@ -189,11 +189,16 @@ test('sync rejects unexpected CLI data, failed scans, or another account', async
   assert.equal(existsSync(path.join(files.dir, 'known_hosts')), false);
 });
 
-test('Beamup Action is manual, uses a PAT only to register/revoke and never stores the private key as an output', () => {
+test('Beamup Action deploys main automatically or manually, uses a PAT only to register/revoke and never stores the private key as an output', () => {
   const workflow = readFileSync(new URL('../.github/workflows/deploy-beamup.yml', import.meta.url), 'utf8');
   assert.match(workflow, /on:\s*\n\s*workflow_dispatch:/);
-  assert.doesNotMatch(workflow, /^\s+push:/m);
-  assert.match(workflow, /default: fanpelis-stremio-docker/);
+  assert.match(workflow, /^\s+push:\s*\n\s+branches: \[main\]/m);
+  assert.match(workflow, /paths-ignore:/);
+  assert.match(workflow, /inputs\.project_name \|\| vars\.BEAMUP_PROJECT/);
+  assert.match(workflow, /node scripts\/beamup-project\.js/);
+  assert.match(workflow, /node-version-file: '\.nvmrc'/);
+  assert.match(workflow, /node scripts\/check-beamup\.js --offline/);
+  assert.match(workflow, /node scripts\/http-smoke\.js/);
   assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/);
   assert.equal([...workflow.matchAll(/secrets\.BEAMUP_GH_TOKEN/g)].length, 2);
   assert.doesNotMatch(workflow, /BEAMUP_SSH_PRIVATE_KEY|ssh_private_key:|private_key=/);

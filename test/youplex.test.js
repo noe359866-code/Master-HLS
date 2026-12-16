@@ -142,6 +142,17 @@ test('mapYouplexSources filters to 4K, tags SUB and carries subtitles/headers', 
 
 /* ------------------------------ resolver (integration) ------------------------------ */
 
+test('Youplex drops unsafe subtitle schemes and private hosts before exposing them', () => {
+  const streams = mapYouplexSources({ sources: [{ url: 'https://cdn.example/4k.m3u8', quality: '4K' }], subtitles: [
+    { url: 'javascript:alert(1)', lang: 'spa' }, { url: 'http://127.0.0.1/private.vtt', lang: 'spa' },
+    { url: 'https://localhost/private.vtt', lang: 'spa' }, { url: 'https://user:pass@subs.example/private.vtt' },
+    { url: 'https://subs.example/es.vtt', lang: 'spa' }, { url: 'https://subs.example/en.vtt', lang: 12 },
+  ] });
+  assert.deepEqual(streams[0].subtitles, [
+    { url: 'https://subs.example/es.vtt', lang: 'spa' }, { url: 'https://subs.example/en.vtt', lang: 'eng' },
+  ]);
+});
+
 test('resolveYouplexStreams resolves an encrypted 4K scrape response', async (t) => {
   let base = '';
   let sawQuery = null;

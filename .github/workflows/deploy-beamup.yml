@@ -1,39 +1,46 @@
 name: Publicar en Beamup
 
-# Manual only. Each run creates a temporary SSH key on the runner, registers its
-# public half on the GitHub owner's account, syncs Beamup and revokes it at the
-# end. A one-time BEAMUP_GH_TOKEN (account Git SSH keys: Read and write) is
-# required; GITHUB_TOKEN cannot manage an account's SSH keys.
-# Beamup's remote uses HEAD:master, not GitHub's main branch.
+# Igual que Magnetar: buildpack de Node/Herokuish, Procfile y CHECKS. Beamup
+# usa HEAD:master; el proyecto por defecto viene de beamup.json. Cada ejecución
+# registra y revoca su propia clave SSH; GITHUB_TOKEN no gestiona claves de cuenta.
 on:
   workflow_dispatch:
     inputs:
       project_name:
-        description: 'Nombre Beamup; debe incluir docker porque el repositorio contiene Dockerfile'
-        required: true
+        description: 'Proyecto Beamup opcional (vacío = beamup.json; no puede contener docker)'
+        required: false
         type: string
-        default: fanpelis-stremio-docker
+      url:
+        description: 'Origen HTTPS oficial ya conocido (opcional; vacío = calcularlo)'
+        required: false
+        type: string
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'test/**'
+      - 'public/audio/**'
+      - 'docker/**'
 
 permissions:
   contents: read
 
 concurrency:
-  group: beamup-${{ inputs.project_name }}
+  group: beamup-deploy
   cancel-in-progress: false
 
 jobs:
   deploy:
-    # Secrets are never exposed to runs dispatched from an unmerged branch.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      BEAMUP_PROJECT: ${{ inputs.project_name }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0  # Beamup's Dokku remote rejects shallow updates.
+          fetch-depth: 0  # Dokku rechaza clones shallow.
           persist-credentials: false
+
       - name: Evitar repetir un SHA antiguo de main
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,24 +53,32 @@ jobs:
             exit 1
           fi
           if [[ "$GITHUB_SHA" != "$latest_main" ]]; then
-            echo "::error::Este run usa $GITHUB_SHA, pero main está en $latest_main. Re-run jobs reutiliza el SHA anterior; abre Run workflow para crear una ejecución nueva desde main."
+            echo "::error::Este run usa $GITHUB_SHA, pero main está en $latest_main. Re-run jobs reutiliza el SHA anterior; abre Run workflow desde main o espera al despliegue del commit más reciente."
             exit 1
           fi
+
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version-file: '.nvmrc'
           cache: npm
-      - name: Validar proyecto y ejecutar pruebas antes de solicitar acceso SSH
-        shell: bash
+
+      - name: Resolver el proyecto y el origen oficial
+        id: project
+        env:
+          REQUESTED_PROJECT: ${{ inputs.project_name || vars.BEAMUP_PROJECT }}
+          REQUESTED_URL: ${{ inputs.url || vars.BEAMUP_URL }}
+        run: node scripts/beamup-project.js
+
+      - name: Instalar dependencias y comprobar el contrato de Beamup
         run: |
-          set -euo pipefail
-          if [[ ! "$BEAMUP_PROJECT" =~ ^[a-z][a-z0-9-]{1,48}[a-z0-9]$ || ( -f Dockerfile && "$BEAMUP_PROJECT" != *docker* ) ]]; then
-            echo '::error::El nombre debe ser minúsculo y contener docker (este proyecto usa Dockerfile en Beamup).'
-            exit 1
-          fi
-          npm ci
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund
+          node scripts/check-beamup.js --offline
           npm audit --audit-level=moderate
+
+      - name: Ejecutar pruebas y smoke HTTP antes de solicitar SSH
+        run: |
           npm test
+          node scripts/http-smoke.js
 
       - name: Preparar cliente Beamup antes de generar credenciales
         run: npm install --global beamup-cli@1.3.2 --ignore-scripts --no-audit --no-fund --silent
@@ -80,40 +95,53 @@ jobs:
           for intento in 1 2 3; do
             if timeout 60s node scripts/beamup-sync-keys.js; then exit 0; fi
             echo "Sincronización pendiente ($intento/3); reintentando…"
-            sleep 5
+            sleep 10
           done
           echo '::error::Beamup no sincronizó las claves de la cuenta GitHub.'
           exit 1
 
-      - name: Desplegar el commit probado en Beamup
+      - name: Empujar HEAD:master a Beamup (buildpack + linter)
         id: deploy
+        env:
+          BEAMUP_PROJECT: ${{ steps.project.outputs.project }}
+          BEAMUP_HASH: ${{ steps.project.outputs.username_hashed }}
         shell: bash
         run: |
           set -euo pipefail
           key_dir="$RUNNER_TEMP/beamup-ephemeral"
           test -s "$key_dir/id_ed25519"
-          # The sync step obtained this host key; reuse it for the push.
           test -s "$key_dir/known_hosts"
-          username_hashed=$(printf '%s\n' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]' | sha256sum | cut -c1-12)
-          git remote add beamup "dokku@a.baby-beamup.club:${username_hashed}/${BEAMUP_PROJECT}"
+          git remote add beamup "dokku@a.baby-beamup.club:${BEAMUP_HASH}/${BEAMUP_PROJECT}"
           echo "Commit de GitHub: $GITHUB_SHA"
-          # No key material in the checkout, environment outputs or action logs.
+          # Equivale a git push --force beamup HEAD:master. El helper añade
+          # --porcelain y fuerza un commit vacío solo en el runner si el SHA ya está.
           GIT_SSH_COMMAND="ssh -i $key_dir/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$key_dir/known_hosts -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
             bash scripts/beamup-push.sh
-          echo "username_hashed=$username_hashed" >> "$GITHUB_OUTPUT"
 
-      - name: Comprobar HTTPS, salud y solo stream sin catálogos antes de anunciar el enlace
+      - name: Comprobar HTTPS, salud y manifiesto antes de anunciar el enlace
         id: verify
         env:
-          BEAMUP_ORIGIN: https://${{ steps.deploy.outputs.username_hashed }}-${{ inputs.project_name }}.baby-beamup.club
-        run: node scripts/check-beamup.js "$BEAMUP_ORIGIN"
+          BEAMUP_ORIGIN: ${{ steps.project.outputs.origin }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for intento in $(seq 1 20); do
+            if curl -fsS --connect-timeout 5 --max-time 8 -o /dev/null "$BEAMUP_ORIGIN/health?_=$(date +%s)" && \
+               code=$(curl -fsS --connect-timeout 5 --max-time 8 -o /dev/null -w '%{http_code}' "$BEAMUP_ORIGIN/manifest.json"); then
+              echo "Salud y manifiesto responden (HTTP $code)."
+              break
+            fi
+            echo "Intento $intento/20: el addon aún no responde en $BEAMUP_ORIGIN"
+            if [[ "$intento" != 20 ]]; then sleep 10; fi
+          done
+          node scripts/check-beamup.js "$BEAMUP_ORIGIN"
 
       - name: Obtener los logs del servicio si falla la comprobación HTTPS
         if: failure() && steps.deploy.outcome == 'success' && steps.verify.outcome == 'failure'
         continue-on-error: true
         timeout-minutes: 2
         env:
-          BEAMUP_APP: ${{ steps.deploy.outputs.username_hashed }}-${{ inputs.project_name }}
+          BEAMUP_APP: ${{ steps.project.outputs.username_hashed }}-${{ steps.project.outputs.project }}
         shell: bash
         run: |
           set -euo pipefail
@@ -140,7 +168,7 @@ jobs:
       - name: Publicar enlace solo después de verificar y revocar la clave
         if: success()
         env:
-          BEAMUP_ORIGIN: https://${{ steps.deploy.outputs.username_hashed }}-${{ inputs.project_name }}.baby-beamup.club
+          BEAMUP_ORIGIN: ${{ steps.project.outputs.origin }}
         shell: bash
         run: |
           printf '### Beamup verificado\n\n- Instalar en Stremio: `%s/manifest.json`\n- Configurar: `%s/configure`\n' \

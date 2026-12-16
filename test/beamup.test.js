@@ -1,17 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import http from 'node:http';
 import test from 'node:test';
 import { getBaseConfig } from '../src/config.js';
-import { createApp } from '../src/server.js';
+import { buildManifest, createApp } from '../src/server.js';
 import { checkBeamup, normalizeBeamupOrigin, runBeamupCheck } from '../scripts/check-beamup.js';
 
-const origin = 'https://a1b2c3d4e5f6-fanpelis-stremio-docker.baby-beamup.club';
+const origin = 'https://a1b2c3d4e5f6-fanpelis-stremio.baby-beamup.club';
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-const manifest = {
-  id: 'com.fanpelis.stremio', version: VERSION, resources: ['stream'], catalogs: [],
-  logo: `${origin}/assets/logo-small.png?v=${VERSION}`,
-  background: `${origin}/assets/hero.jpg?v=${VERSION}`,
-};
+const manifest = buildManifest(getBaseConfig({}), origin);
 const health = { ok: true, addon: 'Fanpelis', version: VERSION, streamOnly: true };
 
 function successfulFetch(url) {
@@ -49,6 +46,7 @@ test('Beamup accepts only a public HTTPS deployment origin, not install links or
 test('Beamup check validates the stream-only addon, HTTPS artwork and absent public catalog/meta routes', async (t) => {
   const config = getBaseConfig({ PORT: '7412', TMDB_API_KEY: 'server-key', ENABLE_CATALOGS: '1' });
   assert.equal(config.port, 7412); // Beamup supplies PORT; the app must honor it.
+  assert.equal(config.trustProxyHops, 0); // The platform Nginx does not overwrite forwarded headers.
   const server = createApp({ baseConfig: config }).listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => server.close());
@@ -58,13 +56,25 @@ test('Beamup check validates the stream-only addon, HTTPS artwork and absent pub
     const parsed = new URL(url);
     requests.push(`${options.method} ${parsed.pathname}`);
     assert.equal(parsed.origin, origin); // Never probe some other host.
-    return fetch(`${local}${parsed.pathname}${parsed.search}`, {
-      ...options,
-      headers: {
-        ...options.headers,
-        'X-Forwarded-Host': new URL(origin).host,
-        'X-Forwarded-Proto': 'https',
-      },
+    if (parsed.pathname === '/health') {
+      assert.equal(parsed.searchParams.get('beamup'), '1');
+      assert.match(parsed.searchParams.get('_'), /^\d+$/); // A fresh key on every verification.
+      assert.equal(options.headers['Cache-Control'], 'no-cache');
+    }
+    return new Promise((resolve, reject) => {
+      const req = http.request(`${local}${parsed.pathname}${parsed.search}`, {
+        method: options.method, signal: options.signal,
+        headers: { ...options.headers, Host: new URL(origin).hostname.split('.')[0] },
+      }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('error', reject);
+        res.on('end', () => resolve(new Response(options.method === 'HEAD' ? null : Buffer.concat(chunks), {
+          status: res.statusCode, headers: res.headers,
+        })));
+      });
+      req.on('error', reject);
+      req.end();
     });
   };
   const result = await checkBeamup(origin, { fetchImpl });
@@ -94,6 +104,14 @@ test('Beamup check rejects any catalog or meta announced, even if stream is pres
     await assert.rejects(checkBeamup(origin, { fetchImpl }), /exclusivamente stream/);
     assert.deepEqual(calls, ['/health', '/manifest.json']);
   }
+});
+
+test('Beamup check reports a stale manifest version separately from invalid stream resources', async () => {
+  const fetchImpl = async (url) => {
+    const path = new URL(url).pathname;
+    return Response.json(path === '/health' ? health : { ...manifest, version: '0.0.0' });
+  };
+  await assert.rejects(checkBeamup(origin, { fetchImpl }), /manifest\.json: versión 0\.0\.0 distinta de .*caché/);
 });
 
 test('Beamup check refuses to announce a link when the manifest points to foreign artwork', async () => {
@@ -137,7 +155,12 @@ test('Beamup reports HTTP redirects instead of calling them a network failure an
       assert.equal(error.status, 302);
       return true;
     });
-    assert.deepEqual(calls, [[`${origin}/health`, 'manual']]);
+    assert.equal(calls.length, 1);
+    const [url, redirect] = calls[0];
+    assert.equal(new URL(url).pathname, '/health');
+    assert.equal(new URL(url).searchParams.get('beamup'), '1');
+    assert.match(new URL(url).searchParams.get('_'), /^\d+$/);
+    assert.equal(redirect, 'manual');
   }
   const calls = [];
   const fetchImpl = async (url, options) => {
