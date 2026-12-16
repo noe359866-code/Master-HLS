@@ -436,6 +436,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
           // from another user's config after a signed URL has expired.
           bypassCache: true,
           allowUrl,
+          onIncomplete: () => { verificationIncomplete = true; },
         }), { enforce: true }).catch((error) => {
           if (error instanceof BudgetExceededError) {
             verificationIncomplete = true;
