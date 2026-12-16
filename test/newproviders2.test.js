@@ -29,7 +29,7 @@ import {
   vidRiftCandidates,
 } from '../src/providers/vidrift.js';
 import { clearStreamCache, resolveAllStreams } from '../src/providers/index.js';
-import { clearVerifyCache, verifyCandidateStream } from '../src/utils/stream.js';
+import { clearVerifyCache, toStremioStream, verifyCandidateStream } from '../src/utils/stream.js';
 import './helpers/hosts.js';
 
 const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
@@ -184,20 +184,27 @@ test('buildVidRiftEmbedUrl uses the documented movie/tv shapes', () => {
   assert.equal(buildVidRiftEmbedUrl({ type: 'series', tmdbId: 1399, season: 0, episode: 1 }), null);
 });
 
-test('vidRiftCandidates prefers orion streams, resolves relative URLs and keeps measured heights', () => {
+test('vidRiftCandidates prefers orion streams and keeps provider heights as estimates', () => {
   const streams = vidRiftCandidates(VIDRIFT_META, { baseUrl: 'https://embed.vidrift.net' });
   assert.equal(streams.length, 2);
   assert.equal(streams[0].url, 'https://embed.vidrift.net/api/orion/abc123/master.m3u8');
   assert.equal(streams[0].format, 'hls');
-  assert.equal(streams[0].detectedHeight, 1080);
+  assert.equal(streams[0].detectedHeight, undefined);
   assert.equal(streams[0].quality, '1080p');
-  assert.equal(streams[1].detectedHeight, 720);
+  assert.match(toStremioStream(streams[0]).name, /~1080p/);
+  assert.equal(streams[1].detectedHeight, undefined);
+  assert.equal(streams[1].quality, '720p');
   assert.equal(streams[0].headers.Referer, 'https://embed.vidrift.net/');
 
   // Mirrors are only used when Orion has nothing pre-warmed.
   const mirrors = vidRiftCandidates({ evionUrl: '/relay/evion/master.m3u8' }, { baseUrl: 'https://embed.vidrift.net' });
   assert.equal(mirrors.length, 1);
   assert.equal(mirrors[0].url, 'https://embed.vidrift.net/relay/evion/master.m3u8');
+  const invalid = vidRiftCandidates({ orionStreams: [{ url: '/invalid/master.m3u8', rungs: [{ height: -1 }, { height: 90000 }] }] });
+  assert.equal(invalid[0].quality, '');
+  const claimed = vidRiftCandidates({ orionStreams: [{ url: '/invalid/master.m3u8', rungs: [{ height: 2160 }] }] });
+  assert.equal(claimed[0].detectedHeight, undefined);
+  assert.match(toStremioStream(claimed[0]).name, /~4K/);
 });
 
 test('resolveVidRiftStreams reads pre-warmed streams plus subtitle tracks from the embed page', async (t) => {
@@ -261,7 +268,9 @@ test('resolveVidRiftStreams falls back to /api/boot and then the token-gated /ap
   const streams = await resolveVidRiftStreams({ type: 'series', tmdbId: 1399, season: 1, episode: 1 }, { vidriftBaseUrl: base });
   assert.equal(streams.length, 1);
   assert.equal(streams[0].url, `${base}/relay/got/master.m3u8`);
-  assert.equal(streams[0].detectedHeight, 960); // maxRes 4 → 4 × 240
+  assert.equal(streams[0].detectedHeight, undefined); // maxRes 4 → 4 × 240 is only a provider claim
+  assert.equal(streams[0].quality, '960p');
+  assert.match(toStremioStream(streams[0]).name, /~960p/);
   assert.ok(seen.includes('/api/boot/tv/1399/1/1?type=series&id=1399&source=0&provider=&shell=1&season=1&episode=1'));
   assert.ok(seen.some((path) => path.startsWith('/api/source/tv/1399/1/1?')));
 });

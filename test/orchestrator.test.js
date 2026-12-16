@@ -73,6 +73,49 @@ test('resolveAllStreams applies per-provider and total caps and records metrics'
   assert.equal(getProviderMetrics().VideoApp.calls, 1);
 });
 
+test('same CDN URL with distinct playback headers survives deduplication and verification', async (t) => {
+  clearStreamCache();
+  clearVerifyCache();
+  resetProviderMetrics();
+  const requests = [];
+  const handler = (req, res) => {
+    if (req.url === '/e/movie/551') {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      return res.end('<video src="https://cdn.example.com/shared/master.m3u8"></video>');
+    }
+    res.writeHead(404).end();
+  };
+  const appServer = http.createServer(handler);
+  const apiServer = http.createServer(handler);
+  const appPort = await listen(appServer);
+  const apiPort = await listen(apiServer);
+  t.after(() => { appServer.close(); apiServer.close(); });
+  const appBase = `http://127.0.0.1:${appPort}`;
+  const apiBase = `http://127.0.0.1:${apiPort}`;
+  const config = onlyVideoApp(appBase, { videoapiBaseUrl: apiBase, verifyStreams: true });
+  config.enableVideoAPI = true;
+  // The fixture's VideoApp and VideoAPI pages each return the same CDN URL but
+  // use different Referer values, as real mirrors can require different access.
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (url, options) => {
+    if (String(url) === 'https://cdn.example.com/shared/master.m3u8') {
+      requests.push(options.headers.get?.('referer') || options.headers.Referer || options.headers.referer);
+      if (requests.at(-1) === `${apiBase}/e/movie/551`) {
+        return Promise.resolve(new Response('#EXTM3U\n#EXTINF:10,\nsegment.ts\n', { status: 200 }));
+      }
+      return Promise.resolve(new Response(null, { status: 403 }));
+    }
+    return originalFetch(url, options);
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const target = parseStremioId('movie', 'tmdb:551');
+  const result = await resolveAllStreams(target, config, { bypassCache: true });
+  assert.equal(result.diagnostics.rawCandidates, 2);
+  assert.equal(result.streams.length, 1);
+  assert.equal(result.streams[0].behaviorHints.proxyHeaders.request.Referer, `${apiBase}/e/movie/551`);
+  assert.deepEqual(requests.sort(), [`${appBase}/e/movie/551`, `${apiBase}/e/movie/551`].sort());
+});
+
 test('provider timeout cancels pending work and is reported in diagnostics', async (t) => {
   clearStreamCache();
   resetProviderMetrics();

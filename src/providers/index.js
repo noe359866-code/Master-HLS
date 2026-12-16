@@ -5,6 +5,7 @@ import { credentialFingerprint } from '../utils/cache-key.js';
 import { BudgetExceededError, getRequestContext, remainingBudgetMs, runWithRequestContext, withBudget } from '../utils/context.js';
 import { assertOutboundUrl } from '../utils/outbound.js';
 import {
+  candidateIdentity,
   classifyMediaUrl,
   detectQuality,
   normalizeLanguage,
@@ -356,7 +357,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     ));
     const providerStats = {};
     const rawCandidates = [];
-    const seenUrls = new Set();
+    const seenCandidates = new Set();
 
     settled.forEach((res, idx) => {
       const providerName = enabledProviders[idx][0];
@@ -388,8 +389,9 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
         elapsedMs: res.elapsedMs,
       });
       for (const s of validOnly) {
-        if (seenUrls.has(s.url)) continue;
-        seenUrls.add(s.url);
+        const identity = candidateIdentity(s);
+        if (!identity || seenCandidates.has(identity)) continue;
+        seenCandidates.add(identity);
         rawCandidates.push(s);
       }
     });

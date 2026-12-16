@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import { withBudget } from '../src/utils/context.js';
-import { fetchText, fetchWithTimeout, setHttpLimits } from '../src/utils/http.js';
+import { fetchJson, fetchText, fetchWithTimeout, setHttpLimits } from '../src/utils/http.js';
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -25,6 +25,29 @@ test('fetchText deduplicates identical concurrent GETs', async (t) => {
   assert.equal(a.text, '<html>shared</html>');
   assert.equal(b.text, a.text);
   assert.equal(c.text, a.text);
+});
+
+test('fetchJson exposes the effective redirect URL for mirrors, including failed and invalid JSON responses', async (t) => {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/start') return res.writeHead(302, { Location: '/mirror/search?q=fixture' }).end();
+    if (req.url === '/missing') return res.writeHead(302, { Location: '/mirror/missing' }).end();
+    if (req.url === '/invalid') return res.writeHead(302, { Location: '/mirror/invalid' }).end();
+    if (req.url === '/mirror/search?q=fixture') return res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}');
+    if (req.url === '/mirror/invalid') return res.writeHead(200, { 'Content-Type': 'application/json' }).end('{invalid');
+    return res.writeHead(404).end();
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${port}`;
+  const success = await fetchJson(`${base}/start`, { retries: 0 });
+  assert.equal(success.url, `${base}/mirror/search?q=fixture`);
+  assert.deepEqual(success.data, { ok: true });
+  const missing = await fetchJson(`${base}/missing`, { retries: 0 });
+  assert.equal(missing.status, 404);
+  assert.equal(missing.url, `${base}/mirror/missing`);
+  const invalid = await fetchJson(`${base}/invalid`, { retries: 0 });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.url, `${base}/mirror/invalid`);
 });
 
 test('fetchText caps body size while streaming (maxBytes)', async (t) => {

@@ -162,13 +162,13 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
   if (titles.length === 0 || (!tmdbId && imdbId) || needsEpisode) {
     const nuvioId = imdbId || (tmdbId ? `tmdb:${tmdbId}` : null);
     const [localized, original] = await Promise.all([
-      nuvioId ? fetchNuvioMeta(type, nuvioId, addonConfig) : null,
-      imdbId ? fetchCinemetaMeta(type, imdbId, addonConfig) : null,
+      nuvioId ? fetchNuvioMeta(type, nuvioId, addonConfig, target) : null,
+      imdbId ? fetchCinemetaMeta(type, imdbId, addonConfig, target) : null,
     ]);
     const resolvedImdb = /^tt\d{5,12}$/i.test(localized?.id || '') ? localized.id.toLowerCase() : null;
     imdbId = imdbId || resolvedImdb;
     const cm = original || (resolvedImdb && remainingBudgetMs() > 600
-      ? await fetchCinemetaMeta(type, resolvedImdb, addonConfig) : null);
+      ? await fetchCinemetaMeta(type, resolvedImdb, addonConfig, target) : null);
     // Even a genuine 404 could become available later (e.g. newly indexed in
     // Nuvio). Cache the usable partial response briefly, never for six hours.
     if ((nuvioId && !localized) || (imdbId && !cm)) metadataIncomplete = true;

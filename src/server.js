@@ -17,22 +17,51 @@ const BEAMUP_SLUG = '[a-f0-9]{12}-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?';
 const BEAMUP_PUBLIC_HOST = new RegExp(`^(${BEAMUP_SLUG}\\.baby-beamup\\.club)(?::443)?$`, 'i');
 const BEAMUP_INTERNAL_HOST = new RegExp(`^(${BEAMUP_SLUG})(?::[0-9]+)?$`, 'i');
 
+function setNoStore(res, value = 'no-store') {
+  res.setHeader('Cache-Control', value);
+  // Beamup's Nginx otherwise caches plain 200/302 responses for two hours.
+  res.setHeader('X-Accel-Expires', '0');
+}
+
+function headerAuthority(value) {
+  const raw = String(value || '').trim();
+  if (!raw || /[\s,/@\\?#]/.test(raw)) return '';
+  try {
+    const url = new URL(`http://${raw}`);
+    return url.hostname && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash
+      ? url.host : '';
+  } catch { return ''; }
+}
+
+function forwardedValue(header, hops) {
+  if (!hops || !header) return '';
+  const parts = String(header).split(',').map((value) => value.trim());
+  // The closest trusted proxy is on the right; never use an untrusted leftmost value.
+  return parts[Math.max(0, parts.length - hops)] || '';
+}
+
 function getPublicBaseUrl(req, config) {
   if (config?.publicUrl) return config.publicUrl;
-  const firstHeader = (header) => String(header || '').split(',')[0].trim();
-  const protoHeader = firstHeader(req.headers['x-forwarded-proto']);
-  const forwardedHost = firstHeader(req.headers['x-forwarded-host']);
-  const rawHost = firstHeader(req.headers.host);
-  const hostHeader = forwardedHost || rawHost;
-  // Beamup's swarm Nginx may forward its single-label upstream name as Host
-  // instead of the public hostname. It still maps to <slug>.baby-beamup.club.
-  const forwardedInternal = forwardedHost.match(BEAMUP_INTERNAL_HOST);
-  const publicMatch = forwardedHost.match(BEAMUP_PUBLIC_HOST) || ((!forwardedHost || forwardedInternal) && rawHost.match(BEAMUP_PUBLIC_HOST));
+  const hops = Number.isFinite(Number(config?.trustProxyHops)) ? Math.max(0, Math.floor(Number(config.trustProxyHops))) : 0;
+  const rawHost = headerAuthority(req.headers.host);
+  // Beamup's swarm Nginx forwards the single-label upstream name as Host by
+  // default. Reconstruct that known namespace; never replace it with a caller's
+  // forwarded host. Other deployments must opt in to forwarded host/proto.
+  const publicMatch = rawHost.match(BEAMUP_PUBLIC_HOST);
+  const internalMatch = rawHost.match(BEAMUP_INTERNAL_HOST);
   if (publicMatch) return `https://${publicMatch[1].toLowerCase()}`;
-  const internalMatch = forwardedInternal || (!forwardedHost && rawHost.match(BEAMUP_INTERNAL_HOST));
   if (internalMatch) return `https://${internalMatch[1].toLowerCase()}.baby-beamup.club`;
-  const proto = protoHeader || req.protocol || 'http';
-  return hostHeader ? `${proto}://${hostHeader}` : `http://127.0.0.1:${config?.port || 7000}`;
+
+  const forwardedHost = headerAuthority(forwardedValue(req.headers['x-forwarded-host'], hops));
+  const forwardedPublic = forwardedHost.match(BEAMUP_PUBLIC_HOST);
+  const forwardedInternal = forwardedHost.match(BEAMUP_INTERNAL_HOST);
+  if (forwardedPublic) return `https://${forwardedPublic[1].toLowerCase()}`;
+  if (forwardedInternal) return `https://${forwardedInternal[1].toLowerCase()}.baby-beamup.club`;
+
+  const host = forwardedHost || rawHost;
+  const protoHeader = forwardedValue(req.headers['x-forwarded-proto'], hops).toLowerCase();
+  const proto = /^(?:http|https)$/.test(protoHeader) ? protoHeader : req.socket?.encrypted ? 'https' : 'http';
+  return host ? `${proto}://${host}` : `http://127.0.0.1:${config?.port || 7000}`;
 }
 
 export function buildManifest(config, baseUrl = '') {
@@ -302,14 +331,14 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
       'Content-Type, Authorization, User-Agent, Referer, Origin, Range, Accept, X-Requested-With, X-Debug-Token',
     );
     res.setHeader(
       'Access-Control-Expose-Headers',
-      'Content-Length, Content-Range, Content-Type',
+      'Content-Length, Content-Range, Content-Type, Retry-After',
     );
     if (req.method === 'OPTIONS') {
       return res.status(204).end();
@@ -322,6 +351,8 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
   app.get('/favicon.ico', (req, res) => res.redirect(302, '/assets/logo-small.png'));
 
   app.get('/health', (req, res) => {
+    // Beamup's Nginx caches 200 responses by default; health/metrics must stay live.
+    setNoStore(res);
     res.json({
       ok: true,
       status: 'healthy',
@@ -369,12 +400,17 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
 
   app.get('/', (req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
+    setNoStore(res);
     res.send(renderLandingPage(req, baseConfig));
   });
 
   app.get('/manifest.json', (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=300');
+    // Keep the Beamup edge from holding an old manifest for its default two hours.
+    res.setHeader('X-Accel-Expires', '60');
+    res.vary('Host');
+    res.vary('X-Forwarded-Host');
+    res.vary('X-Forwarded-Proto');
     res.json(buildManifest(baseConfig, getPublicBaseUrl(req, baseConfig)));
   });
 
@@ -382,7 +418,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
   // with a personal key use an authenticated, encrypted URL segment.
   function withUserConfig(handler) {
     return (req, res) => {
-      res.setHeader('Cache-Control', 'private, no-store');
+      setNoStore(res, 'private, no-store');
       const user = parseUserConfig(req.params.cfg, baseConfig.configSecret);
       if (!user) return res.status(404).json({ error: 'Invalid configuration' });
       req.userConfig = user;
@@ -394,7 +430,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
 
   function handleConfigure(req, res) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'private, no-store');
+    setNoStore(res, 'private, no-store');
     res.send(
       renderConfigurePage({
         baseUrl: getPublicBaseUrl(req, baseConfig),
@@ -416,8 +452,13 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     );
   }
 
-  app.post('/config-link', express.json({ limit: '8kb' }), (req, res) => {
-    res.setHeader('Cache-Control', 'private, no-store');
+  app.post('/config-link', express.json({ limit: '8kb' }), express.text({ type: 'text/plain', limit: '8kb' }), (req, res) => {
+    setNoStore(res, 'private, no-store');
+    // A simple text/plain POST avoids preflight on proxies that intercept
+    // OPTIONS but omit Access-Control-Allow-Headers (e.g. Beamup's Nginx).
+    if (typeof req.body === 'string') {
+      try { req.body = JSON.parse(req.body); } catch { return res.status(400).json({ error: 'Invalid configuration' }); }
+    }
     if (!req.body || Array.isArray(req.body) || typeof req.body !== 'object') {
       return res.status(400).json({ error: 'Invalid configuration' });
     }
@@ -442,13 +483,13 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
   app.get(
     '/:cfg/manifest.json',
     withUserConfig((req, res) => {
-      res.setHeader('Cache-Control', 'private, no-store');
+      setNoStore(res, 'private, no-store');
       res.json(buildManifest(configFor(req), getPublicBaseUrl(req, baseConfig)));
     }),
   );
 
   function requireDebugToken(req, res, next) {
-    res.setHeader('Cache-Control', 'private, no-store');
+    setNoStore(res, 'private, no-store');
     const secret = baseConfig.debugToken;
     const supplied = String(req.headers['x-debug-token'] || '');
     if (!secret || !supplied || Buffer.byteLength(secret) !== Buffer.byteLength(supplied)
@@ -459,7 +500,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
   }
 
   async function handleStream(req, res, isDebug = false) {
-    res.setHeader('Cache-Control', isDebug ? 'private, no-store' : privateCache(req, 'no-store'));
+    setNoStore(res, isDebug ? 'private, no-store' : privateCache(req, 'no-store'));
     const config = configFor(req);
     const target = parseStremioId(req.params.type, req.params.id);
 
@@ -499,7 +540,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
 
       // Verified links are short-lived and rechecked when served from the
       // process cache; a public HTTP cache cannot perform that validation.
-      res.setHeader('Cache-Control', privateCache(req, 'no-store'));
+      setNoStore(res, privateCache(req, 'no-store'));
       return res.json({ streams: result.streams });
     } catch (err) {
       if (isDebug) {
@@ -525,13 +566,13 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
   app.use((error, _req, res, _next) => {
     // express.json errors may include the POST body in their message; never
     // reflect a personal key back in an error response or a shared cache.
-    res.setHeader('Cache-Control', 'private, no-store');
+    setNoStore(res, 'private, no-store');
     res.status(error.status >= 400 && error.status < 500 ? error.status : 500)
       .json({ error: 'Invalid request' });
   });
   app.use((req, res) => {
     // Unknown paths may contain a private configuration segment.
-    res.setHeader('Cache-Control', 'private, no-store');
+    setNoStore(res, 'private, no-store');
     res.status(404).json({ error: 'Not found' });
   });
 
@@ -549,6 +590,9 @@ if (isMainModule) {
       `[Fanpelis] Stremio Addon v${ADDON_VERSION} listening on http://0.0.0.0:${baseConfig.port} (manifest: /manifest.json)`,
     );
   });
+  // Nginx's upstream keepalive is 60s; keep Node sockets open slightly longer.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
 
   // Graceful shutdown for Beamup/Render deploys and restarts: stop accepting
   // new connections and let in-flight resolutions finish (max 10s).

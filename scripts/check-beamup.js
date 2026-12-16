@@ -2,6 +2,10 @@ import { lookup } from 'node:dns/promises';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { readBodyCapped } from '../src/utils/http.js';
+import { normalizeBeamupOrigin } from './beamup-project.js';
+import { checkBeamupContract } from './beamup-contract.js';
+
+export { normalizeBeamupOrigin } from './beamup-project.js';
 
 const { version: ADDON_VERSION } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const DEFAULT_TIMEOUT_MS = 12_000; // Above Node's default 10s connect timeout, so its cause is visible.
@@ -10,21 +14,6 @@ const ARTWORK = [
   ['logo', '/assets/logo-small.png', 'image/png'],
   ['background', '/assets/hero.jpg', 'image/jpeg'],
 ];
-
-/** Accept a Beamup deployment origin, never a configured Stremio URL or an arbitrary fetch target. */
-export function normalizeBeamupOrigin(raw) {
-  try {
-    const url = new URL(String(raw || ''));
-    if (url.protocol !== 'https:' || url.port || url.username || url.password ||
-        url.pathname !== '/' || url.search || url.hash ||
-        !/^[a-f0-9]{12}-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.baby-beamup\.club$/.test(url.hostname)) {
-      throw new Error('Invalid Beamup origin');
-    }
-    return url.origin;
-  } catch {
-    throw new Error('Se requiere el origen HTTPS de Beamup, sin ruta, query ni credenciales.');
-  }
-}
 
 function errorCodes(error) {
   const codes = new Set();
@@ -93,7 +82,7 @@ async function getJson(fetchImpl, origin, path, timeoutMs) {
   const response = await request(fetchImpl, origin, path, 'GET', timeoutMs);
   if (!/\bapplication\/json\b/i.test(response.headers.get('content-type') || '')) {
     await response.body?.cancel().catch(() => {});
-    throw new Error(`${path}: se esperaba JSON, no una página de error`);
+    throw new Error(`${path.split('?')[0]}: se esperaba JSON, no una página de error`);
   }
   let body;
   try {
@@ -104,24 +93,43 @@ async function getJson(fetchImpl, origin, path, timeoutMs) {
   try {
     return JSON.parse(body);
   } catch {
-    throw new Error(`${path}: JSON ausente o inválido`);
+    throw new Error(`${path.split('?')[0]}: JSON ausente o inválido`);
   }
 }
 
 /** Validate a *real* deployment before announcing its public, non-personal install URL. */
 export async function checkBeamup(rawOrigin, { fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS, version = ADDON_VERSION } = {}) {
   const origin = normalizeBeamupOrigin(rawOrigin);
-  const health = await getJson(fetchImpl, origin, '/health', timeoutMs);
+  // Beamup's Nginx caches plain 200s for two hours. A distinct key avoids an
+  // old /health response from a previous image while the new one is starting.
+  const health = await getJson(fetchImpl, origin, `/health?beamup=1&_=${Date.now()}`, timeoutMs);
   if (health?.ok !== true || health.addon !== 'Fanpelis' || health.version !== version) {
     throw new Error(`/health: addon o versión inesperada (esperada: ${version})`);
   }
 
   const manifest = await getJson(fetchImpl, origin, '/manifest.json', timeoutMs);
+  if (manifest?.version !== version) {
+    throw new Error(`/manifest.json: versión ${manifest?.version || 'ausente'} distinta de ${version}; puede haber caché de una versión anterior`);
+  }
   if (health.streamOnly !== true || manifest?.id !== 'com.fanpelis.stremio' ||
-      manifest.version !== version || !Array.isArray(manifest.resources) ||
+      !Array.isArray(manifest.resources) ||
       manifest.resources.length !== 1 || manifest.resources[0] !== 'stream' ||
       !Array.isArray(manifest.catalogs) || manifest.catalogs.length !== 0) {
     throw new Error('/manifest.json: se esperaba exclusivamente stream, sin catálogos ni fichas');
+  }
+  // The workflow installs dev dependencies and runs the same linter as Beamup.
+  // A production-only checkout can still use the public checker without it.
+  let lintManifest;
+  try { ({ lintManifest } = await import('stremio-addon-linter')); }
+  catch (error) {
+    if (error.code !== 'ERR_MODULE_NOT_FOUND' || !String(error.message).includes('stremio-addon-linter')) throw error;
+  }
+  if (lintManifest) {
+    const result = lintManifest(manifest);
+    if (!result.valid) {
+      const details = (result.errors || []).map((entry) => entry.message || String(entry)).join('; ');
+      throw new Error(`/manifest.json: stremio-addon-linter rechaza el manifiesto: ${details || 'sin detalle'}`);
+    }
   }
 
   for (const [field, path, mime] of ARTWORK) {
@@ -238,10 +246,15 @@ export async function runBeamupCheck(rawOrigin, {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const result = await runBeamupCheck(process.argv[2]);
-    console.log(`Beamup verificado: ${result.manifestUrl}`);
-    console.log(`Configurar: ${result.configureUrl}`);
-    console.log('Solo stream anunciado; las rutas de catálogo/ficha devuelven 404. La reproducción requiere pruebas aparte.');
+    if (process.argv.includes('--offline')) {
+      const result = await checkBeamupContract();
+      console.log(`Contrato Beamup correcto: ${result.project} (Node buildpack, ${result.manifestId} v${result.version}, linter oficial).`);
+    } else {
+      const result = await runBeamupCheck(process.argv[2]);
+      console.log(`Beamup verificado: ${result.manifestUrl}`);
+      console.log(`Configurar: ${result.configureUrl}`);
+      console.log('Solo stream anunciado; las rutas de catálogo/ficha devuelven 404. La reproducción requiere pruebas aparte.');
+    }
   } catch (error) {
     console.error(`No se pudo verificar Beamup: ${error.message}`);
     process.exitCode = 1;

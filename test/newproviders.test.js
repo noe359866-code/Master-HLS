@@ -251,6 +251,59 @@ test('resolveFanPelisStreams resolves via /api/rest/ JSON and upgrades videoapp.
   );
 });
 
+test('FanPelis switches API and player requests to the redirect mirror origin', async (t) => {
+  let mirrorBase = '';
+  const mirror = http.createServer((req, res) => {
+    const url = new URL(req.url, mirrorBase);
+    const json = (data) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
+    if (url.pathname === '/api/rest/search') return json({ posts: [{ _id: 501, title: 'Matrix', type: 'movies', release_date: '1999-03-31' }] });
+    if (url.pathname === '/api/rest/player') return json({ embeds: [{ url: `${mirrorBase}/player`, lang: 'latino' }] });
+    if (url.pathname === '/player') return res.writeHead(200, HTML).end('<video src="https://cdn.fan.example/mirror.m3u8"></video>');
+    return res.writeHead(404).end();
+  });
+  await listen(mirror);
+  t.after(() => mirror.close());
+  mirrorBase = origin(mirror);
+  const original = http.createServer((req, res) => {
+    if (req.url.startsWith('/api/rest/search')) return res.writeHead(302, { Location: `${mirrorBase}${req.url}` }).end();
+    return res.writeHead(404).end();
+  });
+  await listen(original);
+  t.after(() => original.close());
+  const observed = [];
+  const streams = await resolveFanPelisStreams({ type: 'movie', title: 'Matrix', year: 1999 },
+    { fanpelisBaseUrl: origin(original), providerTimeoutMs: 5000 }, { observe: (event) => observed.push(event) });
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, 'https://cdn.fan.example/mirror.m3u8');
+  assert.equal(observed.find(({ stage }) => stage === 'search').response.url, `${mirrorBase}/api/rest/search?query=Matrix&page=1&post_type=movies&posts_per_page=16`);
+  assert.ok(observed.find(({ stage }) => stage === 'player').requestedUrl.startsWith(`${mirrorBase}/api/rest/player`));
+});
+
+test('FanPelis uses the mirror for HTML cards after a redirect ends in API 404', async (t) => {
+  let mirrorBase = '';
+  const mirror = http.createServer((req, res) => {
+    if (req.url.startsWith('/api/rest/search')) return res.writeHead(404).end();
+    if (req.url.startsWith('/?s=')) return res.writeHead(200, HTML).end('<a href="/peliculas/matrix-1999"><h3>Matrix</h3><span>1999</span></a>');
+    if (req.url === '/peliculas/matrix-1999') return res.writeHead(200, HTML).end('<video src="https://cdn.fan.example/html-mirror.m3u8"></video>');
+    return res.writeHead(404).end();
+  });
+  await listen(mirror);
+  t.after(() => mirror.close());
+  mirrorBase = origin(mirror);
+  const original = http.createServer((req, res) => {
+    if (req.url.startsWith('/api/rest/search')) return res.writeHead(302, { Location: `${mirrorBase}${req.url}` }).end();
+    return res.writeHead(500).end();
+  });
+  await listen(original);
+  t.after(() => original.close());
+  const observed = [];
+  const streams = await resolveFanPelisStreams({ type: 'movie', title: 'Matrix', year: 1999 },
+    { fanpelisBaseUrl: origin(original), providerTimeoutMs: 5000 }, { observe: (event) => observed.push(event) });
+  assert.equal(streams[0].url, 'https://cdn.fan.example/html-mirror.m3u8');
+  assert.equal(observed.find(({ format }) => format === 'html').requestedUrl, `${mirrorBase}/?s=Matrix`);
+  assert.equal(observed.find(({ stage }) => stage === 'detail').requestedUrl, `${mirrorBase}/peliculas/matrix-1999`);
+});
+
 test('resolveFanPelisStreams falls back to HTML when /api/rest/player returns empty embeds', async (t) => {
   let base = '';
   const server = http.createServer((req, res) => {

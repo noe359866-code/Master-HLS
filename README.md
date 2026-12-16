@@ -94,43 +94,58 @@ Solo para **pruebas locales**, `ALLOW_PRIVATE_NETWORK=1` permite servidores HTTP
 
 ## Despliegue en Beamup
 
-[Beamup](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/deploying/beamup.md) aloja addons Stremio mediante SSH y Git. El proyecto ya usa el `PORT` que suministra el host y escucha en `0.0.0.0`; `package.json` ofrece `npm start` dentro del contenedor Docker. Este repositorio **tiene un `Dockerfile` en la raíz**: usa un nombre de proyecto en minúsculas que **contenga `docker`** (por ejemplo, `fanpelis-stremio-docker`), porque Beamup documenta que ese nombre es necesario para su [excepción de despliegue con Dockerfile](https://github.com/Stremio/stremio-beamup-cli#good-to-know). Sin ese sufijo el despliegue puede fallar; Render sigue utilizando el mismo Dockerfile. No habilites a ciegas todos los proveedores: la selección por defecto limita carga, pero solo Pelis182 y AnimeAV1 verificaron vídeo en las muestras del último sondeo externo.
+[Beamup](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/deploying/beamup.md) aloja addons Stremio mediante SSH y Git. Fanpelis usa el mismo camino que Magnetar: **buildpack de Node/Herokuish, no Docker**. No hay `Dockerfile` en la raíz: Beamup lo elegiría antes que el buildpack. El proyecto por defecto es **`fanpelis-stremio`** (`beamup.json`), sin `docker` en el nombre; el [servidor de Beamup](https://github.com/Stremio/stremio-beamup/blob/master/swarm-syncer/beamup-sync-swarm) usa nombres con esa palabra para el modo Docker. `Procfile` arranca `node src/server.js` directamente, `CHECKS` comprueba `/health` antes de conmutar tráfico, `app.json` declara `heroku/nodejs` y `.nvmrc` fija Node 22 para GitHub Actions. El proceso escucha en `0.0.0.0` y usa el `PORT` de Beamup; recibe `SIGTERM` sin que `npm` intercepte la señal. `npm start` sigue disponible para uso local. Render también usa Node, no Docker.
 
-**Despliegue recomendado: GitHub Actions.** No necesitas generar ninguna clave SSH en tu equipo ni guardarla como secreto: Actions crea y revoca una clave temporal en cada ejecución. Solo debes configurar `BEAMUP_GH_TOKEN` con permiso de cuenta **Git SSH keys: Read and write** para registrarla y borrarla (no sirve `GITHUB_TOKEN`); el runner necesita acceso a `a.baby-beamup.club`. Nunca subas claves privadas, tokens, `CONFIG_SECRET` ni `TMDB_API_KEY` al repositorio ni los pegues en un chat. El workflow configura el remoto sin `beamup.json`. La alternativa local, si la eliges, usa tu propia clave y requiere `beamup init`.
+El proyecto Docker anterior **`fanpelis-stremio-docker` es distinto**: cambiar el nombre crea otro servicio y otra URL, no renombra ni redirige automáticamente el antiguo. No se borra ni se migra sin confirmación. Si tenías una instalación de Stremio en la URL antigua, conserva esa URL hasta comprobar la nueva y luego reinstala; los secretos de Beamup también pertenecen a cada proyecto y no se copian automáticamente. El origen nuevo esperado es `https://<hash>-fanpelis-stremio.baby-beamup.club`; no se considera publicado hasta que el workflow verifique HTTPS y el manifiesto. `CONFIG_SECRET` es opcional, pero si usas enlaces cifrados anteriores conserva el mismo valor en el nuevo proyecto; `TMDB_API_KEY` no es necesaria.
 
-### Despliegue manual desde GitHub Actions
+### GitHub Actions (recomendado)
 
-Tras fusionar [`.github/workflows/deploy-beamup.yml`](.github/workflows/deploy-beamup.yml) en `main`, configura **una sola vez** en **este repositorio** (Settings → Secrets and variables → Actions → New repository secret) `BEAMUP_GH_TOKEN`: un **PAT fine-grained de tu cuenta**, con permiso de cuenta **Git SSH keys → Read and write**. Alternativa menos restringida: PAT clásico con `admin:public_key`. Los secretos de `streamflix-web123` no se comparten automáticamente con este repositorio. **No compartas el token en el chat.**
+1. Configura **una sola vez** el secreto `BEAMUP_GH_TOKEN` en **este repositorio**: Settings → Secrets and variables → Actions → New repository secret. Usa un PAT fine-grained de la cuenta dueña con permiso de cuenta **Git SSH keys → Read and write**, o un PAT clásico con `admin:public_key`. El `GITHUB_TOKEN` automático no puede gestionar claves SSH de la cuenta; los secretos de `streamflix-web123` no se comparten con este repositorio. **Nunca pegues el token en el chat ni lo subas al repositorio.**
+2. Tras fusionar los cambios en `main`, [Publicar en Beamup](.github/workflows/deploy-beamup.yml) se ejecuta automáticamente en los pushes a `main` que cambian código/configuración; ignora documentación, pruebas, audio y `docker/`. También puedes abrir **Actions → Publicar en Beamup → Run workflow** desde `main`. El input opcional `project_name` sobrescribe `beamup.json`; si lo usas, elige un nombre sin `docker`. `url` es opcional y solo acepta el origen oficial que corresponde al proyecto y al dueño del repositorio. También puedes fijar las variables de Actions `BEAMUP_PROJECT` y `BEAMUP_URL` con las mismas reglas.
+3. El workflow instala dependencias de desarrollo, ejecuta el contrato offline y el linter oficial de Stremio, auditoría, pruebas y `scripts/http-smoke.js`; después genera una clave Ed25519 temporal, registra su parte pública, sincroniza Beamup con la clave de control de `beamup-cli@1.3.2` y empuja `HEAD:master` con `--force`. Si Git dice `Everything up-to-date`, el helper crea un commit vacío **solo en el runner** con el mismo árbol probado, sin empujarlo a GitHub ni modificar `main`.
+4. La verificación espera a `/health` y `/manifest.json` por HTTPS y luego comprueba el manifiesto, versión, imágenes, `/configure` y ausencia de catálogos/fichas públicos. Solo publica el enlace del manifiesto y del configurador en el resumen si todo pasa y la clave se revoca. Si falla HTTPS tras un push exitoso, intenta obtener las últimas 80 líneas del servicio por SSH antes de revocar la clave. Si cancelas el job antes de la limpieza, revisa GitHub → Settings → SSH and GPG keys por claves `beamup-ci Master-HLS run …` y elimínalas manualmente; una ejecución posterior intenta revocar las de este repositorio con más de 24 horas.
 
-En Actions → **Publicar en Beamup** → Run workflow selecciona `main` y el proyecto `fanpelis-stremio-docker` (o un proyecto tuyo ya creado cuyo nombre contenga `docker`). El flujo manual ejecuta auditoría y pruebas, genera una clave Ed25519 **solo en el directorio temporal del runner**, registra su pública en la cuenta dueña del repositorio mediante el PAT y sincroniza Beamup mediante SSH con la clave de control publicada en `beamup-cli@1.3.2` (comprueba el estado del comando). Empuja el commit probado al remoto de Beamup, comprueba HTTPS y que el manifiesto solo publique `stream`, **revoca la clave pública y borra la privada**; solo muestra el enlace en el resumen si todo termina correctamente. Si falla la comprobación, Actions intenta obtener las últimas 80 líneas del servicio por SSH **antes** de revocar la clave. Un push/PR ordinario no despliega. Si cancelas el job antes del paso de limpieza, revisa en GitHub → Settings → SSH and GPG keys si quedó una clave `beamup-ci Master-HLS run …` y elimínala manualmente; una ejecución posterior intentará revocar automáticamente las de este proyecto con más de 24 horas. El host se descubre con `ssh-keyscan` (sin huella fijada): si tu política exige verificar la huella por un canal independiente, usa un equipo con `known_hosts` ya comprobado.
+El verificador usa una query nueva para `/health` en cada intento, hasta **18 intentos** con **12 segundos por solicitud** y pausas de 5 a 20 segundos; distingue DNS, TLS, timeouts y respuestas HTTP (`502`, `503`, `504` o redirecciones). No sigue redirecciones ni desactiva TLS. El endpoint de salud usa `Cache-Control: no-store` y `X-Accel-Expires: 0`; el manifiesto público limita la caché del borde a 60 segundos para no quedar congelado dos horas. **Re-run jobs** reutiliza el SHA anterior: para usar cambios nuevos abre **Run workflow** desde `main` o espera al push automático; el workflow también rechaza un SHA que ya no es el último de `main`.
 
-El verificador espera hasta **18 intentos**, con **12 segundos por solicitud** y pausas de 5 a 20 segundos para dar tiempo al DNS, TLS y al servicio de Beamup. Imprime el origen comprobado y distingue DNS (`ENOTFOUND`/`EAI_AGAIN`), TLS/certificado, timeouts de conexión y respuestas HTTP reales (`502`/`503`/`504`, redirecciones); no sigue redirecciones ni desactiva la validación TLS. Si el push terminó bien pero sigue fallando HTTPS, revisa el diagnóstico DNS y los logs del servicio: un push exitoso no demuestra que el proxy público ya esté listo.
+### Si el panel muestra `unknown` o `Failing`
 
-**Importante:** **Re-run jobs** en GitHub reutiliza el SHA del run original; no toma los cambios nuevos de `main`. Para usar el workflow actualizado, abre **Run workflow** y crea una ejecución nueva desde `main`; el workflow también rechaza runs antiguos si `main` ya avanzó. Además, el [CLI oficial de Beamup](https://github.com/Stremio/stremio-beamup-cli/blob/master/bin/index.js) advierte que un push del mismo commit puede no desplegar: Git devuelve `Everything up-to-date` y Dokku no ejecuta sus hooks. El workflow detecta ese caso y crea un commit vacío **solo en el runner**, con el mismo árbol probado, para forzar el redespliegue; no lo empuja a GitHub ni modifica `main`.
+El [panel oficial](https://github.com/Stremio/beamup-panel/blob/main/server/getGeneralUsage.js) calcula `failing` a partir de las réplicas de Docker Swarm: `0/N` o menos réplicas activas que las esperadas. No es un resultado de GitHub Actions ni una prueba de reproducción. La [página de uso del proyecto](https://github.com/Stremio/beamup-panel/blob/main/src/pages/ProjectUsage/ProjectUsage.js) muestra `unknown` cuando su último registro no contiene `status` (por ejemplo, historial vacío); la [portada](https://github.com/Stremio/beamup-panel/blob/main/src/pages/Home/Home.js) cuenta como `Failing` cualquier proyecto cuyo estado no sea exactamente `running`. El panel toma muestras periódicas; no borres el proyecto basándote solo en `unknown`.
 
-**Estado actual:** esta revisión no certifica un enlace público de Beamup; el sandbox no puede acceder al host ni administrar tus secretos de Actions. Usa el enlace del resumen de Actions solo después de que la verificación termine correctamente. Un sondeo de proveedores en GitHub Actions tampoco demuestra que funcionen desde Beamup o en todos los títulos.
+1. Abre **See Logs** en el panel (o `beamup logs` con tu propia clave) y busca el arranque de Node, errores del buildpack/puerto, reinicios o `0/1` réplicas. Un push Git exitoso no demuestra que el servicio esté listo.
+2. Comprueba `/health` y `/manifest.json` por HTTPS; `/health` debe devolver `ok: true`, `addon: "Fanpelis"` y la versión esperada. El manifiesto anuncia solo `stream`; `/catalog/*` y `/meta/*` devuelven 404 por diseño.
+3. Si falla el workflow, abre **Actions → Publicar en Beamup → Run workflow** desde `main`; el flujo obtiene diagnóstico DNS/TLS y logs SSH si falla HTTPS. No se considera publicado hasta que la verificación completa pase.
+
+El [Nginx de Beamup](https://github.com/Stremio/stremio-beamup/blob/master/swarm-syncer/beamup-sync-swarm) usa por defecto el nombre interno del servicio como `Host` y no configura la sobrescritura de `X-Forwarded-For`. El addon reconstruye el dominio HTTPS de Beamup a partir de ese `Host`; deja `TRUST_PROXY_HOPS=0` en Beamup salvo que verifiques cómo se sobrescriben los encabezados. Con `0`, la limitación de peticiones puede agrupar a los usuarios detrás del mismo proxy; activar `1` a ciegas permitiría a un cliente falsificar su IP. Render sí configura un salto de confianza en `render.yaml`. `PUBLIC_URL` sobrescribe la detección para dominios personalizados.
 
 ### Alternativa opcional: despliegue desde tu equipo
 
-1. Añade **tu propia clave SSH pública** a [GitHub → Settings → SSH and GPG keys](https://github.com/settings/keys). Instala `beamup-cli` según la [guía oficial](https://github.com/Stremio/stremio-beamup-cli) y usa tu nombre de usuario GitHub (el dueño del proyecto Beamup). No es necesario compartir claves con este agente.
+1. Añade **tu propia clave SSH pública** a [GitHub → Settings → SSH and GPG keys](https://github.com/settings/keys). Instala `beamup-cli` según la [guía oficial](https://github.com/Stremio/stremio-beamup-cli). No es necesario compartir claves con este agente.
 2. Desde un clon con los cambios **confirmados** de este proyecto:
 
    ```bash
    npm install -g beamup-cli
    beamup config a.baby-beamup.club TU_USUARIO_GITHUB
-   beamup init fanpelis-stremio-docker   # solo la primera vez; reutiliza tu proyecto si ya existe
-   beamup deploy
+   beamup deploy   # usa fanpelis-stremio de beamup.json
    ```
 
-   Beamup genera una dirección de la forma `https://<hash>-fanpelis-stremio-docker.baby-beamup.club`. **No la consideres publicada solo porque el CLI la imprima:** algunas versiones informan de la dirección incluso si falló el push. Beamup despliega el **commit**, no los cambios sin confirmar, y su remoto de despliegue usa `HEAD:master` (no es `main` de GitHub).
-3. Comprueba la URL real que imprimió el despliegue, **sin** añadirle `/manifest.json` al argumento:
+   Beamup usa el remoto `HEAD:master`, no `main` de GitHub. Si no quieres que el CLI actualice `lastCommit` en `beamup.json`, no confirmes ese cambio generado localmente; el workflow de Actions no necesita escribirlo. El CLI puede imprimir una URL incluso si el push falla: comprueba siempre la respuesta real.
+3. Verifica el origen público oficial, **sin** añadir `/manifest.json` al argumento:
 
    ```bash
-   node scripts/check-beamup.js 'https://<hash>-fanpelis-stremio-docker.baby-beamup.club'
+   npm run check:beamup
+   node scripts/check-beamup.js 'https://<hash>-fanpelis-stremio.baby-beamup.club'
    ```
 
-   Solo si `/health`, `/manifest.json`, las imágenes y `/configure` responden por HTTPS y corresponden a esta versión, el verificador imprime el enlace público `…/manifest.json` para instalar en Stremio. Si falla, revisa `beamup logs` y, para comparar desde tu red, `curl -v --max-time 15 'https://<hash>-fanpelis-stremio-docker.baby-beamup.club/health'`. El addon reconoce el nombre interno del proxy de Beamup y reconstruye su dominio HTTPS; si usas un dominio propio o el manifiesto señala a otro host, configura `PUBLIC_URL` con la dirección HTTPS real mediante `beamup secrets` y vuelve a comprobar.
-4. **No necesitas claves para Nuvio/Cinemeta**: `/health` indica `streamOnly: true`, `/manifest.json` anuncia solo `stream` y un catálogo vacío, y las rutas públicas `/catalog/*` y `/meta/*` responden 404. Una `TMDB_API_KEY` antigua, si existe, solo mejora los metadatos **internos** de streams; nunca reactiva catálogos. `CONFIG_SECRET` solo se necesita para mantener enlaces personales cifrados anteriores o para `POST /config-link` con clave propia. No lo cambies si aún se usan esos enlaces.
+   Solo si salud, manifiesto, imágenes y configuración responden por HTTPS y corresponden a esta versión, el verificador imprime el enlace público de Stremio. Si falla, revisa `beamup logs` y, desde tu red, `curl -v --max-time 15 'https://<hash>-fanpelis-stremio.baby-beamup.club/health'`. El checker acepta únicamente orígenes oficiales `*.baby-beamup.club`; si usas un dominio propio, verifica ese dominio por separado.
+
+### Docker opcional local (no usado por Beamup)
+
+```bash
+docker build -f docker/Dockerfile -t fanpelis .
+docker run --rm -p 7000:7000 fanpelis
+```
+
+El archivo se conserva fuera de la raíz para que Dokku use el buildpack. No lo muevas a la raíz si quieres mantener el mismo despliegue que Magnetar.
 
 ## Alternativa: despliegue en Render.com
 
@@ -145,13 +160,13 @@ El verificador espera hasta **18 intentos**, con **12 segundos por solicitud** y
 ### Opción B: Web Service manual en Render
 - **Runtime:** `Node`
 - **Build Command:** `npm ci --omit=dev`
-- **Start Command:** `npm start`
+- **Start Command:** `node src/server.js` (directo para recibir `SIGTERM`; `npm start` sigue disponible localmente)
 - **Health Check Path:** `/health`
 - **Variables de entorno:** ninguna clave obligatoria; `TMDB_API_KEY` y `CONFIG_SECRET` solo si optas por TMDB y enlaces personales cifrados.
 
 ### Si el logo o el fondo no aparecen
 
-Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `background` directamente en el navegador: ambas deben devolver una imagen sin iniciar sesión. Si apuntan a `localhost`, a un dominio interno o a HTTP en un despliegue público, configura `PUBLIC_URL=https://tu-servicio.onrender.com` (o tu dominio HTTPS) y vuelve a desplegar. En Docker se debe reconstruir la imagen para incluir `public/`. Si tu cliente aún muestra datos antiguos, actualiza o reinstala el addon con el mismo enlace.
+Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `background` directamente en el navegador: ambas deben devolver una imagen sin iniciar sesión. Si apuntan a `localhost`, a un dominio interno o a HTTP en un despliegue público, configura `PUBLIC_URL=https://tu-servicio.onrender.com` (o tu dominio HTTPS) y vuelve a desplegar. Si usas el Docker opcional, reconstruye la imagen para incluir `public/`. Si tu cliente aún muestra datos antiguos, actualiza o reinstala el addon con el mismo enlace.
 
 ## Instalación en Stremio
 
@@ -172,7 +187,7 @@ Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `backgr
 | `GET /stream/series/{id}:{s}:{e}.json` | Streams HLS/MP4/DASH para episodio (`tt...:1:1` o `tmdb:...:1:1`) |
 | `GET /{config}/stream/{type}/{id}.json` | Los mismos streams con preferencias personales; admite URLs anteriores |
 | `GET /catalog/*`, `GET /meta/*` | **404**, también bajo `/{config}/`; no hay catálogos ni fichas públicas |
-| `POST /config-link` | Compatibilidad con enlaces cifrados antiguos con TMDB personal; requiere `CONFIG_SECRET`, no se usa desde el configurador actual |
+| `POST /config-link` | Compatibilidad con enlaces cifrados antiguos con TMDB personal; requiere `CONFIG_SECRET` si hay clave, no se usa desde el configurador actual. Acepta JSON y `text/plain` con JSON para evitar preflight en proxies que interceptan `OPTIONS` |
 | `GET /debug/{type}/{id}.json` | Diagnóstico administrativo: exige `DEBUG_TOKEN` por cabecera `X-Debug-Token`; sin token devuelve 404. `?nocache=1` solo tras autenticarse |
 | `GET /health` | Healthcheck, `streamOnly`, `internalMetadataSources`, límites, métricas por proveedor y HTTP; **no** certifica disponibilidad de vídeo |
 
@@ -203,7 +218,7 @@ El configurador genera `https://tu-dominio/{config}/manifest.json` sin credencia
 | `DEBUG_TOKEN` | — | Token administrativo. Sin token `/debug` permanece deshabilitado (404); enviarlo solo en cabecera `X-Debug-Token`, nunca en la URL |
 | `REQUESTS_PER_MINUTE` | `60` | Límite de resoluciones de streams/debug por cliente y minuto |
 | `MAX_ACTIVE_RESOLUTIONS` | `8` | Número máximo de resoluciones simultáneas en el proceso |
-| `TRUST_PROXY_HOPS` | `0` | Número de saltos de proxy **de confianza** para el IP del cliente; el blueprint Render fija `1` |
+| `TRUST_PROXY_HOPS` | `0` | Saltos de proxy **de confianza** para IP, host y protocolo; Render fija `1`. Beamup se reconoce por su `Host` interno y mantiene `0` salvo que verifiques cómo se sobrescriben los encabezados |
 | `ALLOW_PRIVATE_NETWORK` | `0` | Solo entorno local; `1` permite salidas a loopback/IPs privadas y NO debe usarse en un servidor público |
 | `TMDB_API_KEY` | — | Opcional/legado: solo metadatos internos para streams; no publica filas ni fichas |
 | `METADATA_LANGUAGE` | `es-MX` | Idioma de títulos internos solicitado a Nuvio; `CATALOG_LANGUAGE` antiguo sirve de respaldo |
@@ -236,13 +251,15 @@ Ejecutar las pruebas unitarias y de integración (sin red externa):
 
 ```bash
 npm test
+npm run check:beamup   # contrato de buildpack y linter oficial, sin red
+npm run smoke:http     # arranque real en un puerto local y SIGTERM
 ```
 
 Las pruebas usan HTML, JSON y servidores HTTP locales para comprobar extractores, presupuestos, límites de acceso, cachés de metadatos internos, rutas públicas ausentes y verificación HLS/MP4/DASH. **No comprueban la disponibilidad actual de los proveedores externos**; los probes en vivo son independientes y pueden fallar por bloqueo WAF/403. Para revisar tu instalación, consulta `/health` o usa `/debug` con el token administrativo y compara resultados, errores y tiempos de espera tras probar un título conocido.
 
 ### GitHub Actions
 
-- **CI** ejecuta `npm ci`, `npm audit --audit-level=moderate` y `npm test` en Node 22 y 24. El proyecto requiere Node ≥20.19: `css-what@^8.1.0` se fuerza en la cadena `cheerio-select`/`css-select` para corregir avisos moderados mientras esa cadena se actualiza; la prueba de selectores y la suite de scrapers detectan incompatibilidades. No necesita claves ni proveedores externos.
+- **CI** ejecuta `npm ci`, `npm audit --audit-level=moderate`, `npm test`, el contrato Beamup y el smoke HTTP en Node 22 y 24; también prueba el Docker opcional en Node 22. El proyecto requiere Node ≥20.19: `css-what@^8.1.0` se fuerza en la cadena `cheerio-select`/`css-select` para corregir avisos moderados mientras esa cadena se actualiza; la prueba de selectores y la suite de scrapers detectan incompatibilidades. No necesita claves ni proveedores externos.
 - **Proveedores en vivo** comprueba las seis fuentes habilitadas (película/episodio; AnimeAV1 usa *Dan Da Dan S1E2*), más CineCalidad, PelisJuanita, LaMovie, VideoApp y VideoAPI con *Interstellar*, *Inception* y *Breaking Bad S1E1*. Incluye FlixLatam en ambos grupos. Mide búsqueda/ficha/player y **verifica hasta tres URLs de CDN por muestra**, inspecciona la estructura de VideoApp/VideoAPI/Embed69 sin imprimir URLs firmadas y ensaya una resolución completa de IMDb *Interstellar* sin clave TMDB (Nuvio configurado y Cinemeta → proveedores concurrentes → verificación → streams). Fallará si una fuente exigida no entrega vídeo en esas muestras: no confundir una respuesta HTTP 200 del catálogo con un stream funcional. Arranca con cambios en el workflow, script o proveedor; el disparo manual requiere permisos de GitHub Actions. **CI** local no reemplaza esta prueba y un fallo desde el runner no demuestra que toda red o título fallen.
 
 **Resultado desde GitHub Actions, 15-12-2026:** [sondeo de fuentes, reproductores y ruta completa](https://github.com/noe359866-code/Master-HLS/actions/runs/49671538001). En las muestras del conjunto por defecto, **Pelis182** verificó 1/1 stream para *Interstellar* **cuando recibió también `Interestelar`** (no para *Breaking Bad S1E1*) y **AnimeAV1** verificó 2/7 candidatos para *Dan Da Dan S1E2*. **SpinFlix, Cuevana3 y FanPelis** devolvieron JSON 200 con búsqueda y reproductores/embeds, pero **0 candidatos finales**; eso localiza el problema después del catálogo, no prueba por sí solo si el extractor o el host de vídeo cambió. **FlixLatam** obtuvo HTML 200 de Embed69 e interpretó nueve servidores, pero las subpáginas le dieron «Loading»/«Redirecting» sin vídeo directo; en otra ejecución Embed69 respondió 403 (restricción intermitente). **CineCalidad, PelisJuanita, LaMovie, VideoApp y VideoAPI** no verificaron ninguno de los títulos probados; VideoApp y VideoAPI alcanzaron HTML 200 cuyo iframe `vimeos.net` también respondió 200 con «Loading video» pero sin HLS/MP4 estático. Además, la **resolución completa sin clave TMDB entregó 0 streams antes de integrar Nuvio**: Cinemeta dio solo un título inglés y Pelis182 tampoco encontró candidatos al recibir exactamente esos metadatos; los seis resolutores terminaron sin timeout. Son resultados históricos acotados a **ese runner, esos títulos y la configuración anterior**, no una verificación del despliegue Render ni de todos los reproductores. La nueva comprobación con Nuvio figura a continuación; estos resultados históricos no certifican disponibilidad externa actual.

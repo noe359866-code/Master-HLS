@@ -235,7 +235,9 @@ async function request(
               return res;
             } else {
               try {
-                return await consume(res);
+                // Keep the effective URL even when a fetch implementation does
+                // not populate Response.url (e.g. a mocked redirect response).
+                return await consume(res, safeUrl);
               } finally {
                 if (!res.body?.locked) await res.body?.cancel().catch(() => {});
               }
@@ -353,8 +355,8 @@ export async function fetchText(
       }
     }
 
-    const task = withHttpResponse(url, { method, headers, body, timeoutMs, retries, redirect, acceptUrl }, async (res) => {
-      const result = { ok: res.ok, status: res.status, url: res.url || url, text: '' };
+    const task = withHttpResponse(url, { method, headers, body, timeoutMs, retries, redirect, acceptUrl }, async (res, effectiveUrl) => {
+      const result = { ok: res.ok, status: res.status, url: res.url || effectiveUrl || url, text: '' };
       if (!res.ok) return result;
       result.contentType = res.headers.get('content-type') || '';
       result.contentDisposition = res.headers.get('content-disposition') || '';
@@ -386,12 +388,12 @@ export async function fetchJson(
 ) {
   const res = await fetchText(url, { method, body, headers, timeoutMs, retries, maxBytes, dedupe });
   if (!res.ok || !res.text) {
-    return { ok: false, status: res.status, data: null, error: res.error };
+    return { ok: false, status: res.status, url: res.url || url, data: null, error: res.error };
   }
   try {
-    return { ok: true, status: res.status, data: JSON.parse(res.text) };
+    return { ok: true, status: res.status, url: res.url || url, data: JSON.parse(res.text) };
   } catch (err) {
-    return { ok: false, status: res.status, data: null, error: err?.message || 'Invalid JSON' };
+    return { ok: false, status: res.status, url: res.url || url, data: null, error: err?.message || 'Invalid JSON' };
   }
 }
 

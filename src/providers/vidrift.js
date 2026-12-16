@@ -102,13 +102,17 @@ export function parseVidRiftEmbedMeta(html) {
 
 function maxRungHeight(rungs) {
   if (!Array.isArray(rungs)) return 0;
-  return rungs.reduce((best, rung) => Math.max(best, Number(rung?.height) || 0), 0);
+  return rungs.reduce((best, rung) => {
+    const height = Number(rung?.height);
+    return Number.isInteger(height) && height > 0 && height <= 4320 ? Math.max(best, height) : best;
+  }, 0);
 }
 
 function heightFromMaxRes(maxRes) {
   const value = Number(maxRes);
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  return value < 16 ? value * 240 : value;
+  if (!Number.isInteger(value) || value <= 0) return 0;
+  const height = value < 16 ? value * 240 : value;
+  return height <= 4320 ? height : 0;
 }
 
 function normaliseLanguage(name) {
@@ -138,6 +142,8 @@ export function streamsFromVidRiftList(list, { baseUrl = DEFAULT_EMBED_BASE, max
     if (!url || !format || seen.has(url) || isBlacklistedUrl(url)) continue;
     seen.add(url);
 
+    // Rungs/maxRes are the provider's claims, not a measured HLS resolution.
+    // Only playlist verification may populate detectedHeight and remove "~".
     const height = Math.max(maxRungHeight(entry.rungs), declared);
     out.push({
       url,
@@ -146,7 +152,6 @@ export function streamsFromVidRiftList(list, { baseUrl = DEFAULT_EMBED_BASE, max
       provider: PROVIDER,
       language: entry.language || normaliseLanguage(entry.label || entry.name) || language,
       quality: height > 0 ? `${height}p` : '',
-      ...(height > 0 ? { detectedHeight: height } : {}),
       headers: { Referer: `${baseUrl.replace(/\/+$/, '')}/`, Origin: baseUrl.replace(/\/+$/, '') },
       subtitles: [],
       _subtitleListUrl: typeof entry.subtitleListUrl === 'string' ? entry.subtitleListUrl.trim() : '',
