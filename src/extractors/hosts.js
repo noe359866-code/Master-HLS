@@ -279,8 +279,8 @@ function makeResult({ url, format, host, language = '', quality = '', referer = 
   } catch {
     return null;
   }
-  const fmt = format || classifyMediaUrl(url);
-  if (!fmt) return null;
+  const fmt = classifyMediaUrl(url, format || '');
+  if (!fmt || (format && format !== fmt)) return null;
   const headers = {};
   if (referer) headers.Referer = referer;
   if (origin) headers.Origin = origin;
