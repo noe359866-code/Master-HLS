@@ -233,6 +233,62 @@ test('generic extractor follows one level of player iframes on jump pages', asyn
   assert.equal(streams[0].url, 'https://cdn.example.com/inner/master.m3u8');
 });
 
+test('generic extractor preserves working iframe mirrors instead of stopping at the first', async (t) => {
+  let base = '';
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    if (req.url === '/jump') {
+      res.end(`<iframe src="${base}/mirror/a"></iframe><iframe src="${base}/mirror/b"></iframe>`);
+      return;
+    }
+    const id = req.url.endsWith('/a') ? 'a' : 'b';
+    res.end(`<script>var file = "https://cdn.example.com/${id}/master.m3u8";</script>`);
+  });
+  const port = await listen(server);
+  base = `http://127.0.0.1:${port}`;
+  t.after(() => server.close());
+
+  const streams = await extractStreamsFromEmbed(`${base}/jump`, { host: 'Embed' });
+  assert.deepEqual(streams.map((stream) => stream.url), [
+    'https://cdn.example.com/a/master.m3u8',
+    'https://cdn.example.com/b/master.m3u8',
+  ]);
+});
+
+test('VOE follows relative redirect targets once and extracts the final HLS playlist', async (t) => {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push(req.url);
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    if (req.url === '/voe') return res.end('<script>window.location.href = "/final";</script>');
+    if (req.url === '/final') return res.end('<script>var file = "https://cdn.example.com/voe/master.m3u8";</script>');
+    res.end('');
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  const streams = await extractStreamsFromEmbed(`http://127.0.0.1:${port}/voe`, { host: 'VOE' });
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, 'https://cdn.example.com/voe/master.m3u8');
+  assert.deepEqual(requests, ['/voe', '/final']);
+});
+
+test('Streamtape appends stream=1 with correct URL query handling', async (t) => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(`<script>document.getElementById("videolink").innerHTML = "https://cdn.example.com/get_video?id=abc";</script>`);
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  const streams = await extractStreamsFromEmbed(`http://127.0.0.1:${port}/embed`, { host: 'Streamtape' });
+  assert.equal(streams.length, 1);
+  const parsed = new URL(streams[0].url);
+  assert.equal(parsed.pathname, '/get_video');
+  assert.equal(parsed.searchParams.get('id'), 'abc');
+  assert.equal(parsed.searchParams.get('stream'), '1');
+});
+
 test('Okru extractor parses data-options metadata into direct MP4 qualities', async (t) => {
   const metadata = JSON.stringify({
     videos: [

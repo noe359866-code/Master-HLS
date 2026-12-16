@@ -19,6 +19,25 @@ test('classifyMediaUrl strictly accepts only HLS and MP4', () => {
   assert.equal(classifyMediaUrl('https://cdn.example.com/Big_Buck_Bunny.mp4'), null);
 });
 
+test('extractMediaUrlsFromText reads nested JSON sources, relative HLS, escaped URLs and HTML media attributes', () => {
+  const html = `
+    <script type="application/json">
+      {"player":{"sources":[
+        {"src":"/watch/master.txt?sig=abc","type":"application/vnd.apple.mpegurl","label":"1080p"},
+        {"file":"https:\\/\\/cdn.example.test\\/movie.mp4?token=a\\u0026b=2","type":"video/mp4","quality":"720p"}
+      ]}}
+    </script>
+    <video><source src="/assets/embed.mp4" type="video/mp4" label="480p"></video>
+    <script>const poster = "https://user:password@cdn.example.test/private.mp4";</script>
+  `;
+  const results = extractMediaUrlsFromText(html, 'https://player.example.test/embed/1');
+  assert.deepEqual(results.map(({ url, format, quality }) => ({ url, format, quality })), [
+    { url: 'https://player.example.test/watch/master.txt?sig=abc', format: 'hls', quality: '1080p' },
+    { url: 'https://cdn.example.test/movie.mp4?token=a&b=2', format: 'mp4', quality: '720p' },
+    { url: 'https://player.example.test/assets/embed.mp4', format: 'mp4', quality: '480p' },
+  ]);
+});
+
 test('extractMediaUrlsFromText finds HLS and MP4 from packed JS and ignores non-media', () => {
   const html = `
     <script>
