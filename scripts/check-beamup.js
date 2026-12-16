@@ -64,19 +64,11 @@ export async function checkBeamup(rawOrigin, { fetchImpl = fetch, timeoutMs = 80
   }
 
   const manifest = await getJson(fetchImpl, origin, '/manifest.json', timeoutMs);
-  if (manifest?.id !== 'com.fanpelis.stremio' || manifest.version !== version ||
-      !manifest.resources?.includes('stream')) {
-    throw new Error(`/manifest.json: addon, versión o recurso stream inesperado (esperada: ${version})`);
-  }
-  const catalogSource = health.catalogSource;
-  const count = health.catalogCount;
-  if (!['tmdb', 'nuvio-cinemeta', 'disabled'].includes(catalogSource) ||
-      !Number.isInteger(count) || count < 0 ||
-      (catalogSource === 'disabled' && (count !== 0 || manifest.catalogs?.length !== 0 ||
-        manifest.resources.includes('catalog') || manifest.resources.includes('meta'))) ||
-      (catalogSource !== 'disabled' && (count < 1 || !manifest.resources.includes('catalog') || !manifest.resources.includes('meta') ||
-        manifest.catalogs?.length !== count))) {
-    throw new Error('/manifest.json: catálogos ausentes o inconsistentes con /health');
+  if (health.streamOnly !== true || manifest?.id !== 'com.fanpelis.stremio' ||
+      manifest.version !== version || !Array.isArray(manifest.resources) ||
+      manifest.resources.length !== 1 || manifest.resources[0] !== 'stream' ||
+      !Array.isArray(manifest.catalogs) || manifest.catalogs.length !== 0) {
+    throw new Error('/manifest.json: se esperaba exclusivamente stream, sin catálogos ni fichas');
   }
 
   for (const [field, path, mime] of ARTWORK) {
@@ -101,12 +93,24 @@ export async function checkBeamup(rawOrigin, { fetchImpl = fetch, timeoutMs = 80
     throw new Error('/configure: no se devolvió HTML');
   }
   await configure.body?.cancel().catch(() => {});
+  // A stream-only manifest must not hide still-live public catalog/meta routes.
+  for (const path of ['/catalog/movie/mh-netflix.json', '/meta/movie/tt0816692.json']) {
+    let response;
+    try {
+      response = await fetchImpl(`${origin}${path}`, {
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'Cache-Control': 'no-cache' },
+      });
+    } catch {
+      throw new Error(`${path}: sin respuesta HTTP (red, TLS o timeout)`);
+    }
+    await response.body?.cancel().catch(() => {});
+    if (response.status !== 404) throw new Error(`${path}: se esperaba HTTP 404, llegó ${response.status}`);
+  }
   return {
     manifestUrl: `${origin}/manifest.json`,
     configureUrl: `${origin}/configure`,
-    tmdbConfigured: Boolean(health.tmdbConfigured),
-    catalogSource,
-    catalogCount: count,
+    streamOnly: true,
     version,
   };
 }
@@ -127,7 +131,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         const result = await checkBeamup(rawOrigin);
         console.log(`Beamup verificado: ${result.manifestUrl}`);
         console.log(`Configurar: ${result.configureUrl}`);
-        console.log(`Catálogos anunciados: ${result.catalogCount} (${result.catalogSource}); la reproducción requiere pruebas aparte.`);
+        console.log('Solo stream anunciado; las rutas de catálogo/ficha devuelven 404. La reproducción requiere pruebas aparte.');
         break;
       } catch (error) {
         console.error(`Intento ${attempt}/6: ${error.message}`);

@@ -135,10 +135,7 @@ export const WEB_CSS = `
   section > h2, .card h2 {
     margin: 0 0 6px; font-size: 1.44rem; font-weight: 760; letter-spacing: -0.028em; color: var(--text);
   }
-  .section-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 18px; margin-bottom: 18px; }
-  .section-head h2 { margin: 0; }
   .section-sub { color: var(--muted); margin: 0 0 18px; font-size: 0.96rem; }
-  .section-head .section-sub { margin: 4px 0 0; }
   p { margin: 0 0 12px; color: var(--muted); }
   .card p:last-child { margin-bottom: 0; }
 
@@ -291,63 +288,6 @@ export const WEB_CSS = `
   .preview-legend span { display: inline-flex; align-items: center; gap: 5px; }
   .preview-legend b { color: var(--text); font-weight: 700; }
 
-  /* ---- Horizontal rows (Apple TV+ × Netflix × Paramount+ × Prime Video rails) ---- */
-  .row-scroll {
-    display: flex; gap: 15px; overflow-x: auto; padding: 6px 2px 14px;
-    scroll-snap-type: x mandatory; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.22) transparent;
-  }
-  .tile {
-    position: relative; overflow: hidden; isolation: isolate;
-    flex: 0 0 218px; aspect-ratio: 16 / 9; border-radius: 16px;
-    display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 3px;
-    padding: 16px 18px;
-    font-weight: 800; font-size: 1.12rem; letter-spacing: -0.025em;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 12px 28px rgba(0, 0, 0, 0.44);
-    scroll-snap-align: start; color: #fff; text-decoration: none;
-    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.22s ease;
-  }
-  .tile::before {
-    content: ''; position: absolute; inset: 0; z-index: -1;
-    background: radial-gradient(circle at 82% 20%, rgba(255, 255, 255, 0.18), transparent 58%);
-    opacity: 0.7; transition: opacity 0.22s ease;
-  }
-  .tile::after {
-    content: '4K · HD'; position: absolute; top: 12px; right: 13px;
-    font-size: 0.61rem; font-weight: 750; letter-spacing: 0.08em;
-    padding: 3px 7px; border-radius: 999px;
-    background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.18);
-    color: rgba(255, 255, 255, 0.88);
-  }
-  .tile small { font-size: 0.65rem; font-weight: 660; text-transform: uppercase; letter-spacing: 0.13em; opacity: 0.72; }
-  .tile:hover {
-    transform: translateY(-4px) scale(1.025);
-    border-color: rgba(255, 255, 255, 0.42);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 18px 38px rgba(0, 0, 0, 0.6);
-    color: #fff;
-  }
-  .tile:hover::before { opacity: 1; }
-  .tile.apple { background: linear-gradient(140deg, #0b0c10 0%, #1d2028 55%, #2f333d 100%); color: #ffffff; border-color: rgba(255,255,255,0.28); }
-  .tile.netflix { background: linear-gradient(140deg, #160305 0%, #4b080e 60%, #8a0c16 100%); color: #ff525c; border-color: rgba(229, 9, 20, 0.38); }
-  .tile.paramount { background: linear-gradient(140deg, #00143d 0%, #003cb3 62%, #0064ff 100%); color: #dbeafe; border-color: rgba(0, 100, 255, 0.44); }
-  .tile.prime { background: linear-gradient(140deg, #001d2e 0%, #004e78 60%, #0082c8 100%); color: #5bd2ff; border-color: rgba(0, 168, 225, 0.44); }
-  .tile.disney { background: linear-gradient(140deg, #06142e 0%, #12346d 60%, #1d54a8 100%); color: #dbeafe; }
-  .tile.max { background: linear-gradient(140deg, #12062e 0%, #2d1274 60%, #4e22ba 100%); color: #ddd6fe; }
-  .tile.crunchyroll { background: linear-gradient(140deg, #270e00 0%, #612600 60%, #993f00 100%); color: #ff9c52; }
-
-  .poster { flex: 0 0 156px; scroll-snap-align: start; text-decoration: none; }
-  .poster img {
-    width: 156px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 13px;
-    border: 1px solid rgba(255, 255, 255, 0.14); display: block;
-    box-shadow: 0 12px 26px rgba(0, 0, 0, 0.48);
-    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
-  }
-  .poster:hover img { transform: translateY(-4px) scale(1.035); border-color: rgba(0, 168, 225, 0.58); box-shadow: 0 16px 34px rgba(0, 0, 0, 0.65); }
-  .poster .p-title {
-    margin-top: 9px; font-size: 0.83rem; font-weight: 580; color: #d3dde8;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-
   /* ---- URL box / code / status ---- */
   .urlbox {
     width: 100%; padding: 13px 16px; background: rgba(10, 16, 24, 0.88);
@@ -411,7 +351,6 @@ export const WEB_CSS = `
     .nav-links { gap: 4px; }
     .nav-links a { padding: 6px 9px; font-size: 0.84rem; }
     .hero { padding: 56px 18px 40px; }
-    .tile { flex-basis: 172px; }
     .quality-grid { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; }
     .q-card { padding: 12px; }
     .q-card .q-res { font-size: 1.16rem; }
@@ -446,8 +385,8 @@ export function renderNav({ active = 'home', installHref = '/configure' } = {}) 
 
 export function renderFooter(version) {
   return `<footer><div class="inner">
-    Fanpelis${version ? ` v${esc(version)}` : ''} · Addon de Stremio · Catálogos Nuvio sin clave (Cinemeta de respaldo) o TMDB opcional · Vídeo de proveedores independientes.
-    Este producto usa la API de TMDB de forma opcional y no está avalado ni certificado por TMDB.
+    Fanpelis${version ? ` v${esc(version)}` : ''} · Addon de Stremio solo para streams · Nuvio/Cinemeta identifican títulos internamente · Vídeo de proveedores independientes.
+    Si se configura una clave TMDB del servidor o de una instalación antigua, este producto usa su API sin estar avalado ni certificado por TMDB.
     <a href="${DISCORD_URL}" target="_blank" rel="noopener">Únete a nuestro Discord</a>
   </div></footer>`;
 }
@@ -493,19 +432,8 @@ export function renderQualityShowcase({ preview = true } = {}) {
         ${previewRow('q-1080', '🔵 1080p · FHD · HLS', '🎬 Fight Club (1999)', '🇲🇽 Latino  ·  💬 Sub ES  ·  💾 ≈ 1.40 GB  ·  ✓ Directo')}
         ${previewRow('q-720', '🟢 ~720p · HD · MP4', '📺 Breaking Bad · S01E01 — Pilot', '🇪🇸 Castellano  ·  💾 700.0 MB  ·  ✓ Directo')}
       </div>
-      <p class="preview-legend"><span><b>~</b> calidad estimada (según el proveedor)</span><span><b>≈</b> peso aproximado</span><span><b>💬 Sub</b> pistas integradas</span><span><b>✓ Directo</b> verificado en vivo</span></p>
-      <p class="preview-caption">Así se leen en Stremio: resolución, tier y formato a la izquierda; título, idioma, subtítulos, peso y verificación a la derecha. Solo el 4K muestra su fuente; el resto sigue sin proveedor. Funciona en TV, celular, PC y laptop.</p>`
+      <p class="preview-legend"><span><b>~</b> calidad estimada (según el proveedor)</span><span><b>≈</b> peso aproximado</span><span><b>💬 Sub</b> pistas integradas</span><span><b>✓ Directo</b> comprobado al resolver (por defecto)</span></p>
+      <p class="preview-caption">Ejemplos de etiquetas, no enlaces reales para estos títulos. En una resolución real se muestra calidad/formato a la izquierda e idioma, subtítulos y tamaño (si existen) a la derecha. Una comprobación positiva en ese momento no garantiza reproducción posterior ni disponibilidad en todas las redes.</p>`
     : '';
   return `<div class="quality-showcase"><div class="quality-grid">${cards}</div>${previewHtml}</div>`;
 }
-
-/** Apple TV+ × Netflix × Paramount+ × Prime Video channel tiles. */
-export const PLATFORM_TILES = [
-  { name: 'Apple TV+', cls: 'apple', sub: 'Originals' },
-  { name: 'Netflix', cls: 'netflix', sub: 'Series & Cine' },
-  { name: 'Paramount+', cls: 'paramount', sub: 'Spotlight' },
-  { name: 'Prime Video', cls: 'prime', sub: 'Canales' },
-  { name: 'Disney+', cls: 'disney', sub: 'Familia' },
-  { name: 'Max', cls: 'max', sub: 'Estrenos' },
-  { name: 'Crunchyroll', cls: 'crunchyroll', sub: 'Anime' },
-];

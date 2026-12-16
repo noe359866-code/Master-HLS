@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import test, { beforeEach } from 'node:test';
-import { clearCatalogCaches, resolveCatalog } from '../src/catalog.js';
 import { getBaseConfig, parseStremioId } from '../src/config.js';
 import { clearStreamCache, resolveAllStreams } from '../src/providers/index.js';
-import { fetchNuvioMeta, mapPublicMeta, nuvioConfiguredBase } from '../src/public-addons.js';
+import { clearPublicAddonCaches, fetchCinemetaMeta, fetchNuvioMeta, nuvioConfiguredBase } from '../src/public-addons.js';
 import { createApp } from '../src/server.js';
 import { resolveMediaMetadata } from '../src/tmdb.js';
 import { encodeUserConfig } from '../src/userconfig.js';
 import './helpers/hosts.js';
 
-beforeEach(() => { clearCatalogCaches(); clearStreamCache(); });
+beforeEach(() => { clearPublicAddonCaches(); clearStreamCache(); });
 
 const MOVIE = {
   id: 'tt0816692', type: 'movie', name: 'Interestelar', releaseInfo: '2014',
@@ -62,13 +61,17 @@ async function startApp(t, config) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-test('public metadata drops malformed/private artwork while keeping numeric ratings and years', () => {
-  for (const poster of ['javascript:alert(1)', 'https://127.0.0.1/private',
-    'https://local.internal/private', 'https://user:password@example.com/poster.jpg']) {
-    const meta = mapPublicMeta({ ...MOVIE, poster, year: 2014, releaseInfo: '', imdbRating: 8.6 }, 'movie');
-    assert.equal(meta.poster, undefined);
-    assert.equal(meta.releaseInfo, '2014');
-    assert.equal(meta.imdbRating, '8.6');
+test('internal metadata stores only title, year and IDs, never artwork or synopsis', async (t) => {
+  const { base } = await fixture(t, (url) => url.pathname.endsWith('/meta/movie/tt0816692.json')
+    ? { data: { meta: { ...MOVIE, year: 2014, releaseInfo: '',
+      poster: 'https://127.0.0.1/private', description: 'Unused synopsis' } } } : null);
+  const meta = await fetchNuvioMeta('movie', MOVIE.id, keyless(base));
+  assert.equal(meta.id, MOVIE.id);
+  assert.equal(meta.name, MOVIE.name);
+  assert.equal(meta.releaseInfo, '2014');
+  assert.equal(meta.links[0].url, 'https://www.themoviedb.org/movie/157336');
+  for (const field of ['poster', 'background', 'description', 'trailers', 'imdbRating']) {
+    assert.ok(!Object.hasOwn(meta, field), field);
   }
 });
 
@@ -82,7 +85,7 @@ test('Nuvio uses a URL-encoded JSON locale path (not base64 or a query), respect
   const config = keyless(base);
   assert.equal(nuvioConfiguredBase(config), `${base}/${LOCALE}`);
   assert.equal((await fetchNuvioMeta('movie', MOVIE.id, config)).name, 'Interestelar');
-  const configured = { ...config, catalogLanguage: 'es-ES', catalogRegion: 'MX' };
+  const configured = { ...config, metadataLanguage: 'es-ES', metadataRegion: 'MX' };
   assert.equal((await fetchNuvioMeta('movie', MOVIE.id, configured)).name, 'Interestelar (ES)');
   assert.deepEqual(requests, [
     `/${LOCALE}/meta/movie/tt0816692.json`,
@@ -90,131 +93,36 @@ test('Nuvio uses a URL-encoded JSON locale path (not base64 or a query), respect
   ]);
 });
 
-test('keyless catalogs map only real Nuvio shelves, preserve IMDb IDs and configured pagination/genres', async (t) => {
-  const { base, requests } = await fixture(t, (url) => {
-    if (url.pathname === `/${LOCALE}/catalog/movie/netflix-movies/skip=20.json`) {
-      return { data: { metas: [MOVIE, MOVIE, { ...MOVIE, id: 'tt0000001', adult: true },
-        { ...MOVIE, id: 'evil:1' }, { ...MOVIE, id: 'tt0000002', type: 'series' }] } };
-    }
-    if (url.pathname === `/${LOCALE}/catalog/series/critically-acclaimed-series/genre=Action%20%26%20Adventure.json`) {
-      return { data: { metas: [SERIES] } };
-    }
-    return null;
-  });
-  const config = keyless(base);
-  const netflix = await resolveCatalog({ type: 'movie', id: 'mh-netflix', extra: { skip: '20' } }, config);
-  assert.deepEqual(netflix.metas.map(({ id, name }) => [id, name]), [['tt0816692', 'Interestelar']]);
-  assert.equal(netflix.metas[0].poster, MOVIE.poster);
-  assert.equal(netflix.metas[0].description, MOVIE.description);
-  assert.equal((await resolveCatalog({ type: 'series', id: 'mh-accion' }, config)).metas[0].id, SERIES.id);
-  assert.deepEqual(requests, [
-    `/${LOCALE}/catalog/movie/netflix-movies/skip=20.json`,
-    `/${LOCALE}/catalog/series/critically-acclaimed-series/genre=Action%20%26%20Adventure.json`,
-  ]);
-  assert.deepEqual(await resolveCatalog({ type: 'movie', id: 'mh-max' }, config), { metas: [] });
-  assert.deepEqual(await resolveCatalog({ type: 'movie', id: 'mh-netflix' }, { ...config, enableCatalogs: false }), { metas: [] });
-  assert.equal(requests.length, 2, 'unadvertised shelves and disabled catalogs never contact Nuvio');
-});
-
-test('search uses Nuvio in Spanish, falls back to Cinemeta for empty or failed results, never for platform rows', async (t) => {
-  let missing = true;
-  const { base, requests } = await fixture(t, (url) => {
-    if (url.pathname === `/${LOCALE}/catalog/movie/popular-movies/search=Interestelar.json`) {
-      return { data: { metas: missing ? [] : [MOVIE] } };
-    }
-    if (url.pathname === '/catalog/movie/top/search=Interestelar.json') {
-      return { data: { metas: [{ ...ORIGINAL, id: 'tt0816692' }] } };
-    }
-    if (url.pathname === `/${LOCALE}/catalog/movie/netflix-movies.json`) {
-      return { status: 503, data: { error: 'upstream unavailable' } };
-    }
-    return null;
-  });
-  const config = keyless(base);
-  const request = { type: 'movie', id: 'mh-buscar', extra: { search: 'Interestelar' } };
-  assert.equal((await resolveCatalog(request, config)).metas[0].name, 'Interstellar');
-  assert.deepEqual(requests.slice(0, 2), [
-    `/${LOCALE}/catalog/movie/popular-movies/search=Interestelar.json`,
-    '/catalog/movie/top/search=Interestelar.json',
-  ]);
-  clearCatalogCaches();
-  missing = false;
-  assert.equal((await resolveCatalog(request, config)).metas[0].name, 'Interestelar');
-  assert.deepEqual(await resolveCatalog({ type: 'movie', id: 'mh-netflix' }, config), { metas: [] });
-  assert.ok(!requests.some((r) => r.includes('/catalog/movie/top/') && r !== '/catalog/movie/top/search=Interestelar.json'));
-});
-
-test('Stremio HTTP search keeps literal percent signs and ampersands in movie titles', async (t) => {
-  const query = 'Mr. & Mrs. 100%';
-  const resource = `/${LOCALE}/catalog/movie/popular-movies/search=${encodeURIComponent(query)}.json`;
-  const { base, requests } = await fixture(t, (url) => url.pathname === resource
-    ? { data: { metas: [MOVIE] } } : null);
-  const url = await startApp(t, keyless(base));
-  const result = await (await fetch(`${url}/catalog/movie/mh-buscar/search=${encodeURIComponent(query)}.json`)).json();
-  assert.equal(result.metas[0].name, MOVIE.name);
-  assert.deepEqual(requests, [resource]);
-});
-
-test('failed Nuvio and Cinemeta search responses are not cached as empty results', async (t) => {
-  let available = false;
-  let attempts = 0;
-  const { base } = await fixture(t, (url) => {
-    if (url.pathname.includes('/popular-movies/search=')) {
-      attempts++;
-      return available ? { data: { metas: [MOVIE] } } : { status: 503, data: {} };
-    }
-    if (url.pathname.includes('/catalog/movie/top/search=')) return { status: 503, data: {} };
-    return null;
-  });
-  const config = keyless(base);
-  const search = { type: 'movie', id: 'mh-buscar', extra: { search: 'Interestelar' } };
-  assert.deepEqual((await resolveCatalog(search, config)).metas, []);
-  available = true;
-  assert.equal((await resolveCatalog(search, config)).metas[0].name, 'Interestelar');
-  assert.equal(attempts, 2);
-});
-
-test('HTTP meta for movie and series is localized, rejects wrong IDs, and preserves exact IMDb episode IDs', async (t) => {
+test('internal Nuvio metadata validates requested IDs and episode names without publishing fiches', async (t) => {
   const { base, requests } = await fixture(t, (url) => {
     if (url.pathname === `/${LOCALE}/meta/movie/tt0816692.json`) return { data: { meta: MOVIE } };
     if (url.pathname === `/${LOCALE}/meta/series/tt0903747.json` ||
         url.pathname === `/${LOCALE}/meta/series/tmdb%3A1396.json`) return { data: { meta: SERIES } };
     if (url.pathname === `/${LOCALE}/meta/movie/tt0000001.json` ||
         url.pathname === `/${LOCALE}/meta/movie/tmdb%3A157337.json`) return { data: { meta: MOVIE } };
-    if (url.pathname === `/${LOCALE}/meta/series/tmdb%3A14285.json`) return { data: { meta: {
-      id: 'tmdb:14285', type: 'series', name: 'Serie sin IMDb',
-      videos: [{ id: 'tmdb:14285:1:1', season: 1, episode: 1, title: 'Episodio uno' }],
-    } } };
-    if (url.pathname === '/meta/movie/tt0000001.json') return { status: 404, data: {} };
     return null;
   });
   const config = keyless(base);
-  const url = await startApp(t, config);
-  const movie = await (await fetch(`${url}/meta/movie/tt0816692.json`)).json();
-  assert.equal(movie.meta.id, MOVIE.id);
-  assert.equal(movie.meta.name, 'Interestelar');
-  assert.equal(movie.meta.imdb_id, MOVIE.id);
-  assert.equal(movie.meta.trailers[0].source, 'UoSSbmD9vqc');
-  const series = await (await fetch(`${url}/meta/series/tt0903747.json`)).json();
-  assert.equal(series.meta.description, SERIES.description);
-  assert.deepEqual(series.meta.videos.map(({ id, title }) => [id, title]), [
+  const movie = await fetchNuvioMeta('movie', MOVIE.id, config);
+  assert.equal(movie.name, 'Interestelar');
+  assert.ok(!Object.hasOwn(movie, 'trailers')); // upstream ficha data is internal, not published
+  const series = await fetchNuvioMeta('series', SERIES.id, config);
+  assert.deepEqual(series.videos.map(({ id, title }) => [id, title]), [
     ['tt0903747:1:1', 'Principio del fin'], ['tt0903747:1:2', 'El gato en la bolsa'],
   ]);
-  assert.equal(series.meta.behaviorHints.defaultVideoId, 'tt0903747:1:1');
-  const legacy = await (await fetch(`${url}/meta/series/tmdb:1396.json`)).json();
-  assert.equal(legacy.meta.id, SERIES.id, 'old TMDB IDs still lead to IMDb-based episodes without a key');
-  const missingImdb = await (await fetch(`${url}/meta/series/tmdb:14285.json`)).json();
-  assert.equal(missingImdb.meta.id, 'tmdb:14285');
-  assert.equal(missingImdb.meta.videos[0].id, 'tmdb:14285:1:1');
-  for (const badId of ['tt0000001', 'tmdb:157337']) {
-    const wrong = await fetch(`${url}/meta/movie/${badId}.json`);
-    assert.equal(wrong.headers.get('cache-control'), 'no-store');
-    assert.deepEqual(await wrong.json(), { meta: null }, 'never attach another film to the requested ID');
-  }
-  assert.ok(requests.some((r) => r.endsWith('tmdb%3A1396.json')));
+  assert.equal((await fetchNuvioMeta('series', 'tmdb:1396', config)).id, SERIES.id);
+  assert.equal(await fetchNuvioMeta('movie', 'tt0000001', config), null);
+  assert.equal(await fetchNuvioMeta('movie', 'tmdb:157337', config), null);
+  assert.ok(requests.some((path) => path.endsWith('tmdb%3A1396.json')));
+  const addon = await startApp(t, config);
+  const hits = requests.length;
+  const response = await fetch(`${addon}/meta/series/tt0903747.json`);
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: 'Not found' });
+  assert.equal(requests.length, hits, 'Stremio /meta must not contact upstream Nuvio');
 });
 
-test('Cinemeta backs up movie/series meta during Nuvio outage; invalid upstream artwork and video IDs are dropped', async (t) => {
+test('Cinemeta provides the original title and exact episode when Nuvio is unavailable', async (t) => {
   const { base } = await fixture(t, (url) => {
     if (url.pathname.startsWith(`/${LOCALE}/meta/`)) return { status: 503, data: {} };
     if (url.pathname === '/meta/series/tt0903747.json') return { data: { meta: {
@@ -227,31 +135,30 @@ test('Cinemeta backs up movie/series meta during Nuvio outage; invalid upstream 
     return null;
   });
   const config = keyless(base);
-  const url = await startApp(t, config);
-  const response = await fetch(`${url}/meta/series/tt0903747.json`);
-  assert.equal(response.headers.get('cache-control'), 'public, max-age=21600');
-  const { meta } = await response.json();
-  assert.equal(meta.name, 'Breaking Bad');
-  assert.deepEqual(meta.videos.map(({ id, title }) => [id, title]), [['tt0903747:1:1', 'Pilot']]);
-  assert.equal(meta.poster, undefined);
-  assert.equal(meta.videos[0].thumbnail, 'https://images.metahub.space/ep.jpg');
+  const backup = await fetchCinemetaMeta('series', SERIES.id, config);
+  assert.equal(backup.poster, undefined);
+  assert.deepEqual(backup.videos.map(({ id, title }) => [id, title]), [['tt0903747:1:1', 'Pilot']]);
+  const meta = await resolveMediaMetadata(parseStremioId('series', 'tt0903747:1:1'), '', config.tmdbApiBase, config);
+  assert.equal(meta.title, 'Breaking Bad');
+  assert.equal(meta.episodeTitle, 'Pilot');
 });
 
-test('Nuvio fiche keeps Spanish text while Cinemeta fills a missing series episode list', async (t) => {
+test('Cinemeta supplies a missing episode title without replacing a localized Nuvio title', async (t) => {
   const { base } = await fixture(t, (url) => {
     if (url.pathname.endsWith(`/${LOCALE}/meta/series/tt0903747.json`)) {
-      return { data: { meta: { ...SERIES, videos: [] } } };
+      return { data: { meta: { ...SERIES, name: 'Serie localizada', videos: [] } } };
     }
     if (url.pathname === '/meta/series/tt0903747.json') {
-      return { data: { meta: { ...SERIES, name: 'Breaking Bad', description: 'Original English synopsis',
+      return { data: { meta: { ...SERIES, name: 'Breaking Bad',
         videos: [{ id: 'tt0903747:1:1', name: 'Pilot', season: 1, number: 1 }] } } };
     }
     return null;
   });
-  const url = await startApp(t, keyless(base));
-  const { meta } = await (await fetch(`${url}/meta/series/tt0903747.json`)).json();
-  assert.equal(meta.description, SERIES.description);
-  assert.deepEqual(meta.videos.map(({ id, title }) => [id, title]), [['tt0903747:1:1', 'Pilot']]);
+  const config = keyless(base);
+  const meta = await resolveMediaMetadata(parseStremioId('series', 'tt0903747:1:1'), '', config.tmdbApiBase, config);
+  assert.equal(meta.title, 'Serie localizada');
+  assert.equal(meta.originalTitle, 'Breaking Bad');
+  assert.equal(meta.episodeTitle, 'Pilot');
 });
 
 test('stream resolver combines Interestelar and Interstellar, maps TMDB and localizes the exact episode', async (t) => {
@@ -325,22 +232,30 @@ test('end-to-end: IMDb ID without a TMDB key reaches a Spanish-only Pelis182 res
   assert.equal(result.streams[0].url, `${base}/cdn/master.m3u8`);
 });
 
-test('personal configuration selects Nuvio locale and catalogs while leaving the global install unchanged', async (t) => {
+test('personal locale changes internal stream lookups, not the manifest or public routes', async (t) => {
   const { base, requests } = await fixture(t, (url) => {
-    if (url.pathname.includes('/catalog/series/netflix-series.json')) {
-      return { data: { metas: [{ ...SERIES, name: url.pathname.includes('es-ES') ? 'Serie (ES)' : 'Serie (MX)', videos: undefined }] } };
+    if (url.pathname.endsWith('/meta/movie/tt0816692.json') && url.pathname.startsWith('/%7B')) {
+      return { data: { meta: { ...MOVIE, name: url.pathname.includes('es-ES') ? 'Interestelar (ES)' : 'Interestelar (MX)' } } };
     }
+    if (url.pathname === '/meta/movie/tt0816692.json') return { data: { meta: ORIGINAL } };
     return null;
   });
-  const appBase = await startApp(t, keyless(base));
+  const config = keyless(base);
+  for (const key of Object.keys(config)) if (key.startsWith('enable')) config[key] = false;
+  const appBase = await startApp(t, config);
   const pref = encodeUserConfig({ lang: 'es-ES', region: 'MX', types: ['series'], cats: ['netflix', 'apple'] });
-  const manifest = await (await fetch(`${appBase}/${pref}/manifest.json`)).json();
-  assert.deepEqual(manifest.catalogs.map(({ id, type }) => [id, type]), [['mh-netflix', 'series']]);
-  assert.deepEqual(manifest.resources, ['stream', 'catalog', 'meta']);
-  const response = await fetch(`${appBase}/${pref}/catalog/series/mh-netflix.json`);
-  assert.equal(response.headers.get('cache-control'), 'private, no-store');
-  assert.equal((await response.json()).metas[0].name, 'Serie (ES)');
-  assert.equal((await (await fetch(`${appBase}/catalog/series/mh-netflix.json`)).json()).metas[0].name, 'Serie (MX)');
-  assert.ok(requests.some((r) => r.startsWith(`/${encodeURIComponent(JSON.stringify({ language: 'es-ES', region: 'MX' }))}/catalog/`)));
-  assert.deepEqual(await (await fetch(`${appBase}/${pref}/catalog/series/mh-apple.json`)).json(), { metas: [] });
+  for (const url of [`${appBase}/manifest.json`, `${appBase}/${pref}/manifest.json`]) {
+    const manifest = await (await fetch(url)).json();
+    assert.deepEqual(manifest.resources, ['stream']);
+    assert.deepEqual(manifest.types, ['movie', 'series']);
+    assert.deepEqual(manifest.catalogs, []);
+  }
+  for (const url of [`${appBase}/stream/movie/tt0816692.json`, `${appBase}/${pref}/stream/movie/tt0816692.json`]) {
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { streams: [] });
+  }
+  assert.ok(requests.includes(`/${LOCALE}/meta/movie/tt0816692.json`));
+  assert.ok(requests.includes(`/${encodeURIComponent(JSON.stringify({ language: 'es-ES', region: 'MX' }))}/meta/movie/tt0816692.json`));
+  assert.equal((await fetch(`${appBase}/${pref}/catalog/series/mh-netflix.json`)).status, 404);
 });

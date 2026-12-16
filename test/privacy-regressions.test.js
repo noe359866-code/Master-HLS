@@ -17,7 +17,7 @@ async function start(t, config) {
 function withoutProviders(overrides = {}) {
   const cfg = { ...getBaseConfig({}), tmdbApiKey: '', logRequests: false, ...overrides };
   for (const key of Object.keys(cfg)) {
-    if (key.startsWith('enable') && key !== 'enableCatalogs') cfg[key] = false;
+    if (key.startsWith('enable')) cfg[key] = false;
   }
   return cfg;
 }
@@ -46,19 +46,21 @@ test('personal TMDB links are encrypted and private without reflecting the key i
   const manifest = await fetch(url);
   assert.equal(manifest.status, 200);
   assert.equal(manifest.headers.get('cache-control'), 'private, no-store');
-  assert.ok((await manifest.json()).resources.includes('catalog'));
+  assert.deepEqual((await manifest.json()).resources, ['stream']);
   const edit = await fetch(`${base}/${segment}/configure`);
   assert.equal(edit.headers.get('cache-control'), 'private, no-store');
   assert.equal(edit.headers.get('referrer-policy'), 'no-referrer');
   const html = await edit.text();
   assert.ok(!html.includes(key), 'HTML must never prefill a decrypted TMDB key');
-  assert.match(html, /fetch\('\/config-link'/);
+  assert.doesNotMatch(html, /fetch\('\/config-link'/);
+  assert.doesNotMatch(html, /id="tmdb"|class="cat"/);
   for (const path of [
     `/${segment}/stream/movie/bad-id.json`,
     `/${segment}/catalog/movie/not-a-real-catalog.json`,
     `/${segment}/meta/movie/bad-id.json`,
   ]) {
     const res = await fetch(base + path);
+    assert.equal(res.status, path.includes('/stream/') ? 200 : 404, path);
     assert.equal(res.headers.get('cache-control'), 'private, no-store', path);
     await res.arrayBuffer();
   }

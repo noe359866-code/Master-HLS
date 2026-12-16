@@ -6,7 +6,6 @@ import {
   getClientApp,
   verifyBudgetFor,
 } from './clientapps.js';
-import { getCatalogKeys } from './catalog.js';
 import { MEDIA_HOST_RULES } from './utils/allowlist.js';
 
 /**
@@ -70,24 +69,16 @@ export function parseUserConfig(raw, secret = '') {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
 
   const out = {};
-  // Accept both TMDB credentials: the v3 API key (32 hex chars) AND the v4 Read
-  // Access Token (a JWT that typically runs ~250-350 chars). The old 200-char cap
-  // silently dropped v4 tokens — the credential TMDB recommends — so catalogs came
-  // back empty for anyone pasting their Read Access Token. 1000 is comfortably above
-  // any real TMDB token while still bounded by the 4000-char segment limit below.
+  // Legacy personal TMDB credentials remain valid for stream metadata lookups,
+  // but never enable catalog/meta resources. Accept v3 keys and longer v4 Read
+  // Access Tokens, bounded by the 4000-character config segment limit.
   if (typeof obj.tmdb === 'string' && obj.tmdb.trim() && obj.tmdb.trim().length <= 1000) {
     out.tmdb = obj.tmdb.trim();
   }
   if (CONFIG_LANGS.includes(obj.lang)) out.lang = obj.lang;
   if (CONFIG_REGIONS.includes(obj.region)) out.region = obj.region;
-  if (Array.isArray(obj.types)) {
-    const t = [...new Set(obj.types.filter((x) => x === 'movie' || x === 'series'))];
-    if (t.length) out.types = t;
-  }
-  if (Array.isArray(obj.cats)) {
-    const valid = new Set(getCatalogKeys());
-    out.cats = [...new Set(obj.cats.filter((x) => valid.has(x)))];
-  }
+  // Ignore the old `types` and `cats` fields: installed URLs stay usable for
+  // streams, but those preferences can no longer expose Stremio shelves/fiches.
   // Extra media hosts for the playback allowlist (kept short and validated: a
   // hostname plus optional roles). Anything else is ignored, never trusted.
   if (typeof obj.hosts === 'string' && obj.hosts.trim() && obj.hosts.length <= 500) {
@@ -125,10 +116,8 @@ export function mergeConfig(base, user) {
   return {
     ...base,
     tmdbApiKey: user.tmdb || base.tmdbApiKey,
-    catalogLanguage: user.lang || base.catalogLanguage,
-    catalogRegion: user.region || base.catalogRegion,
-    catalogTypes: user.types || ['movie', 'series'],
-    catalogKeys: Array.isArray(user.cats) ? user.cats : null,
+    metadataLanguage: user.lang || base.metadataLanguage,
+    metadataRegion: user.region || base.metadataRegion,
     maxStreams: Math.min(user.maxStreams ?? Infinity, base.maxStreams ?? 15),
     maxStreamsPerProvider: Math.min(user.maxStreamsPerProvider ?? Infinity, base.maxStreamsPerProvider ?? 5),
     // Verification shrinks with the budget so the whole response still fits in

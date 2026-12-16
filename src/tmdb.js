@@ -72,7 +72,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
   const base = tmdbApiBase || TMDB_API_BASE;
   const key = JSON.stringify([
     type, rawImdb, rawTmdb, season, episode, base, credentialFingerprint(tmdbApiKey),
-    addonConfig.nuvioBase, addonConfig.cinemetaBase, addonConfig.catalogLanguage, addonConfig.catalogRegion,
+    addonConfig.nuvioBase, addonConfig.cinemetaBase, addonConfig.metadataLanguage, addonConfig.metadataRegion,
   ]);
   const cached = metaCache.get(key);
   if (cached) return cached;

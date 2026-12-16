@@ -3,7 +3,6 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import test from 'node:test';
-import { clearCatalogCaches, resolveCatalog, resolveTmdbMeta } from '../src/catalog.js';
 import { getBaseConfig, parseStremioId } from '../src/config.js';
 import { resolveMediaMetadata } from '../src/tmdb.js';
 import { allowlistCandidate, clearStreamCache, resolveAllStreams } from '../src/providers/index.js';
@@ -153,36 +152,25 @@ test('verification cache is separated by authorization headers, not only URL', a
   assert.ok(hits >= 2);
 });
 
-test('catalog and metadata caches isolate TMDB keys and API origins', async (t) => {
-  clearCatalogCaches();
+test('internal metadata cache isolates optional TMDB keys and API origins', async (t) => {
   const hits = [];
   const serve = (origin) => (req, res) => {
     const url = new URL(req.url, 'http://test');
     hits.push(`${origin}:${url.searchParams.get('api_key')}:${url.pathname}`);
     const title = `${origin}-${url.searchParams.get('api_key')}`;
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(url.pathname === '/movie/881'
-      ? { id: 881, title, release_date: '2020-01-01' }
-      : { results: [{ id: 881, title, release_date: '2020-01-01' }] }));
+    res.end(JSON.stringify({ id: 881, title, release_date: '2020-01-01' }));
   };
   const a = await listen(t, serve('one'));
   const b = await listen(t, serve('two'));
-  const target = { type: 'movie', tmdbId: '881' };
-  const config = (base, key) => ({ ...getBaseConfig({}), tmdbApiBase: base, tmdbApiKey: key });
-  const rows = { type: 'movie', id: 'mh-netflix' };
-  assert.equal((await resolveCatalog(rows, config(a, 'user-A'))).metas[0].name, 'one-user-A');
-  assert.equal((await resolveCatalog(rows, config(a, 'user-B'))).metas[0].name, 'one-user-B');
-  assert.equal((await resolveCatalog(rows, config(b, 'user-A'))).metas[0].name, 'two-user-A');
-  assert.equal((await resolveTmdbMeta(target, config(a, 'user-A'))).meta.name, 'one-user-A');
-  assert.equal((await resolveTmdbMeta(target, config(a, 'user-B'))).meta.name, 'one-user-B');
-  assert.equal((await resolveTmdbMeta(target, config(b, 'user-A'))).meta.name, 'two-user-A');
-  const streamTarget = parseStremioId('movie', 'tmdb:881');
-  assert.equal((await resolveMediaMetadata(streamTarget, 'user-A', a)).title, 'one-user-A');
-  assert.equal((await resolveMediaMetadata(streamTarget, 'user-A', b)).title, 'two-user-A');
+  const target = parseStremioId('movie', 'tmdb:881');
+  assert.equal((await resolveMediaMetadata(target, 'user-A', a)).title, 'one-user-A');
+  assert.equal((await resolveMediaMetadata(target, 'user-B', a)).title, 'one-user-B');
+  assert.equal((await resolveMediaMetadata(target, 'user-A', b)).title, 'two-user-A');
   const before = hits.length;
-  assert.equal((await resolveCatalog(rows, config(a, 'user-A'))).metas[0].name, 'one-user-A');
-  assert.equal(hits.length, before, 'same credentials and origin should still cache');
-  assert.equal(hits.length, 8);
+  assert.equal((await resolveMediaMetadata(target, 'user-A', a)).title, 'one-user-A');
+  assert.equal(hits.length, before, 'same credentials and origin should reuse the metadata cache');
+  assert.equal(hits.length, 3);
 });
 
 test('stream cache isolates the TMDB key and the provider origin', async (t) => {

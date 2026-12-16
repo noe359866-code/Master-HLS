@@ -65,6 +65,8 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   const health = await healthRes.json();
   assert.equal(health.ok, true);
   assert.equal(health.directStreamsOnly, true);
+  assert.equal(health.streamOnly, true);
+  assert.deepEqual(health.internalMetadataSources, ['nuvio', 'cinemeta']);
 
   // 2. /manifest.json + CORS
   const manifestRes = await fetch(`${addonBase}/manifest.json`);
@@ -75,8 +77,7 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   assert.equal(manifest.name, 'Fanpelis');
   assert.equal(new URL(manifest.logo).pathname, '/assets/logo-small.png');
   assert.equal(new URL(manifest.background).pathname, '/assets/hero.jpg');
-  // Streams only: no site catalogs. With a TMDB key the addon serves TMDB
-  // catalogs (`mh-*`) and the matching `meta`, never a scraper's catalog.
+  // A TMDB key, if configured, must never change the public resources.
   assert.deepEqual(manifest.resources, ['stream']);
   assert.deepEqual(manifest.catalogs, []);
   assert.deepEqual(manifest.types, ['movie', 'series']);
@@ -149,14 +150,11 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /Estado de los scrapers/);
   assert.match(landing, /providerStatus/);
   assert.match(landing, /loadStatus/);
-  assert.match(landing, /Catálogos sin clave/);
-  assert.match(landing, /Netflix/);
+  assert.match(landing, /Solo recurso stream/);
+  assert.doesNotMatch(landing, /Tus plataformas, en filas|\/catalog\/movie|estrenosSection/);
   // Provider names are no longer advertised on the landing hero.
   assert.ok(!landing.includes('✓ Cuevana3'));
-  // Apple TV+ × Prime Video design system.
   assert.match(landing, /00a8e1/i);
-  assert.match(landing, /Tus plataformas, en filas/);
-  assert.match(landing, /Apple TV\+/);
   assert.match(landing, /class="nav"/);
 });
 
@@ -219,8 +217,10 @@ test('getBaseConfig keeps the curated defaults on and the rest opt-in', async (t
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.catalogSource, 'nuvio-cinemeta');
-  assert.equal(health.catalogCount, 18);
+  assert.equal(health.streamOnly, true);
+  assert.deepEqual(health.internalMetadataSources, ['nuvio', 'cinemeta']);
+  assert.ok(!Object.hasOwn(health, 'catalogSource'));
+  assert.ok(!Object.hasOwn(health, 'catalogCount'));
   assert.equal(Object.keys(health.providers).length, 18);
   assert.equal(health.providers.animeflv, false);
   assert.equal(health.providers.pelisforte, false);

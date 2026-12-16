@@ -30,11 +30,13 @@ export function normalizeOrigin(url, fallback) {
 export function getBaseConfig(env = process.env) {
   return {
     port: envInt(env.PORT, 7000, 1),
+    // TMDB remains optional for stream metadata and older personal links; it
+    // never enables a catalog or meta resource on this addon.
     tmdbApiKey: String(env.TMDB_API_KEY || '').trim(),
-    enableCatalogs: envBool(env.ENABLE_CATALOGS, true),
-    catalogLanguage: String(env.CATALOG_LANGUAGE || 'es-MX').trim(),
-    catalogRegion: String(env.CATALOG_REGION || 'US').trim().toUpperCase(),
-    // Public catalog/metadata services: no user-owned TMDB key required.
+    // Preserve existing deployment settings as fallbacks for internal lookups.
+    metadataLanguage: String(env.METADATA_LANGUAGE || env.CATALOG_LANGUAGE || 'es-MX').trim(),
+    metadataRegion: String(env.METADATA_REGION || env.CATALOG_REGION || 'US').trim().toUpperCase(),
+    // Nuvio/Cinemeta only identify titles and IDs during stream resolution.
     // Bases are deployment-only overrides (also used by offline HTTP fixtures).
     nuvioBase: normalizeOrigin(env.NUVIO_BASE_URL, 'https://catalog.nuvio.tv'),
     cinemetaBase: normalizeOrigin(env.CINEMETA_BASE_URL, 'https://v3-cinemeta.strem.io'),
@@ -108,8 +110,8 @@ export function getBaseConfig(env = process.env) {
     enableVidRift: envBool(env.ENABLE_VIDRIFT, false),
     // GanoVideo (ganovideo.com), DramaFun (dah.dramafuntv.com) and FlixHQ
     // (flixhqz.com) have no TMDB-keyed player: their only entry point is the
-    // site's own search/catalog, which this addon never lists (catalogs come
-    // from Nuvio or optional TMDB). They stay OFF by default and only look up
+    // site's own search/catalog, which this addon never lists. Nuvio and
+    // Cinemeta identify requested titles internally. They stay OFF by default and only look up
     // the player for a title resolved by those metadata services; opt in with
     // ENABLE_GANOVIDEO / ENABLE_DRAMAFUN / ENABLE_FLIXHQ=1.
     enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, false),

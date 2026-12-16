@@ -13,9 +13,9 @@ services:
         value: production
       - key: VERIFY_STREAMS
         value: "1"
-      # No personal TMDB key or CONFIG_SECRET is required for Nuvio/Cinemeta.
-      # Set either manually in Render only if you opt into TMDB or encrypted
-      # personal-key URLs; keep CONFIG_SECRET stable between deployments.
+      # Stream-only: Nuvio/Cinemeta identify titles internally without TMDB.
+      # Keep an existing CONFIG_SECRET only if legacy encrypted URLs use it;
+      # neither it nor TMDB_API_KEY is required by the current configurator.
       # Only the Render ingress may supply a trusted X-Forwarded-For hop.
       - key: TRUST_PROXY_HOPS
         value: "1"

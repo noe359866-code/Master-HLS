@@ -60,7 +60,7 @@ jobs:
           beamup_host: a.baby-beamup.club
           username_github: ${{ github.repository_owner }}
           project_name: ${{ inputs.project_name }}
-      - name: Comprobar HTTPS, salud, manifiesto y recursos antes de anunciar el enlace
+      - name: Comprobar HTTPS, salud y solo stream sin catálogos antes de anunciar el enlace
         env:
           BEAMUP_ORIGIN: https://${{ steps.deploy.outputs.username_hashed }}-${{ inputs.project_name }}.baby-beamup.club
         run: node scripts/check-beamup.js "$BEAMUP_ORIGIN"

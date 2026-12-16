@@ -2,11 +2,10 @@ import { readFileSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
-import { getCatalogManifest, parseCatalogExtra, resolveCatalog, resolveTmdbMeta } from './catalog.js';
 import { getBaseConfig, parseStremioId } from './config.js';
 import { getClientAppPresets } from './clientapps.js';
 import { renderConfigurePage } from './configure.js';
-import { PLATFORM_TILES, WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
+import { WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
 import { encodeUserConfig, encryptUserConfig, getMediaAllowlist, mergeConfig, parseUserConfig } from './userconfig.js';
 import { getProviderMetrics, resolveAllStreams } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
@@ -45,17 +44,9 @@ export function buildManifest(config, baseUrl = '') {
     config.enableAnimeAV1 ? 'AnimeAV1' : null,
   ].filter(Boolean);
 
-  const catalogsEnabled = Boolean(config.enableCatalogs);
-  const catalogs = catalogsEnabled ? getCatalogManifest(config) : [];
-  const types = Array.isArray(config.catalogTypes) && config.catalogTypes.length
-    ? config.catalogTypes
-    : ['movie', 'series'];
-  const resources = catalogsEnabled ? ['stream', 'catalog', 'meta'] : ['stream'];
-  const description = catalogsEnabled
-    ? config.tmdbApiKey
-      ? 'Catálogos TMDB (plataformas, géneros y estrenos) y metadatos, más streams HLS y MP4 de proveedores independientes.'
-      : 'Catálogos y metadatos localizados de Nuvio, con respaldo de búsqueda y fichas de Cinemeta; streams HLS y MP4 de proveedores independientes. No se requiere clave TMDB.'
-    : `Streams directos HLS (.m3u8) y MP4 en 🇲🇽 Latino, 🇪🇸 Castellano y 📝 audio original. ${activeProviders.length} fuentes integradas.`;
+  // Nuvio and Cinemeta only help resolve IMDb/TMDB IDs to titles internally.
+  // Stremio must never see a catalog or meta resource from this addon.
+  const description = `Solo streams directos HLS/MP4/DASH de proveedores independientes, sin clave TMDB obligatoria. Nuvio y Cinemeta identifican títulos internamente; ${activeProviders.length} fuentes de vídeo configuradas.`;
 
   const origin = baseUrl.replace(/\/+$/, '');
   const artwork = (filename) => `${origin}/assets/${filename}?v=${ADDON_VERSION}`;
@@ -65,10 +56,10 @@ export function buildManifest(config, baseUrl = '') {
     version: ADDON_VERSION,
     name: 'Fanpelis',
     description,
-    resources,
-    types,
+    resources: ['stream'],
+    types: ['movie', 'series'],
     idPrefixes: ['tt', 'tmdb:'],
-    catalogs,
+    catalogs: [],
     ...(origin
       ? { logo: artwork('logo-small.png'), background: artwork('hero.jpg') }
       : {}),
@@ -92,12 +83,6 @@ function renderLandingPage(req, config) {
   const baseUrl = getPublicBaseUrl(req, config);
   const manifestUrl = `${baseUrl}/manifest.json`;
   const stremioUrl = manifestUrl.replace(/^https?:\/\//i, 'stremio://');
-  const hasTmdb = Boolean(config.tmdbApiKey);
-  const tiles = PLATFORM_TILES
-    .filter((pl) => hasTmdb || ['Netflix', 'Disney+', 'Prime Video'].includes(pl.name))
-    .map((pl) => `<a class="tile ${pl.cls}" href="/configure#catalogos">${escapeHtml(pl.name)}<small>${escapeHtml(pl.sub || 'Catálogo')}</small></a>`)
-    .join('\n        ');
-
   return `<!doctype html>
 <html lang="es">
 <head>
@@ -112,9 +97,9 @@ function renderLandingPage(req, config) {
 
   <header class="hero">
     <div class="hero-inner">
-      <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>${hasTmdb ? 'Apple TV+ · Netflix · Paramount+ · Prime Video' : 'Nuvio · Netflix · Prime Video · Disney+'}</div>
-      <h1>Todo tu cine y series.<br>Sin barreras.</h1>
-      <p class="lead">${hasTmdb ? 'Explora películas y series con TMDB.' : 'Explora películas y series con Nuvio configurado en español y Cinemeta de respaldo, sin clave personal TMDB.'} Los streams directos dependen de proveedores externos: algunos títulos pueden no tener enlaces reproducibles.</p>
+      <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Solo streams · Películas · Series</div>
+      <h1>Enlaces para tu cine y series.<br>No añade catálogos.</h1>
+      <p class="lead">Instala Fanpelis junto a tus catálogos habituales de Stremio: este addon únicamente resuelve streams. Consulta Nuvio y Cinemeta internamente para identificar títulos y episodios, sin exigir tu clave TMDB. Los enlaces dependen de proveedores externos y pueden no estar disponibles o reproducirse en todas las redes.</p>
       <div class="row">
         <a class="btn btn-cinema" href="${escapeHtml(stremioUrl)}">▶ Instalar en Stremio</a>
         <a class="btn btn-primary" href="/configure">Personalizar addon</a>
@@ -123,8 +108,8 @@ function renderLandingPage(req, config) {
       </div>
       <div id="manifestBox" class="urlbox" style="margin-top: 22px;">${escapeHtml(manifestUrl)}</div>
       <div class="chips">
-        <span class="chip active">${hasTmdb ? '✓ Catálogos TMDB activos' : '✓ Catálogos Nuvio sin API Key de TMDB'}</span>
-        <span class="chip optional">${hasTmdb ? '✓ 27 filas TMDB' : '✦ TMDB 100% opcional'}</span>
+        <span class="chip active">✓ Solo recurso stream</span>
+        <span class="chip optional">✦ Sin clave TMDB obligatoria</span>
         <span class="chip">✓ HLS · MP4 directos</span>
         <span class="chip">✓ Subtítulos integrados</span>
         <span class="chip">🇲🇽 Latino · 🇪🇸 Castellano · 📝 Original</span>
@@ -133,37 +118,18 @@ function renderLandingPage(req, config) {
   </header>
 
   <div class="wrap">
-    <section>
-      <div class="section-head">
-        <div>
-          <h2>Tus plataformas, en filas</h2>
-          <p class="section-sub">${hasTmdb ? 'Filas de plataformas según TMDB/JustWatch para la región elegida.' : 'Netflix, Prime Video y Disney+ desde Nuvio sin clave. Las otras plataformas requieren TMDB personal y no se sustituyen por listas ajenas.'} El catálogo no confirma disponibilidad de reproducción.</p>
-        </div>
-        <a class="btn btn-glass" href="/configure#catalogos" style="padding: 9px 18px; font-size: 0.84rem;">Elegir catálogos →</a>
-      </div>
-      <div class="row-scroll">
-        ${tiles}
-      </div>
-    </section>
-
     <section id="calidad">
       <h2>Calidad de video, a la vista</h2>
-      <p class="section-sub">Desde 4K Ultra HD hasta SD para móvil. Cada enlace muestra resolución, tier, formato, idioma, subtítulos y peso real en celular, PC, laptop y TV.</p>
+      <p class="section-sub">Así se presentan las calidades, desde 4K hasta SD: resolución, formato, idioma y, si el proveedor los informa, subtítulos y tamaño. Son ejemplos de etiquetas, no enlaces disponibles para esos títulos.</p>
       ${renderQualityShowcase()}
-    </section>
-
-    <section id="estrenosSection" hidden>
-      <h2>${hasTmdb ? 'Estrenos' : 'Novedades y próximos estrenos'}</h2>
-      <p class="section-sub">${hasTmdb ? 'Lanzamientos recientes de TMDB.' : 'Novedades desde Nuvio, incluidas películas todavía no estrenadas.'} Aparecer en el catálogo no garantiza vídeo.</p>
-      <div class="row-scroll" id="estrenosRow"></div>
     </section>
 
     <div class="grid2">
       <div class="card feature-card">
-        <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
-        <h2>${hasTmdb ? 'Catálogos TMDB' : 'Catálogos sin clave'} <span class="chip optional" style="font-size:0.68rem;padding:2px 8px;margin-left:6px;vertical-align:middle;">${hasTmdb ? 'TMDB / JustWatch' : 'Nuvio + Cinemeta'}</span></h2>
-        <p>${hasTmdb ? '27 filas de TMDB, incluidas En cines, Apple TV+, Max, Paramount+ y Crunchyroll.' : 'Hasta 18 filas de Nuvio para películas y series: novedades, tendencias, populares, búsqueda, Netflix, Disney+, Prime Video, acción y drama. Títulos y episodios localizados cuando Nuvio los ofrece.'}</p>
-        <p>${hasTmdb ? 'También puedes usar Nuvio y Cinemeta sin clave en otra instalación.' : 'Cinemeta respalda búsquedas y fichas IMDb cuando Nuvio no responde, pero no garantiza textos en español.'} El vídeo depende de proveedores separados. <a href="/configure">Configurar</a>.</p>
+        <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h13"/></svg></div>
+        <h2>Títulos para buscar enlaces</h2>
+        <p>Stremio envía un ID de película o episodio. Nuvio y Cinemeta ayudan internamente a asociarlo a títulos localizados, nombres originales e IDs equivalentes.</p>
+        <p>Este addon no publica sus catálogos ni fichas: solo entrega enlaces de proveedores independientes. La verificación activada por defecto comprueba cada enlace en ese momento, sin garantizar su disponibilidad posterior.</p>
       </div>
       <div class="card feature-card">
         <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="9"/></svg></div>
@@ -174,7 +140,7 @@ function renderLandingPage(req, config) {
       <div class="card feature-card">
         <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg></div>
         <h2>Streams directos, sin proxy</h2>
-        <p>HLS (<code>.m3u8</code>), MP4 y DASH verificados antes de entregarse: playlists con <code>#EXTM3U</code>, MP4 con 200/206, fuera HTML y paywalls.</p>
+        <p>Por defecto comprueba HLS (<code>.m3u8</code>), MP4 y DASH antes de entregarlos: playlists con <code>#EXTM3U</code>, MP4 con 200/206; rechaza HTML y paywalls disfrazados de vídeo.</p>
         <p>El addon nunca retransmite ni consume tu ancho de banda: Stremio reproduce la URL final directamente.</p>
       </div>
       <div class="card feature-card">
@@ -295,33 +261,7 @@ function renderLandingPage(req, config) {
         out.textContent = 'Error: ' + err.message;
       }
     }
-    function escHtml(str) {
-      return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    }
-    async function loadEstrenos() {
-      // Solo datos reales de Nuvio o TMDB; sin resultados no se muestra la fila.
-      try {
-        const res = await fetch('/catalog/movie/mh-estrenos.json');
-        const data = await res.json();
-        const metas = (data.metas || []).filter((m) => m && m.poster).slice(0, 20);
-        if (metas.length === 0) return;
-        const row = document.getElementById('estrenosRow');
-        row.innerHTML = metas.map((m) => {
-          const id = String(m.id || '');
-          const href = /^tt\\d{5,12}$/.test(id)
-            ? 'https://www.imdb.com/title/' + id + '/'
-            : /^tmdb:\\d{1,12}$/.test(id)
-              ? 'https://www.themoviedb.org/movie/' + id.slice(5) : null;
-          if (!href) return '';
-          return '<a class="poster" href="' + href + '" target="_blank" rel="noopener">' +
-            '<img src="' + escHtml(m.poster) + '" alt="' + escHtml(m.name) + '" loading="lazy" />' +
-            '<div class="p-title">' + escHtml(m.name) + '</div></a>';
-        }).join('');
-        document.getElementById('estrenosSection').hidden = false;
-      } catch { /* sin catálogo: la fila no se muestra */ }
-    }
     loadStatus();
-    loadEstrenos();
   </script>
 </body>
 </html>`;
@@ -375,8 +315,8 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       addon: 'Fanpelis',
       version: ADDON_VERSION,
       tmdbConfigured: Boolean(baseConfig.tmdbApiKey),
-      catalogSource: !baseConfig.enableCatalogs ? 'disabled' : (baseConfig.tmdbApiKey ? 'tmdb' : 'nuvio-cinemeta'),
-      catalogCount: baseConfig.enableCatalogs ? getCatalogManifest(baseConfig).length : 0,
+      internalMetadataSources: baseConfig.tmdbApiKey ? ['tmdb', 'nuvio', 'cinemeta'] : ['nuvio', 'cinemeta'],
+      streamOnly: true,
       directStreamsOnly: true,
       providers: {
         pelis182: baseConfig.enablePelis182,
@@ -454,7 +394,10 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
           maxStreamsPerProvider: baseConfig.maxStreamsPerProvider ?? 5,
           providerTimeoutMs: baseConfig.providerTimeoutMs ?? 18_000,
         },
-        hasServerTmdb: Boolean(baseConfig.tmdbApiKey),
+        metadataDefaults: {
+          lang: baseConfig.metadataLanguage || 'es-MX',
+          region: baseConfig.metadataRegion || 'US',
+        },
         version: ADDON_VERSION,
       }),
     );
@@ -563,59 +506,6 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     withUserConfig((req, res) => resolutionGuard(req, res, () => handleStream(req, res, false))),
   );
 
-  async function handleCatalog(req, res) {
-    try {
-      const extra = parseCatalogExtra(req.params.extra);
-      const { metas } = await resolveCatalog(
-        { type: req.params.type, id: req.params.id, extra },
-        configFor(req),
-      );
-      res.setHeader('Cache-Control', privateCache(req, metas.length > 0 ? 'public, max-age=1800' : 'no-store'));
-      return res.json({ metas });
-    } catch {
-      res.setHeader('Cache-Control', privateCache(req, 'no-store'));
-      return res.json({ metas: [] });
-    }
-  }
-
-  app.get(
-    ['/catalog/:type/:id.json', '/catalog/:type/:id', '/catalog/:type/:id/:extra.json', '/catalog/:type/:id/:extra'],
-    handleCatalog,
-  );
-
-  app.get(
-    [
-      '/:cfg/catalog/:type/:id.json',
-      '/:cfg/catalog/:type/:id',
-      '/:cfg/catalog/:type/:id/:extra.json',
-      '/:cfg/catalog/:type/:id/:extra',
-    ],
-    withUserConfig(handleCatalog),
-  );
-
-  async function handleMeta(req, res) {
-    const target = parseStremioId(req.params.type, req.params.id, { requireEpisode: false });
-    if (!target) {
-      res.setHeader('Cache-Control', privateCache(req, 'no-store'));
-      return res.json({ meta: null });
-    }
-    try {
-      const { meta } = await resolveTmdbMeta(target, configFor(req));
-      res.setHeader('Cache-Control', privateCache(req, meta ? 'public, max-age=21600' : 'no-store'));
-      return res.json({ meta: meta || null });
-    } catch {
-      res.setHeader('Cache-Control', privateCache(req, 'no-store'));
-      return res.json({ meta: null });
-    }
-  }
-
-  app.get(['/meta/:type/:id.json', '/meta/:type/:id'], handleMeta);
-
-  app.get(
-    ['/:cfg/meta/:type/:id.json', '/:cfg/meta/:type/:id'],
-    withUserConfig(handleMeta),
-  );
-
   app.use((error, _req, res, _next) => {
     // express.json errors may include the POST body in their message; never
     // reflect a personal key back in an error response or a shared cache.
@@ -624,6 +514,8 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       .json({ error: 'Invalid request' });
   });
   app.use((req, res) => {
+    // Unknown paths may contain a private configuration segment.
+    res.setHeader('Cache-Control', 'private, no-store');
     res.status(404).json({ error: 'Not found' });
   });
 

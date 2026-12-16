@@ -281,7 +281,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     tk: credentialFingerprint(config.tmdbApiKey),
     sources: credentialFingerprint(JSON.stringify(sources)),
     metadata: credentialFingerprint(JSON.stringify([
-      config.nuvioBase, config.cinemetaBase, config.catalogLanguage, config.catalogRegion,
+      config.nuvioBase, config.cinemetaBase, config.metadataLanguage, config.metadataRegion,
     ])),
     pt: config.providerTimeoutMs,
     vt: config.verifyTimeoutMs,

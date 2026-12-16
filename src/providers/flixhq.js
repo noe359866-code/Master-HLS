@@ -17,9 +17,9 @@ import { classifyMediaUrl } from '../utils/stream.js';
  *   4. The embed is resolved by the shared host extractors (VidCloud, UpCloud,
  *      MegaCloud, MixDrop, StreamTape, …).
  *
- * This addon never lists the site's catalog (catalogs come from TMDB): the
- * `?s=` search is only used to locate the player of a title TMDB already
- * resolved, and only for that. Mirrors reshuffle the `/ajax/*` routes, so every
+ * This addon never lists the site's catalog: `?s=` is used only to locate
+ * the player of a requested title identified internally via Nuvio, Cinemeta
+ * or optional TMDB metadata. Mirrors reshuffle the `/ajax/*` routes, so every
  * request goes through
  * `fetchRouted`: the route templates below are expanded against the *allowlist*
  * origins of this provider (`flixhqz.com`, `flixhq.to`, …) and the first one

@@ -1,7 +1,7 @@
 {
   "name": "fanpelis",
-  "version": "0.13.0",
-  "description": "Fanpelis — addon de Stremio con catálogos Nuvio/Cinemeta sin clave TMDB, streams HLS/MP4 de proveedores independientes y configuración por usuario.",
+  "version": "0.14.0",
+  "description": "Fanpelis — addon de Stremio solo para streams HLS/MP4; identifica títulos internamente con Nuvio/Cinemeta sin clave TMDB personal.",
   "type": "module",
   "main": "src/server.js",
   "scripts": {

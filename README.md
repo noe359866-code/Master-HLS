@@ -1,6 +1,6 @@
 # Fanpelis — Addon de Stremio
 
-Addon de Stremio para películas, series y anime: **catálogos y fichas sin clave personal TMDB mediante [Nuvio](https://catalog.nuvio.tv/manifest.json), con [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) de respaldo**, y búsqueda de streams directos HLS (`.m3u8`), MP4 (`.mp4`) y DASH (`.mpd`) en proveedores independientes. Configuración por usuario y diseño **Apple TV+ × Prime Video**, preparado para Beamup o Render.com. Ver un título en un catálogo **no garantiza** que sus streams existan o se reproduzcan en tu red.
+Addon de Stremio **solo para resolver streams** de películas, series y anime: el manifiesto anuncia exclusivamente `stream` (HLS, MP4 y DASH), sin `catalog` ni `meta`, y esas rutas públicas devuelven 404. [Nuvio](https://catalog.nuvio.tv/manifest.json) y [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) se consultan **solo internamente** para asociar IDs IMDb/TMDB a títulos, alias y episodios: no hace falta una clave TMDB personal. La reproducción depende de proveedores de vídeo independientes y de tu red; un título localizado o un enlace verificado en una muestra no garantiza disponibilidad general. Preparado para Beamup o Render.com.
 
 ## Marca
 
@@ -46,18 +46,16 @@ Los extractores convierten embeds de terceros en URLs directas `.m3u8`/`.mp4`/`.
 - Extractor genérico para players empaquetados (Dean Edwards / base64 / JuicyCodes), etiquetas `<video>`/`<source>` y páginas "jump" con un nivel de iframe.
 - **Subtítulos** `.srt`/`.vtt` extraídos de JWPlayer `tracks`, Playerjs y `<track>` en todos los hosts compatibles (se descartan thumbnails/sprites).
 
-### Fuentes de catálogo separadas de los proveedores de streams
+### Identificación interna separada de los proveedores de streams
 
-Este addon **no publica como catálogo las webs de los proveedores de reproducción**. Las filas `mh-estrenos`, `mh-netflix`, `mh-buscar`, etc., salen de Nuvio sin clave o, opcionalmente, de TMDB; Cinemeta respalda búsqueda y fichas IMDb. Los scrapers de vídeo no aportan filas ni pósters: reciben metadatos/IDs y buscan las URLs finales de streams por separado.
-
-Por eso los cinco proveedores nuevos se dividen en dos grupos:
+Este addon no crea filas, pósters ni fichas de Stremio. Requiere un catálogo de **otro addon** instalado en el cliente para que Stremio le envíe IDs `tt...` o `tmdb:...` al endpoint `stream`. Nuvio y Cinemeta ayudan internamente a encontrar nombres localizados, originales, equivalencias de IDs y títulos de episodios; **no proporcionan vídeo**. Los scrapers de reproducción buscan después URLs finales por ID o por título.
 
 - **Con reproductor por TMDB ID (optativos, apagados por defecto)**: **VideoAPI** (`/e/movie/{tmdb}`, `/e/tv/{tmdb}/{s}/{e}`) y **VidRift** (`/embed/movie/{tmdb}`). No tocan ningún buscador; se activan con `ENABLE_VIDEOAPI=1` / `ENABLE_VIDRIFT=1` si funcionan desde tu red.
-- **Solo por buscador del sitio (apagados por defecto)**: **FlixHQ**, **GanoVideo** y **DramaFun**. No exponen ruta por TMDB, así que su catálogo sería la única forma de encontrarlos; quedan en el registro pero **`ENABLE_FLIXHQ`/`ENABLE_GANOVIDEO`/`ENABLE_DRAMAFUN` empiezan en 0** y un `*_BASE_URL` ya no los activa (solo cambia el dominio de un proveedor ya encendido).
+- **Solo por buscador del sitio (apagados por defecto)**: **FlixHQ**, **GanoVideo** y **DramaFun**. Consultan sus buscadores únicamente para localizar un reproductor del título solicitado, nunca para ofrecer catálogos en Stremio; `ENABLE_FLIXHQ`/`ENABLE_GANOVIDEO`/`ENABLE_DRAMAFUN` empiezan en 0 y un `*_BASE_URL` solo cambia el dominio de un proveedor ya encendido.
 
 ### Allowlist de hosts y formatos entregados
 
-El addon consulta las fuentes públicas de catálogo, pero **solo entrega `hls` (`.m3u8`), `mp4` (`.mp4`) y `dash` (`.mpd`)**. Cada candidato extraído pasa dos filtros antes de verificarse (`src/utils/allowlist.js` y `src/utils/allowlist-media.js`):
+El addon consulta títulos en fuentes públicas internas, pero **solo entrega `hls` (`.m3u8`), `mp4` (`.mp4`) y `dash` (`.mpd`)**. Cada candidato extraído pasa dos filtros antes de verificarse (`src/utils/allowlist.js` y `src/utils/allowlist-media.js`):
 
 1. **Formato**: la extensión final de la ruta debe estar en `m3u8|mp4|mpd|m4v|mov|webm|m4a|aac`. Se descarta todo lo demás (`.mkv`, `.avi`, `.flv`, `.ts`, `.m4s`, imágenes, JSON de `/ajax`, páginas HTML/embed, descargas). En la verificación se rechazan respuestas con `Content-Disposition: attachment` o páginas HTML/JSON disfrazadas de vídeo. HLS/DASH requieren un manifiesto válido y los MP4 requieren un `Content-Type` de medios.
 2. **Host**: los orígenes de catálogos/players se documentan en `GET /health` (`mediaAllowlist`). Para los enlaces finales de vídeo, por defecto se aceptan los CDN rotativos de los extractores si pasan el filtro de formato y verificación. Con `STRICT_MEDIA_HOST_ALLOWLIST=1`, tanto el enlace inicial como **cada salto de redirección** y el destino final deben figurar en `MEDIA_HOST_RULES` + `MEDIA_HOST_ALLOWLIST` con el rol **`video`** (un host que solo tenga `catalog`/`player` no basta). Se bloquea el acceso saliente a loopback, IPs privadas y respuestas DNS privadas incluso en modo no estricto.
@@ -75,15 +73,15 @@ Los manifiestos **DASH** se aceptan, pero si el `.mpd` declara una rendición HL
 
 ### Presupuesto y cachés
 
-`PROVIDER_TIMEOUT_MS` limita **toda** la resolución (metadatos, proveedores, verificación y revalidación). Las búsquedas PoW de Embed69/Anubis/VOE se ejecutan en un worker con cola y tiempo limitados: no bloquean el event loop. Las cachés TMDB, catálogo y streams separan credenciales y orígenes mediante huellas SHA-256, sin poner la clave personal en la clave de caché. Un resultado de verificación caducado se comprueba de nuevo en cada acierto de la caché de streams; si el enlace ya no funciona, se descarta y se vuelve a buscar. Los resultados incompletos por timeout o verificación fallida no se guardan como negativos prolongados. `/stream` responde con `Cache-Control: no-store` para que ningún proxy entregue un enlace firmado ya caducado.
+`PROVIDER_TIMEOUT_MS` limita **toda** la resolución (metadatos, proveedores, verificación y revalidación). Las búsquedas PoW de Embed69/Anubis/VOE se ejecutan en un worker con cola y tiempo limitados: no bloquean el event loop. Las cachés de metadatos internos y streams separan credenciales, idioma, región y orígenes mediante huellas SHA-256, sin poner la clave personal en la clave de caché. Un resultado de verificación caducado se comprueba de nuevo en cada acierto de la caché de streams; si el enlace ya no funciona, se descarta y se vuelve a buscar. Los resultados incompletos por timeout o verificación fallida no se guardan como negativos prolongados. `/stream` responde con `Cache-Control: no-store` para que ningún proxy entregue un enlace firmado ya caducado.
 
 Solo para **pruebas locales**, `ALLOW_PRIVATE_NETWORK=1` permite servidores HTTP en red privada; **no actives esta opción en un despliegue público**, pues deshabilita la protección de salida de red.
 
 ## Características principales
 
-- **Catálogos sin clave personal TMDB** (`resources: ["stream", "catalog", "meta"]`): 18 filas de Nuvio para películas y series con IMDb `tt...`, novedades, tendencias, populares, búsqueda, Netflix, Disney+, Prime Video, acción y drama. Nuvio también aporta fichas y episodios localizados si existen; Cinemeta respalda búsqueda y fichas IMDb, aunque **no garantiza español**. Opcionalmente, una clave TMDB personal mantiene los 27 catálogos previos, incluidas plataformas no ofrecidas por Nuvio y «En cines».
-- **Diseño Apple TV+ × Prime Video**: web con lienzo negro cinematográfico, superficies de vidrio esmerilado (glassmorphism), azul Prime `#00A8E1`, tipografía estilo SF, nav superior difuminada, filas horizontales de las plataformas disponibles y una fila de **posters reales de novedades** (solo aparece si la fuente devuelve datos; sin relleno).
-- **Configuración por usuario** (`/configure`): cada usuario elige catálogos, idioma, región y límites de resultados, y obtiene su propia URL de instalación `/{config}/manifest.json`. Sin cuentas y sin datos guardados en el servidor.
+- **Solo `stream` en Stremio** (`resources: ["stream"]`, `catalogs: []`): no expone catálogos ni fichas ni siquiera con una clave TMDB existente. Nuvio y Cinemeta solo ayudan internamente con títulos, IDs y episodios; Cinemeta **no garantiza español**.
+- **Diseño cinematográfico**: web con lienzo negro, superficies de vidrio esmerilado, azul `#00A8E1` y muestra de calidades y etiquetas de los streams; no muestra filas de plataformas ni estrenos.
+- **Configuración por usuario** (`/configure`): idioma y región usados internamente para identificar títulos, límites de resultados y tiempo de espera; genera su URL `/{config}/manifest.json`. Sin cuentas y sin datos guardados en el servidor.
 - **Etiquetas limpias y diseñadas**: los streams se muestran sin nombres de proveedores ni hosts. Nombre = punto de calidad + resolución + nivel + formato (`🔵 1080p · FHD · HLS`); detalle = idioma con bandera + peso + título (`🇲🇽 Latino · 💾 ≈ 1.40 GB`). Solo el 4K añade el nombre de su fuente.
 - **Directos solo HLS, MP4 y DASH (con allowlist estricta opcional)**: descarta direcciones privadas, páginas HTML/iframe sin resolver, enlaces de Mega, MKV, etc.; en modo estricto exige un host con rol `video`. Verifica que los playlists respondan con `#EXTM3U` (detectando la resolución máxima del master) y los MP4 con `200/206`, rechazando páginas HTML/paywalls disfrazados de vídeo.
 - **Sin proxy ni retransmisión**: entrega directamente las URLs finales `.m3u8` / `.mp4` (o `.mpd` si el servidor solo ofrece DASH) a Stremio (con `behaviorHints.proxyHeaders` cuando algún servidor requiere `Referer`/`Origin`), evitando consumo de ancho de banda en Render. Muestra el **tamaño del vídeo** (`videoSize`) cuando el servidor lo informa.
@@ -92,7 +90,7 @@ Solo para **pruebas locales**, `ALLOW_PRIVATE_NETWORK=1` permite servidores HTTP
 - **Lista de streams acotada**: máximo configurable por proveedor y total, ordenado por idioma (LAT > DUAL > CAST > SUB) y calidad (4K > 1440p > 1080p > … > CAM), para no inundar Stremio de duplicados.
 - **Caché por capas**: metadatos (6 h) y streams resueltos (30 min; cada acierto se revalida). La caché auxiliar de verificación (5 min; 45 s para enlaces muertos) no se usa para entregar un stream sin una comprobación fresca.
 - **Observabilidad**: métricas por proveedor (aciertos/vacíos/errores/timeouts, tiempo medio, último error) en `/health` y panel de estado en la portada; logs de una línea por resolución; apagado elegante en SIGTERM.
-- **Títulos para proveedores sin clave**: Nuvio configurado con `CATALOG_LANGUAGE`/`CATALOG_REGION` proporciona el alias localizado, Cinemeta añade el nombre original y, cuando lo publica, el ID de TMDB. Esto mejora las búsquedas por nombre, pero no soluciona extractores o CDNs caídos. TMDB v3/v4 sigue disponible opcionalmente para más catálogos y fichas.
+- **Títulos para proveedores sin clave**: Nuvio configurado con `METADATA_LANGUAGE`/`METADATA_REGION` proporciona el alias localizado, Cinemeta añade el nombre original y, cuando lo publica, el ID de TMDB. Esto mejora las búsquedas por nombre, pero no soluciona extractores o CDNs caídos. Una clave TMDB ya configurada sigue usándose **solo para metadatos internos**.
 
 ## Despliegue en Beamup
 
@@ -120,7 +118,7 @@ Solo para **pruebas locales**, `ALLOW_PRIVATE_NETWORK=1` permite servidores HTTP
    ```
 
    Solo si `/health`, `/manifest.json`, las imágenes y `/configure` responden por HTTPS y corresponden a esta versión, el verificador imprime el enlace público `…/manifest.json` para instalar en Stremio. Si falla, revisa `beamup logs`. Si el manifiesto señala a HTTP o a otro host, configura `PUBLIC_URL` con la dirección HTTPS real mediante `beamup secrets` y vuelve a comprobar.
-4. **No configures ninguna clave para Nuvio/Cinemeta**: `/health` indica `catalogSource: "nuvio-cinemeta"` y `/manifest.json` anuncia 18 filas cuando `ENABLE_CATALOGS=1`. `CONFIG_SECRET` solo hace falta si vas a generar enlaces con una clave TMDB **personal** (mínimo 32 caracteres aleatorios, estable entre despliegues); la propia `TMDB_API_KEY` del servidor también es opcional y activa las 27 filas TMDB. Si optas por ellas, guarda ambos secretos fuera de Git: cambiando `CONFIG_SECRET` se invalidan las URLs personales cifradas. El CLI puede pasar valores en argumentos: ejecútalo solo en un equipo de confianza y sin traza de shell.
+4. **No necesitas claves para Nuvio/Cinemeta**: `/health` indica `streamOnly: true`, `/manifest.json` anuncia solo `stream` y un catálogo vacío, y las rutas públicas `/catalog/*` y `/meta/*` responden 404. Una `TMDB_API_KEY` antigua, si existe, solo mejora los metadatos **internos** de streams; nunca reactiva catálogos. `CONFIG_SECRET` solo se necesita para mantener enlaces personales cifrados anteriores o para `POST /config-link` con clave propia. No lo cambies si aún se usan esos enlaces.
 
 ### Despliegue manual desde GitHub Actions
 
@@ -135,8 +133,8 @@ Tras llevar [`.github/workflows/deploy-beamup.yml`](.github/workflows/deploy-bea
 ### Opción A: Blueprint (`render.yaml`)
 1. Sube este repositorio a GitHub.
 2. En **Render Dashboard** → **New +** → **Blueprint** → selecciona tu repositorio.
-3. Render detectará `render.yaml`. **No solicita `TMDB_API_KEY` ni `CONFIG_SECRET`**: Nuvio/Cinemeta funcionan sin ellos. Si en el futuro decides usar TMDB personal, añade esas variables manualmente en Environment (y conserva `CONFIG_SECRET` entre despliegues para enlaces cifrados).
-4. Al terminar el build, comprueba `/health`, `/manifest.json` y una ficha antes de instalar `https://<tu-servicio>.onrender.com/manifest.json` en Stremio. Esto no certifica los streams de proveedores externos.
+3. Render detectará `render.yaml`. **No solicita `TMDB_API_KEY` ni `CONFIG_SECRET`**: Nuvio/Cinemeta identifican títulos sin ellos. Si mantienes enlaces cifrados existentes, conserva el mismo `CONFIG_SECRET` en Environment.
+4. Al terminar el build, comprueba `/health`, `/manifest.json` y que `/catalog/movie/mh-netflix.json` y `/meta/movie/tt0816692.json` respondan 404 antes de instalar `https://<tu-servicio>.onrender.com/manifest.json` en Stremio. Esto no certifica los streams de proveedores externos.
 
 ### Opción B: Web Service manual en Render
 - **Runtime:** `Node`
@@ -152,7 +150,7 @@ Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `backgr
 ## Instalación en Stremio
 
 1. Abre `https://<tu-dominio-publico>/configure` en tu navegador (Beamup o Render).
-2. Sin introducir TMDB, elige idioma, región, catálogos, app y límites. Si **opcionalmente** utilizas una clave TMDB propia, primero configura `CONFIG_SECRET` estable en el host.
+2. Elige idioma y región para identificar títulos internamente, app de reproducción, tiempo de espera y límites de streams. **No introduzcas una clave TMDB**: el configurador no la pide ni ofrece catálogos.
 3. Pulsa **Instalar en Stremio** con tu URL personal, o cópiala y pégala en **Stremio → Addons → Install**.
 4. ¿Quieres la configuración por defecto del servidor? Instala `https://<tu-dominio-publico>/manifest.json` **después de comprobar** `/health` y el manifiesto. Una URL calculada de Beamup no demuestra que el addon se haya desplegado.
 
@@ -161,63 +159,51 @@ Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `backgr
 | Ruta | Descripción |
 | :--- | :--- |
 | `GET /` | Consola web de instalación, estado de los scrapers y pruebas |
-| `GET /manifest.json` | Manifiesto oficial de Stremio (config por defecto del servidor) |
-| `GET /configure` | **Configurador por usuario**: catálogos, idioma, región, reproducción y límites; genera tu URL personal |
-| `POST /config-link` | Genera un enlace cifrado para una configuración con clave personal TMDB (requiere `CONFIG_SECRET`; cuerpo JSON, respuesta sin caché) |
-| `GET /{config}/manifest.json` | Manifiesto con la configuración del usuario (generado en `/configure`) |
-| `GET /{config}/stream\|catalog\|meta/...` | Mismos recursos, aplicando la configuración del usuario |
+| `GET /manifest.json` | Manifiesto Stremio: solo `stream` para películas y series; `catalogs: []` |
+| `GET /configure` | Configurador: idioma y región para búsqueda interna, app, tiempo y límites; genera tu URL |
+| `GET /{config}/manifest.json` | Manifiesto personal; sigue anunciando solo `stream` |
 | `GET /stream/movie/{id}.json` | Streams HLS/MP4/DASH para película (`tt...` o `tmdb:...`) |
 | `GET /stream/series/{id}:{s}:{e}.json` | Streams HLS/MP4/DASH para episodio (`tt...:1:1` o `tmdb:...:1:1`) |
-| `GET /catalog/{type}/{id}.json` | Catálogo Nuvio sin clave o TMDB opcional (pósters + metadatos) |
-| `GET /catalog/{type}/{id}/{extra}.json` | Paginación/búsqueda (p. ej. `skip=20`, `search=Interestelar`) |
-| `GET /meta/{type}/{id}.json` | Ficha Nuvio con respaldo Cinemeta para `tt...`; `tmdb:...` también en Nuvio cuando resuelve el ID. Con clave opcional, ficha TMDB; series incluyen episodios cuando la fuente los aporta |
-| `GET /debug/{type}/{id}.json` | Diagnóstico administrativo: exige `DEBUG_TOKEN` por cabecera `X-Debug-Token`; si no está configurado devuelve 404. `?nocache=1` solo sirve tras autenticarse |
-| `GET /health` | Healthcheck + `catalogSource`/`catalogCount` configurados, límites, métricas por proveedor y estadísticas HTTP; **no** mide disponibilidad de Nuvio ni de vídeo |
+| `GET /{config}/stream/{type}/{id}.json` | Los mismos streams con preferencias personales; admite URLs anteriores |
+| `GET /catalog/*`, `GET /meta/*` | **404**, también bajo `/{config}/`; no hay catálogos ni fichas públicas |
+| `POST /config-link` | Compatibilidad con enlaces cifrados antiguos con TMDB personal; requiere `CONFIG_SECRET`, no se usa desde el configurador actual |
+| `GET /debug/{type}/{id}.json` | Diagnóstico administrativo: exige `DEBUG_TOKEN` por cabecera `X-Debug-Token`; sin token devuelve 404. `?nocache=1` solo tras autenticarse |
+| `GET /health` | Healthcheck, `streamOnly`, `internalMetadataSources`, límites, métricas por proveedor y HTTP; **no** certifica disponibilidad de vídeo |
 
-## Catálogos y fichas sin clave TMDB
+## Resolución interna sin clave TMDB
 
-Con `ENABLE_CATALOGS=1` (por defecto), **no tienes que registrar ni añadir TMDB**: el manifiesto anuncia `catalog` y `meta` junto a `stream`, con **18 filas** (9 de películas + 9 de series) que corresponden a catálogos reales de [Nuvio](https://catalog.nuvio.tv/manifest.json): Novedades y próximos estrenos / Novedades y regresos, Tendencias, Populares, Netflix, Disney+, Prime Video, Acción, Drama y Buscar. Los filtros de género usan el catálogo «Critically Acclaimed» de Nuvio; «En cines», Apple TV+, Max, Paramount+ y Crunchyroll **no se anuncian sin clave**, porque Nuvio no los ofrece como esas filas. En plataformas se muestra la selección regional del catálogo, **no** una garantía de licencias actuales ni de reproducción.
+El addon **no publica** recursos `catalog` ni `meta`, independientemente de `TMDB_API_KEY`, `ENABLE_CATALOGS` heredado o de una URL personal anterior. Para explorar contenido, utiliza un catálogo de Stremio instalado por separado. Al pedir un stream con ID IMDb o TMDB, el servidor consulta internamente los metadatos públicos de [Nuvio](https://catalog.nuvio.tv/manifest.json) y [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) para asociar «Interestelar»/«Interstellar», equivalencias de IDs y el nombre del episodio solicitado. El idioma/región se envía a Nuvio mediante un segmento JSON codificado en la ruta (`es-MX`/`US` por defecto); Cinemeta puede responder en inglés. La traducción no está garantizada para todos los títulos.
 
-La configuración de idioma/región se envía a Nuvio como **segmento JSON codificado en la ruta** (por defecto `es-MX`/`US`). Se comprobó que Nuvio devolvía «Interestelar», sinopsis y episodios en español para títulos concretos; el idioma o la traducción de *todos* los títulos **no están garantizados**. La búsqueda usa Nuvio y, si no obtiene filas válidas, consulta [Cinemeta](https://v3-cinemeta.strem.io/manifest.json); las fichas `tt...` usan Nuvio y recurren a Cinemeta si falla o si no trae episodios de serie. Cinemeta puede devolver texto **en inglés**. No se suplanta una fila de plataforma por una lista general cuando Nuvio falla.
-
-Los ítems sin clave conservan los IDs IMDb `tt...` cuando existen; algunas filas pueden incluir `tmdb:...`. Las fichas incluyen póster, sinopsis y los episodios que la fuente publica; un ID legado `tmdb:...` solo se convierte a IMDb si Nuvio ofrece una equivalencia válida. Para encontrar streams, el resolutor combina el título localizado de Nuvio con el original de Cinemeta y pasa esos alias a proveedores **independientes**. Nuvio y Cinemeta son fuentes de **catálogos/metadatos, no de vídeo**: un HTTP 200, una ficha o un episodio listado no verifica un HLS/MP4 reproducible. Los resultados dependen del título, el proveedor, el reproductor, el CDN y la red.
-
-**TMDB personal sigue siendo opcional.** Si añades `TMDB_API_KEY` v3 o v4, se mantiene el comportamiento anterior: **27 filas** (14 películas + 13 series) con los `mh-*` estables, incluidas En cines, Apple TV+, Max, Paramount+ y Crunchyroll; las fichas usan TMDB y los IDs del catálogo son `tmdb:...`. Datos de plataformas TMDB/JustWatch. Este addon no está avalado ni certificado por TMDB. Nuvio usa TMDB internamente, pero **este proyecto no exige una clave personal** para consumir sus recursos públicos.
+Los proveedores de vídeo usan esos alias/IDs para buscar enlaces independientes. **Nuvio y Cinemeta no suministran vídeo**: recibir una ficha o un HTTP 200 no demuestra que exista un HLS/MP4 reproducible. Una clave `TMDB_API_KEY` de despliegues anteriores, si existe, se usa solo para completar títulos y equivalencias internas. No hace falta añadirla, y nunca crea filas, fichas o nuevas rutas públicas.
 
 > Histórico: el sondeo anterior a esta integración (15-12-2026) resolvió solo el inglés «Interstellar» mediante Cinemeta y entregó **0 streams**. Las pruebas con servidores locales muestran el alias «Interestelar» y un HLS simulado/verificado; el [sondeo externo de esta revisión](https://github.com/noe359866-code/Master-HLS/actions/runs/49685214574) resolvió el título localizado sin clave y entregó **1 enlace verificado para esa muestra**. No garantiza todos los títulos/redes ni un despliegue en Beamup: todavía no hay URL Beamup verificada.
 
 ## Configuración por usuario (`/configure`)
 
-Cada usuario configura su propio addon sin tocar el servidor: abre `https://tu-dominio/configure` y elige:
+Abre `https://tu-dominio/configure` y elige:
 
-- **TMDB API Key propia**: no hace falta para Nuvio/Cinemeta. Solo si la añades, viaja **cifrada y autenticada** con AES-256-GCM en enlaces nuevos (requiere un `CONFIG_SECRET` estable).
-- **Idioma** de textos (es-MX por defecto) y **región** de plataformas (US por defecto), aplicados a Nuvio o, con clave, a TMDB.
-- **Tipos** (películas/series) y **filas**: sin clave, hasta 18 filas de Nuvio; En cines, Apple TV+, Max, Paramount+ y Crunchyroll solo con TMDB. Las opciones sin fuente se deshabilitan en el configurador; los IDs `mh-*` y las selecciones de instalaciones antiguas se conservan.
-- **Selección rápida de catálogos**: Esenciales, Todos o Ninguno. Puedes ajustar cada grupo y ver el número de filas disponibles según el tipo y la fuente; sin clave, la opción En cines no cuenta como una fila activa.
-- **Resultados**: máximo total y por fuente, dentro de los límites `MAX_STREAMS` y `MAX_STREAMS_PER_PROVIDER` del servidor.
-- **App y tiempo de espera**: eliges dónde vas a reproducir (Stremio, Nuvio, Wuplay u Otras apps) y el addon ajusta el **presupuesto total de resolución** a lo que esa app aguanta antes de mostrar «sin resultados» (18 s, 12 s, 10 s y 15 s respectivamente). Puedes afinar el tiempo con el contador en segundos; nunca supera `PROVIDER_TIMEOUT_MS` del servidor. La selección viaja en tu URL como `app` y `timeout` (segundos).
+- **Idioma** (`es-MX` por defecto) y **región** (`US` por defecto) para los títulos y equivalencias consultados internamente en Nuvio.
+- **Resultados**: máximo total y por proveedor, dentro de los límites del servidor.
+- **App y tiempo de espera**: Stremio (18 s), Nuvio (12 s), Wuplay (10 s) u Otras apps (15 s). Puedes ajustar el tiempo sin superar `PROVIDER_TIMEOUT_MS`; viaja en la URL como `app` y `timeout`.
 
-La página genera una URL personal `https://tu-dominio/{config}/manifest.json` para Stremio (Addons → pegar URL → Install). Si introduces una clave, el navegador envía la configuración por `POST /config-link` y recibe un **segmento cifrado**, nunca una URL base64 legible con la clave. Se requiere HTTPS en producción, además de `CONFIG_SECRET` (mínimo 32 caracteres aleatorios, **persistente** entre despliegues): sin él, el servidor devuelve 503 en vez de publicar la clave. No hay almacenamiento persistente de configuraciones; cada instalación depende de su URL y del secreto del servidor. Si pierdes o cambias el secreto, los enlaces cifrados dejan de abrir. Trata el enlace como una contraseña: quien lo tenga puede usar tu cuota de TMDB aunque no pueda leer la clave sin el secreto.
-
-Los enlaces antiguos en base64 siguen funcionando para no romper instalaciones existentes, **pero sus claves continúan siendo legibles**: rota la clave TMDB si compartiste uno y genera un enlace nuevo. Al reabrir `/{config}/configure` se precargan las preferencias, **no** la clave; deberás volver a introducirla al crear un enlace nuevo. Las opciones antiguas de P2P se ignoran y solo se entregan enlaces directos HLS/MP4/DASH.
+El configurador genera `https://tu-dominio/{config}/manifest.json` sin credenciales personales. Las URLs antiguas en base64 o cifradas siguen funcionando para **streams**, respetando idioma, región, límites y clave TMDB anterior si existe; `types` y `cats` antiguos se ignoran y **no** reactivan catálogos/fichas. La página nunca vuelve a mostrar una clave al reabrir `/{config}/configure`. Si posees una URL antigua en base64 con clave TMDB, recuerda que esa clave es legible para cualquiera que tenga el enlace: rótala si lo compartiste. Para preservar URLs cifradas previas, conserva su `CONFIG_SECRET` estable (mínimo 32 caracteres); sin él, esas URLs dejan de abrir. El endpoint `POST /config-link` sigue disponible para compatibilidad con clientes anteriores, pero el configurador no pide claves nuevas. Las antiguas opciones de P2P también se ignoran.
 
 ## Configuración (variables de entorno)
 
 | Variable | Por defecto | Descripción |
 | :--- | :--- | :--- |
 | `PUBLIC_URL` | — | URL HTTPS pública; sobrescribe el origen autodetectado para el manifiesto y sus imágenes |
-| `CONFIG_SECRET` | — | Secreto aleatorio de al menos 32 caracteres, estable entre deploys; obligatorio para generar enlaces con TMDB personal. Ejemplo: `openssl rand -hex 32` (no subirlo a Git) |
+| `CONFIG_SECRET` | — | Solo para conservar enlaces personales cifrados anteriores o crear otros por `POST /config-link`; estable entre despliegues. No requerido por el instalador actual |
 | `DEBUG_TOKEN` | — | Token administrativo. Sin token `/debug` permanece deshabilitado (404); enviarlo solo en cabecera `X-Debug-Token`, nunca en la URL |
 | `REQUESTS_PER_MINUTE` | `60` | Límite de resoluciones de streams/debug por cliente y minuto |
 | `MAX_ACTIVE_RESOLUTIONS` | `8` | Número máximo de resoluciones simultáneas en el proceso |
 | `TRUST_PROXY_HOPS` | `0` | Número de saltos de proxy **de confianza** para el IP del cliente; el blueprint Render fija `1` |
 | `ALLOW_PRIVATE_NETWORK` | `0` | Solo entorno local; `1` permite salidas a loopback/IPs privadas y NO debe usarse en un servidor público |
-| `TMDB_API_KEY` | — | **Opcional**: API Key v3 o Read Access Token v4 personal; activa las 27 filas TMDB en lugar de las 18 Nuvio |
-| `ENABLE_CATALOGS` | `1` | Activa `catalog`/`meta` sin clave (Nuvio/Cinemeta) o con clave personal (TMDB); `0` deja solo streams |
-| `CATALOG_LANGUAGE` | `es-MX` | Idioma solicitado a Nuvio (y a TMDB, si se usa); la traducción depende de la fuente |
-| `CATALOG_REGION` | `US` | Región solicitada para las filas de plataformas |
+| `TMDB_API_KEY` | — | Opcional/legado: solo metadatos internos para streams; no publica filas ni fichas |
+| `METADATA_LANGUAGE` | `es-MX` | Idioma de títulos internos solicitado a Nuvio; `CATALOG_LANGUAGE` antiguo sirve de respaldo |
+| `METADATA_REGION` | `US` | Región de títulos internos en Nuvio; `CATALOG_REGION` antiguo sirve de respaldo |
 | `NUVIO_BASE_URL` | `https://catalog.nuvio.tv` | Origen público de Nuvio; cambiar solo por el administrador |
-| `CINEMETA_BASE_URL` | `https://v3-cinemeta.strem.io` | Respaldo de fichas IMDb y búsqueda; cambiar solo por el administrador |
+| `CINEMETA_BASE_URL` | `https://v3-cinemeta.strem.io` | Respaldo interno de títulos/IDs IMDb; cambiar solo por el administrador |
 | `TMDB_API_BASE` | `https://api.themoviedb.org/3` | Base TMDB solo si utilizas clave personal/proxy propio |
 | `VERIFY_STREAMS` | `1` | Verificar que cada URL responde antes de entregarla; `STRICT_MEDIA_HOST_ALLOWLIST=1` fuerza la verificación aunque aquí figure `0` |
 | `VERIFY_TIMEOUT_MS` | `5500` | Timeout por URL durante la verificación |
@@ -246,7 +232,7 @@ Ejecutar las pruebas unitarias y de integración (sin red externa):
 npm test
 ```
 
-Las pruebas usan HTML, JSON y servidores HTTP locales para comprobar extractores, presupuestos, límites de acceso, cachés, catálogos y verificación HLS/MP4/DASH. **No comprueban la disponibilidad actual de los proveedores externos**; los probes en vivo son independientes y pueden fallar por bloqueo WAF/403. Para revisar tu instalación, consulta `/health` o usa `/debug` con el token administrativo y compara resultados, errores y tiempos de espera tras probar un título conocido.
+Las pruebas usan HTML, JSON y servidores HTTP locales para comprobar extractores, presupuestos, límites de acceso, cachés de metadatos internos, rutas públicas ausentes y verificación HLS/MP4/DASH. **No comprueban la disponibilidad actual de los proveedores externos**; los probes en vivo son independientes y pueden fallar por bloqueo WAF/403. Para revisar tu instalación, consulta `/health` o usa `/debug` con el token administrativo y compara resultados, errores y tiempos de espera tras probar un título conocido.
 
 ### GitHub Actions
 
@@ -255,4 +241,4 @@ Las pruebas usan HTML, JSON y servidores HTTP locales para comprobar extractores
 
 **Resultado desde GitHub Actions, 15-12-2026:** [sondeo de fuentes, reproductores y ruta completa](https://github.com/noe359866-code/Master-HLS/actions/runs/49671538001). En las muestras del conjunto por defecto, **Pelis182** verificó 1/1 stream para *Interstellar* **cuando recibió también `Interestelar`** (no para *Breaking Bad S1E1*) y **AnimeAV1** verificó 2/7 candidatos para *Dan Da Dan S1E2*. **SpinFlix, Cuevana3 y FanPelis** devolvieron JSON 200 con búsqueda y reproductores/embeds, pero **0 candidatos finales**; eso localiza el problema después del catálogo, no prueba por sí solo si el extractor o el host de vídeo cambió. **FlixLatam** obtuvo HTML 200 de Embed69 e interpretó nueve servidores, pero las subpáginas le dieron «Loading»/«Redirecting» sin vídeo directo; en otra ejecución Embed69 respondió 403 (restricción intermitente). **CineCalidad, PelisJuanita, LaMovie, VideoApp y VideoAPI** no verificaron ninguno de los títulos probados; VideoApp y VideoAPI alcanzaron HTML 200 cuyo iframe `vimeos.net` también respondió 200 con «Loading video» pero sin HLS/MP4 estático. Además, la **resolución completa sin clave TMDB entregó 0 streams antes de integrar Nuvio**: Cinemeta dio solo un título inglés y Pelis182 tampoco encontró candidatos al recibir exactamente esos metadatos; los seis resolutores terminaron sin timeout. Son resultados históricos acotados a **ese runner, esos títulos y la configuración anterior**, no una verificación del despliegue Render ni de todos los reproductores. La nueva comprobación con Nuvio figura a continuación; estos resultados históricos no certifican disponibilidad externa actual.
 
-**Sondeo de esta revisión:** [CI Node 22/24 correcto](https://github.com/noe359866-code/Master-HLS/actions/runs/49685223703). En el [sondeo externo del PR](https://github.com/noe359866-code/Master-HLS/actions/runs/49685214574), la ruta completa sin clave personal TMDB informó `titulo=español`, dos alias, seis candidatos, **uno verificado y entregado** para IMDb *Interstellar*; Pelis182 encontró el enlace. **El job general falló**, porque SpinFlix, Cuevana3, FanPelis y FlixLatam no verificaron sus muestras (otros proveedores optativos tampoco). Es un resultado acotado al runner y a ese título, no demuestra que esos reproductores funcionen en todas las redes ni que Beamup ya esté desplegado.
+**Sondeo anterior (v0.13.0):** [CI Node 22/24 correcto para esa revisión](https://github.com/noe359866-code/Master-HLS/actions/runs/49685223703). En el [sondeo externo del PR de esa versión](https://github.com/noe359866-code/Master-HLS/actions/runs/49685214574), la ruta completa sin clave personal TMDB informó `titulo=español`, dos alias, seis candidatos, **uno verificado y entregado** para IMDb *Interstellar*; Pelis182 encontró el enlace. **El job general falló**, porque SpinFlix, Cuevana3, FanPelis y FlixLatam no verificaron sus muestras (otros proveedores optativos tampoco). Es un resultado acotado al runner y a ese título, no demuestra que esos reproductores funcionen en todas las redes ni que Beamup ya esté desplegado.

@@ -14,30 +14,88 @@ const legacyPreferences = {
   comet: 'https://legacy.example/comet/manifest.json',
 };
 
-test('legacy installation configs keep catalogs and limits but ignore retired playback settings', () => {
+test('legacy installations keep stream preferences and locale but ignore retired catalogs', () => {
   const preferences = {
     tmdb: 'my-tmdb-key', lang: 'es-ES', region: 'MX', types: ['movie'],
     cats: ['estrenos', 'accion', 'netflix'], maxStreams: 8, maxStreamsPerProvider: 3,
   };
   const parsed = parseUserConfig(encodeUserConfig({ ...preferences, ...legacyPreferences }));
-  assert.deepEqual(parsed, preferences);
+  assert.deepEqual(parsed, {
+    tmdb: 'my-tmdb-key', lang: 'es-ES', region: 'MX', maxStreams: 8, maxStreamsPerProvider: 3,
+  });
 
-  const base = getBaseConfig({ ENABLE_P2P: '1', TORRENTIO_CONFIG_URL: 'https://legacy.example' });
+  const base = getBaseConfig({ ENABLE_CATALOGS: '1', ENABLE_P2P: '1', TORRENTIO_CONFIG_URL: 'https://legacy.example' });
+  assert.ok(!Object.hasOwn(base, 'enableCatalogs'));
   assert.ok(!Object.hasOwn(base, 'enableP2P'));
   assert.ok(!Object.hasOwn(base, 'torrentioConfigUrl'));
   const merged = mergeConfig(base, parsed);
   assert.equal(merged.tmdbApiKey, 'my-tmdb-key');
-  assert.equal(merged.catalogLanguage, 'es-ES');
-  assert.equal(merged.catalogRegion, 'MX');
-  assert.deepEqual(merged.catalogTypes, ['movie']);
-  assert.deepEqual(merged.catalogKeys, ['estrenos', 'accion', 'netflix']);
+  assert.equal(merged.metadataLanguage, 'es-ES');
+  assert.equal(merged.metadataRegion, 'MX');
+  assert.ok(!Object.hasOwn(merged, 'catalogTypes'));
+  assert.ok(!Object.hasOwn(merged, 'catalogKeys'));
   assert.equal(merged.maxStreams, 8);
   assert.equal(merged.maxStreamsPerProvider, 3);
-  assert.ok(!Object.hasOwn(merged, 'enableDirectStreams'));
   assert.equal(mergeConfig(base, null), base);
 });
 
-test('parseUserConfig rejects garbage and strips unknown values', () => {
+test('old locale environment variables remain a fallback for internal lookups', () => {
+  const old = getBaseConfig({ CATALOG_LANGUAGE: 'es-ES', CATALOG_REGION: 'MX' });
+  assert.equal(old.metadataLanguage, 'es-ES');
+  assert.equal(old.metadataRegion, 'MX');
+  const newer = getBaseConfig({
+    CATALOG_LANGUAGE: 'en-US', CATALOG_REGION: 'US', METADATA_LANGUAGE: 'pt-BR', METADATA_REGION: 'BR',
+  });
+  assert.equal(newer.metadataLanguage, 'pt-BR');
+  assert.equal(newer.metadataRegion, 'BR');
+});
+
+test('configurator reflects deployment metadata defaults, not fixed es-MX/US values', async (t) => {
+  const config = getBaseConfig({ METADATA_LANGUAGE: 'es-ES', METADATA_REGION: 'MX' });
+  const server = createApp({ baseConfig: config }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const page = await (await fetch(`${base}/configure`)).text();
+  assert.match(page, /const DEFAULT_LANG = "es-ES";/);
+  assert.match(page, /const DEFAULT_REGION = "MX";/);
+  const override = parseUserConfig(encodeUserConfig({ lang: 'es-MX', region: 'US' }));
+  assert.equal(mergeConfig(config, override).metadataLanguage, 'es-MX');
+  assert.equal(mergeConfig(config, override).metadataRegion, 'US');
+});
+
+test('an older personal TMDB v4 link still resolves stream titles but cannot enable catalogs', async (t) => {
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const token = `${encode({ alg: 'HS256' })}.${encode({ aud: 'a'.repeat(32), sub: 'legacy', scopes: ['api_read'] })}.${'s'.repeat(130)}`;
+  assert.ok(token.length > 200, 'v4 token fixture exceeds the old 200-character limit');
+  const hits = [];
+  const upstream = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://fixture.test');
+    hits.push({ path: url.pathname, authorization: req.headers.authorization, queryKey: url.searchParams.get('api_key') });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ id: 987654, title: 'Película identificada', release_date: '2014-01-01' }));
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => { upstream.closeAllConnections(); upstream.close(); });
+  const baseConfig = { ...getBaseConfig({}), tmdbApiBase: `http://127.0.0.1:${upstream.address().port}`, logRequests: false };
+  for (const key of Object.keys(baseConfig)) if (key.startsWith('enable')) baseConfig[key] = false;
+  const server = createApp({ baseConfig }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const cfg = encodeUserConfig({ tmdb: token, cats: ['netflix'], types: ['movie'] });
+  assert.equal(parseUserConfig(cfg).tmdb, token);
+  const manifest = await (await fetch(`${base}/${cfg}/manifest.json`)).json();
+  assert.deepEqual(manifest.resources, ['stream']);
+  assert.deepEqual(manifest.catalogs, []);
+  assert.equal((await fetch(`${base}/${cfg}/catalog/movie/mh-netflix.json`)).status, 404);
+  const response = await fetch(`${base}/${cfg}/stream/movie/tmdb:987654.json`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { streams: [] });
+  assert.deepEqual(hits, [{ path: '/movie/987654', authorization: `Bearer ${token}`, queryKey: null }]);
+});
+
+test('parseUserConfig rejects garbage and ignores old catalog selections', () => {
   for (const raw of ['', '!!!not-base64!!!', 'x'.repeat(5000), encodeUserConfig([1, 2]), encodeUserConfig('str')]) {
     assert.equal(parseUserConfig(raw), null);
   }
@@ -46,40 +104,31 @@ test('parseUserConfig rejects garbage and strips unknown values', () => {
     cats: ['netflix', 'fake-catalog', 'netflix'], maxStreams: 0,
     maxStreamsPerProvider: 2.5, tmdb: '   ', obsolete: 1,
   }));
-  assert.deepEqual(parsed, { types: ['movie'], cats: ['netflix'] });
+  assert.deepEqual(parsed, {});
 });
 
-test('/configure renders the real picker and /<cfg>/ routes honor the user config', async (t) => {
+test('/configure only offers stream settings; old personal URLs keep their streams but not catalogs', async (t) => {
   const baseConfig = { ...getBaseConfig({}), tmdbApiKey: '', logRequests: false };
-  const app = createApp({ baseConfig });
-  const server = app.listen(0, '127.0.0.1');
+  const server = createApp({ baseConfig }).listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
 
-  // 1. Configure page: real form, no demo data.
   const page = await (await fetch(`${base}/configure`)).text();
   assert.match(page, /Configura tu Fanpelis/);
   assert.match(page, /Directos · HLS, MP4 y DASH/);
-  assert.doesNotMatch(page, /streamMode|P2P|Torrentio|MediaFusion|Comet/i);
   assert.match(page, /class="setup-panel setup-install"/);
   assert.match(page, /id="urlBox"[^>]*readonly/);
   assert.match(page, /id="summaryResults"/);
-  assert.match(page, /Tu catálogo en Stremio/);
-  assert.match(page, /"en-cines":\[\]/);
-  assert.match(page, /"netflix":\["movie","series"\]/);
-  assert.match(page, /Solo con clave TMDB/);
-  assert.match(page, /Cinemeta sirve de respaldo \(no garantiza español\)/);
-  assert.match(page, /data-catalog-preset="essential"[^>]*>Esenciales/);
-  assert.match(page, /data-catalog-preset="all"[^>]*>Todos/);
-  assert.match(page, /data-catalog-preset="none"[^>]*>Ninguno/);
-  assert.match(page, /data-count-group="discover"[\s\S]+data-count-group="platforms"[\s\S]+data-count-group="genres"[\s\S]+data-count-group="search"/);
+  assert.match(page, /Identificar títulos/);
+  assert.match(page, /No necesitas una API Key de TMDB/);
+  assert.match(page, /Nuvio y Cinemeta aportan alias/);
+  assert.doesNotMatch(page, /Tu catálogo en Stremio|Elegir catálogos|Catálogos elegidos|id="tmdb"|id="typeMovie"|class="cat"|data-catalog-preset/);
   const heroAsset = await fetch(`${base}/assets/configure-cinema.webp`);
   assert.equal(heroAsset.status, 200);
   assert.equal(heroAsset.headers.get('content-type'), 'image/webp');
   await heroAsset.arrayBuffer();
   assert.match(page, /id="maxStreams" type="number" min="1" max="15"/);
-  // Client app picker: each app carries its own time budget.
   assert.match(page, /name="clientApp" value="stremio" checked/);
   assert.match(page, /name="clientApp" value="nuvio"/);
   assert.match(page, /name="clientApp" value="wuplay"/);
@@ -89,72 +138,53 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   assert.match(page, /id="appHint"/);
   assert.match(page, /id="maxStreamsPerProvider" type="number" min="1" max="5"/);
   assert.doesNotThrow(() => new Script(page.match(/<script>([\s\S]+?)<\/script>/)[1]));
-  assert.match(page, /themoviedb\.org/);
-  assert.ok(!/demo/i.test(page));
-  assert.match(page, /00a8e1/i);
   assert.match(page, /Configuración personal/);
-  assert.match(page, /class="nav"/);
-  // Quality showcase: resolution badges + Stremio-style label preview.
-  assert.match(page, /Calidades de video disponibles/);
+  assert.match(page, /Cómo se muestran las calidades de video/);
   assert.match(page, /class="quality-grid"/);
   assert.match(page, /q-card q-4k/);
-  assert.match(page, /q-card q-1080/);
   assert.match(page, /class="stream-preview"/);
   assert.match(page, /4K · UHD · HLS/);
 
-  // 2. Configured manifest: user key enables catalogs, filtered by types+cats.
+  // Even a legacy URL carrying a TMDB key and catalog selections only announces streams.
   const cfg = encodeUserConfig({ tmdb: 'user-key', lang: 'es-ES', region: 'MX', types: ['movie'], cats: ['estrenos', 'accion'], ...legacyPreferences, maxStreams: 4 });
-  const manifest = await (await fetch(`${base}/${cfg}/manifest.json`)).json();
-  assert.equal(manifest.behaviorHints.configurable, true);
-  assert.deepEqual(manifest.types, ['movie']);
-  assert.deepEqual(manifest.catalogs.map((c) => c.id).sort(), ['mh-accion', 'mh-estrenos']);
-  assert.ok(manifest.catalogs.every((c) => c.type === 'movie'));
-  assert.deepEqual(manifest.resources, ['stream', 'catalog', 'meta']);
+  for (const url of [`${base}/manifest.json`, `${base}/${cfg}/manifest.json`]) {
+    const manifest = await (await fetch(url)).json();
+    assert.equal(manifest.behaviorHints.configurable, true);
+    assert.deepEqual(manifest.types, ['movie', 'series']);
+    assert.deepEqual(manifest.catalogs, []);
+    assert.deepEqual(manifest.resources, ['stream']);
+  }
+  for (const path of [
+    '/catalog/movie/mh-netflix.json', '/meta/series/tt0903747.json',
+    `/${cfg}/catalog/movie/mh-estrenos.json`, `/${cfg}/meta/movie/tmdb:550.json`,
+  ]) {
+    const response = await fetch(`${base}${path}`);
+    assert.equal(response.status, 404, path);
+    assert.deepEqual(await response.json(), { error: 'Not found' });
+  }
 
-  // 3. The server's default manifest exposes 18 Nuvio catalogs without a key.
-  const plain = await (await fetch(`${base}/manifest.json`)).json();
-  assert.deepEqual(plain.resources, ['stream', 'catalog', 'meta']);
-  assert.equal(plain.catalogs.length, 18);
-  assert.deepEqual(plain.types, ['movie', 'series']);
-
-  // 4. Catalogs outside the user's selection resolve empty without hitting TMDB.
-  const excluded = await (await fetch(`${base}/${cfg}/catalog/movie/mh-netflix.json`)).json();
-  assert.deepEqual(excluded, { metas: [] });
-  const wrongType = await (await fetch(`${base}/${cfg}/catalog/series/mh-estrenos.json`)).json();
-  assert.deepEqual(wrongType, { metas: [] });
-
-  // 5. Re-opening /<cfg>/configure prefills preferences but never writes a
-  // personal key back into the HTML (legacy URLs themselves remain readable).
+  // Re-opening an existing URL restores stream options, never embeds a key.
   const prefill = await (await fetch(`${base}/${cfg}/configure`)).text();
-  assert.doesNotMatch(prefill, /user-key/);
+  assert.doesNotMatch(prefill, /user-key|"types":|"cats":/);
   assert.match(prefill, /es-ES/);
   assert.match(prefill, /"maxStreams":4/);
   assert.doesNotMatch(prefill, /legacy\.example/);
 
-  // 5b. Re-opening with a chosen app prefills the picker and its budget.
   const appCfg = encodeUserConfig({ app: 'wuplay', timeout: 8 });
   const appPrefill = await (await fetch(`${base}/${appCfg}/configure`)).text();
   assert.match(appPrefill, /"app":"wuplay"/);
   assert.match(appPrefill, /"timeout":8/);
   assert.match(appPrefill, /const TIMEOUT_MAX = 18;/);
+  assert.equal((await fetch(`${base}/bm90LWpzb24/manifest.json`)).status, 404);
 
-  // 6. Invalid config segments 404 instead of silently using defaults.
-  const bad = await fetch(`${base}/bm90LWpzb24/manifest.json`);
-  assert.equal(bad.status, 404);
-
-  // 7. Landing links to the configurator and keeps TMDB clearly optional.
   const landing = await (await fetch(`${base}/`)).text();
   assert.match(landing, /href="\/configure"/);
-  assert.match(landing, /HLS · MP4 directos/);
+  assert.match(landing, /Solo recurso stream/);
+  assert.match(landing, /Sin clave TMDB obligatoria/);
   assert.match(landing, /Calidad de video, a la vista/);
   assert.match(landing, /class="quality-grid"/);
-  assert.match(landing, /Catálogos Nuvio sin API Key de TMDB/);
-  assert.match(landing, /class="tile netflix"/);
-  assert.doesNotMatch(landing, /class="tile apple"/);
-  assert.match(landing, /TMDB 100% opcional/);
+  assert.doesNotMatch(landing, /Tus plataformas, en filas|class="tile|estrenosSection|loadEstrenos|\/catalog\/movie/);
   assert.doesNotMatch(landing, /P2P|Torrentio|MediaFusion|Comet/i);
-  assert.match(page, /Listo para usar sin API Key de TMDB/);
-  assert.match(page, /id="summaryTmdb"/);
 });
 
 test('the client app sets the time budget and never exceeds the server limit', () => {
