@@ -1,0 +1,73 @@
+name: Publicar en Beamup
+
+# Manual only: deploying this branch must never happen on an ordinary push/PR.
+# Beamup's Dokku remote uses HEAD:master; it is NOT a push to GitHub main.
+on:
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: 'Nombre ya registrado en Beamup (o nuevo); minúsculas, sin "docker"'
+        required: true
+        type: string
+        default: fanpelis-stremio
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beamup-${{ inputs.project_name }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BEAMUP_PROJECT: ${{ inputs.project_name }}
+    steps:
+      - name: Comprobar configuración de despliegue
+        shell: bash
+        env:
+          BEAMUP_SSH_PRIVATE_KEY: ${{ secrets.BEAMUP_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$BEAMUP_PROJECT" =~ ^[a-z][a-z0-9-]{1,48}[a-z0-9]$ || "$BEAMUP_PROJECT" == *docker* ]]; then
+            echo '::error::El nombre debe ser minúsculo, alfanumérico con guiones, sin docker; consulta el README.'
+            exit 1
+          fi
+          if [[ -z "$BEAMUP_SSH_PRIVATE_KEY" ]]; then
+            echo '::error::Falta BEAMUP_SSH_PRIVATE_KEY en los secretos de Actions; no pegues la clave privada en el código o en el chat.'
+            exit 1
+          fi
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm audit --audit-level=moderate
+      - run: npm test
+      - name: Desplegar el commit probado en Beamup
+        id: deploy
+        # Official Stremio action v1.0.1, pinned to its immutable commit.
+        # It syncs the account's public GitHub SSH keys, then pushes to Beamup.
+        uses: Stremio/beamup-deploy-action@76fe4d33120685ad4decc61ae8480fa7dbeb0a60
+        with:
+          ssh_private_key: ${{ secrets.BEAMUP_SSH_PRIVATE_KEY }}
+          beamup_host: a.baby-beamup.club
+          username_github: ${{ github.repository_owner }}
+          project_name: ${{ inputs.project_name }}
+      - name: Comprobar HTTPS, salud, manifiesto y recursos antes de anunciar el enlace
+        env:
+          BEAMUP_ORIGIN: https://${{ steps.deploy.outputs.username_hashed }}-${{ inputs.project_name }}.baby-beamup.club
+        run: node scripts/check-beamup.js "$BEAMUP_ORIGIN"
+      - name: Publicar enlace verificado en el resumen de la acción
+        env:
+          BEAMUP_ORIGIN: https://${{ steps.deploy.outputs.username_hashed }}-${{ inputs.project_name }}.baby-beamup.club
+        shell: bash
+        run: |
+          printf '### Beamup verificado\n\n- Instalar en Stremio: `%s/manifest.json`\n- Configurar: `%s/configure`\n' \
+            "$BEAMUP_ORIGIN" "$BEAMUP_ORIGIN" >> "$GITHUB_STEP_SUMMARY"

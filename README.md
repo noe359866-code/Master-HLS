@@ -1,6 +1,6 @@
 # Fanpelis — Addon de Stremio
 
-Addon de Stremio para películas, series y anime: **catálogos TMDB** con posters, **streams directos HLS (`.m3u8`), MP4 (`.mp4`) y DASH (`.mpd`)**. Configuración por usuario y diseño **Apple TV+ × Prime Video**, listo para desplegar en **Render.com**.
+Addon de Stremio para películas, series y anime: **catálogos TMDB** con posters, **streams directos HLS (`.m3u8`), MP4 (`.mp4`) y DASH (`.mpd`)**. Configuración por usuario y diseño **Apple TV+ × Prime Video**, preparado para **Beamup** o Render.com. Publicarlo no garantiza que un proveedor entregue vídeo en todos los títulos o redes.
 
 ## Marca
 
@@ -94,7 +94,41 @@ Solo para **pruebas locales**, `ALLOW_PRIVATE_NETWORK=1` permite servidores HTTP
 - **Observabilidad**: métricas por proveedor (aciertos/vacíos/errores/timeouts, tiempo medio, último error) en `/health` y panel de estado en la portada; logs de una línea por resolución; apagado elegante en SIGTERM.
 - **Integración con TMDB API**: acepta tanto API Key v3 como Read Access Token v4 (`TMDB_API_KEY`) para mapear entre IMDb (`tt...`) y TMDB (`tmdb:...`) y obtener títulos en español latino, España y título original. Incluye respaldo de Cinemeta para IDs `tt...`.
 
-## Despliegue en Render.com
+## Despliegue en Beamup
+
+[Beamup](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/deploying/beamup.md) aloja addons Stremio mediante SSH y Git. El proyecto ya usa el `PORT` que suministra el host y escucha en `0.0.0.0`; `package.json` ofrece `npm start` para el buildpack Node de Beamup. Usa un **nombre de proyecto en minúsculas sin `docker`** (por ejemplo, `fanpelis-stremio`): según la [documentación de Beamup](https://github.com/Stremio/stremio-beamup-cli#good-to-know), los proyectos con `docker` en el nombre pueden elegir un buildpack diferente. El `Dockerfile` sigue disponible para Render u otros hosts. No habilites a ciegas todos los proveedores: la selección por defecto limita carga, pero solo Pelis182 y AnimeAV1 verificaron vídeo en las muestras del último sondeo externo.
+
+**Requisitos para ponerlo en línea:** una clave SSH pública registrada en la cuenta GitHub que desplegará el addon, su clave privada accesible **solo** en tu máquina o en el secreto `BEAMUP_SSH_PRIVATE_KEY` de GitHub Actions y acceso al host `a.baby-beamup.club`. Nunca subas la clave privada, `CONFIG_SECRET` ni `TMDB_API_KEY` al repositorio, ni los pegues en un chat. Este repositorio no contiene todavía un `beamup.json`: deja que el cliente lo cree en el primer despliegue; añadirlo a mano antes puede impedir que configure el remoto.
+
+### Primer despliegue desde tu equipo
+
+1. Añade **tu propia clave SSH pública** a [GitHub → Settings → SSH and GPG keys](https://github.com/settings/keys). Instala `beamup-cli` según la [guía oficial](https://github.com/Stremio/stremio-beamup-cli) y usa tu nombre de usuario GitHub (el dueño del proyecto Beamup). No es necesario compartir claves con este agente.
+2. Desde un clon con los cambios **confirmados** de este proyecto:
+
+   ```bash
+   npm install -g beamup-cli
+   beamup config a.baby-beamup.club TU_USUARIO_GITHUB
+   beamup init fanpelis-stremio   # solo la primera vez; reutiliza tu proyecto si ya existe
+   beamup deploy
+   ```
+
+   Beamup genera una dirección de la forma `https://<hash>-fanpelis-stremio.baby-beamup.club`. **No la consideres publicada solo porque el CLI la imprima:** algunas versiones informan de la dirección incluso si falló el push. Beamup despliega el **commit**, no los cambios sin confirmar, y su remoto de despliegue usa `HEAD:master` (no es `main` de GitHub).
+3. Comprueba la URL real que imprimió el despliegue, **sin** añadirle `/manifest.json` al argumento:
+
+   ```bash
+   node scripts/check-beamup.js 'https://<hash>-fanpelis-stremio.baby-beamup.club'
+   ```
+
+   Solo si `/health`, `/manifest.json`, las imágenes y `/configure` responden por HTTPS y corresponden a esta versión, el verificador imprime el enlace público `…/manifest.json` para instalar en Stremio. Si falla, revisa `beamup logs`. Si el manifiesto señala a HTTP o a otro host, configura `PUBLIC_URL` con la dirección HTTPS real mediante `beamup secrets` y vuelve a comprobar.
+4. Para **enlaces personales cifrados**, fija una sola vez `CONFIG_SECRET` (mínimo 32 caracteres aleatorios, estable entre despliegues) en las variables de Beamup mediante `beamup secrets CONFIG_SECRET …`. Para catálogos y títulos localizados, configura `TMDB_API_KEY` mediante `beamup secrets TMDB_API_KEY …`. Guárdalos fuera de Git; si cambias `CONFIG_SECRET`, las instalaciones personales anteriores dejan de servir. Verifica el estado de TMDB en `/health` (`tmdbConfigured`) y crea un enlace desde `/configure` para comprobar el secreto. El CLI puede pasar valores en argumentos del proceso: ejecuta esos comandos únicamente en un equipo de confianza y sin traza de shell.
+
+### Despliegue manual desde GitHub Actions
+
+Tras llevar [`.github/workflows/deploy-beamup.yml`](.github/workflows/deploy-beamup.yml) a la rama predeterminada de GitHub, añade la **misma clave pública** a tu cuenta GitHub y guarda la **privada** exclusivamente como secreto de Actions `BEAMUP_SSH_PRIVATE_KEY` (Settings → Secrets and variables → Actions). En Actions → **Publicar en Beamup** → Run workflow elige la revisión que quieras publicar y el nombre del proyecto. El flujo ejecuta auditoría y pruebas, usa la [acción oficial de Stremio fijada a un commit](https://github.com/Stremio/beamup-deploy-action) para desplegar y solo muestra la URL de instalación en el resumen **después** de verificar el servicio. Es deliberadamente manual: un push o PR normal nunca publica ni reemplaza un addon. La acción oficial descubre la clave del host mediante `ssh-keyscan` (no fija su huella); si tu política exige verificar la huella por un canal independiente, usa un despliegue desde un equipo donde hayas comprobado `known_hosts` antes de conectar.
+
+**Estado de esta rama:** el alojamiento Beamup **no se ha publicado** desde este entorno: aquí no hay clave SSH disponible, la integración de GitHub no permite consultar/gestionar secretos de Actions (403) y la red del sandbox no admite conexiones al host de Beamup. No hay enlace público que podamos dar por verificado todavía. El diagnóstico anterior en GitHub Actions tampoco prueba el egreso de Beamup ni que todas las fuentes reproduzcan en él.
+
+## Alternativa: despliegue en Render.com
 
 > **Plan gratis:** el `render.yaml` por defecto despliega el conjunto curado (Pelis182, SpinFlix, Cuevana3, FanPelis, FlixLatam y AnimeAV1). Si quieres reactivar alguno de los proveedores apagados (CineCalidad, PelisJuanita, LaMovie, VideoApp, VideoAPI, VidRift), añade su variable `ENABLE_*=1` en las **Environment** del servicio en Render y vuelve a desplegar.
 
@@ -117,10 +151,10 @@ Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `backgr
 
 ## Instalación en Stremio
 
-1. Abre `https://<tu-servicio>.onrender.com/configure` en tu navegador.
-2. Elige tu TMDB API Key (o usa la del servidor), idioma, región, catálogos, tipo de enlaces y límite de resultados.
+1. Abre `https://<tu-dominio-publico>/configure` en tu navegador (Beamup o Render).
+2. Elige tu TMDB API Key (o usa la del servidor), idioma, región, catálogos, tipo de enlaces y límite de resultados. Si usas una clave personal, primero configura `CONFIG_SECRET` estable en el host.
 3. Pulsa **Instalar en Stremio** con tu URL personal, o cópiala y pégala en **Stremio → Addons → Install**.
-4. ¿Quieres la configuración por defecto del servidor? Instala directamente `https://<tu-servicio>.onrender.com/manifest.json`.
+4. ¿Quieres la configuración por defecto del servidor? Instala `https://<tu-dominio-publico>/manifest.json` **después de comprobar** `/health` y el manifiesto. Una URL calculada de Beamup no demuestra que el addon se haya desplegado.
 
 ## Endpoints
 

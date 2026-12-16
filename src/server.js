@@ -634,8 +634,8 @@ if (isMainModule) {
     );
   });
 
-  // Graceful shutdown for Render deploys/restarts: stop accepting new
-  // connections and let in-flight resolutions finish (max 10s).
+  // Graceful shutdown for Beamup/Render deploys and restarts: stop accepting
+  // new connections and let in-flight resolutions finish (max 10s).
   let shuttingDown = false;
   const shutdown = (signal) => {
     if (shuttingDown) return;
