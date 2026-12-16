@@ -87,9 +87,33 @@ jobs:
           echo "username_hashed=$username_hashed" >> "$GITHUB_OUTPUT"
 
       - name: Comprobar HTTPS, salud y solo stream sin catálogos antes de anunciar el enlace
+        id: verify
         env:
           BEAMUP_ORIGIN: https://${{ steps.deploy.outputs.username_hashed }}-${{ inputs.project_name }}.baby-beamup.club
         run: node scripts/check-beamup.js "$BEAMUP_ORIGIN"
+
+      - name: Obtener los logs del servicio si falla la comprobación HTTPS
+        if: failure() && steps.deploy.outcome == 'success' && steps.verify.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          BEAMUP_APP: ${{ steps.deploy.outputs.username_hashed }}-${{ inputs.project_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_dir="$RUNNER_TEMP/beamup-ephemeral"
+          if [[ ! -s "$key_dir/id_ed25519" || ! -s "$key_dir/known_hosts" ]]; then
+            echo '::warning::No se pudieron obtener los logs: falta la clave temporal o el host SSH de Beamup.'
+            exit 0
+          fi
+          echo "::group::Logs de Beamup: $BEAMUP_APP (últimas 80 líneas)"
+          if ! timeout 45s ssh -T -i "$key_dir/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$key_dir/known_hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=2 \
+            dokku@a.baby-beamup.club logs "$BEAMUP_APP" 2>&1 | tail -n 80; then
+            echo '::warning::No se pudieron obtener los logs de Beamup por SSH.'
+          fi
+          echo '::endgroup::'
 
       - name: Revocar la clave SSH y borrar la privada del runner
         if: always()

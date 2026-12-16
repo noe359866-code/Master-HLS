@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import test from 'node:test';
 import { getBaseConfig } from '../src/config.js';
 import { createApp } from '../src/server.js';
@@ -9,6 +10,19 @@ async function start(t, env = {}) {
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => server.close());
   return `http://127.0.0.1:${server.address().port}`;
+}
+
+function manifestWithHost(base, host) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(`${base}/manifest.json`, { headers: { Host: host } }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => { try { resolve(JSON.parse(body)); } catch (error) { reject(error); } });
+    });
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 const manifestPaths = ['/manifest.json', `/${encodeUserConfig({ maxStreams: 3 })}/manifest.json`];
@@ -54,4 +68,28 @@ test('artwork points to the external HTTPS origin behind a proxy or with PUBLIC_
       }
     }
   }
+});
+
+test('Beamup internal upstream hosts produce public HTTPS artwork and explicit PUBLIC_URL still wins', async (t) => {
+  const base = await start(t);
+  const canonical = await start(t, { PUBLIC_URL: 'https://fanpelis.example/' });
+  const slug = 'a1b2c3d4e5f6-fanpelis-stremio-docker';
+  const publicHost = `${slug}.baby-beamup.club`;
+  const manifests = [
+    await manifestWithHost(base, slug),
+    await manifestWithHost(base, `${slug}:8123`),
+    await (await fetch(`${base}/manifest.json`, { headers: { 'X-Forwarded-Host': slug, 'X-Forwarded-Proto': 'http' } })).json(),
+    await (await fetch(`${base}/manifest.json`, { headers: { 'X-Forwarded-Host': `${publicHost}:443`, 'X-Forwarded-Proto': 'http' } })).json(),
+  ];
+  for (const manifest of manifests) {
+    for (const [field, pathname] of files) {
+      const asset = new URL(manifest[field]);
+      assert.equal(asset.origin, `https://${publicHost}`);
+      assert.equal(asset.pathname, pathname);
+    }
+  }
+  const manifest = await (await fetch(`${canonical}/manifest.json`, { headers: { 'X-Forwarded-Host': slug } })).json();
+  assert.equal(new URL(manifest.logo).origin, 'https://fanpelis.example');
+  const generic = await (await fetch(`${base}/manifest.json`, { headers: { 'X-Forwarded-Host': 'internal' } })).json();
+  assert.equal(new URL(generic.logo).origin, 'http://internal');
 });
