@@ -47,6 +47,9 @@ export function describePlayer(html, url) {
     dataLink: /\bdataLink\s*=\s*\[/.test(text),
     sortedEmbeds: (text.match(/\bsortedEmbeds\s*["']?\s*:/g) || []).length,
     goToPlayer: /go_to_player(?:Vast)?\s*\(/i.test(text),
+    playbackForm: $('form#playback').length > 0,
+    redirectScript: /(?:window|top|self|document)?\.?location(?:\.(?:href|replace|assign))?\s*[=(]/i.test(text),
+    mediaConfig: /(?:sources|tracks|playlist|m3u8|hlsManifestUrl)\s*[:=]/i.test(text),
     scriptCount: $('script').length,
   };
 }
@@ -89,7 +92,8 @@ async function inspect([name, url, referer]) {
       `iframes=${shape.frames} hosts=${shape.frameHosts.join(',') || '-'}; ` +
       `embeds=${shape.embeddable} hosts=${shape.embedHosts.join(',') || '-'}; ` +
       `inline=${shape.inline} scripts=${shape.scriptCount} dataLink=${shape.dataLink} ` +
-      `sortedEmbeds=${shape.sortedEmbeds} go_to_player=${shape.goToPlayer}; ` +
+      `sortedEmbeds=${shape.sortedEmbeds} go_to_player=${shape.goToPlayer} ` +
+      `playbackForm=${shape.playbackForm} redirectScript=${shape.redirectScript} mediaConfig=${shape.mediaConfig}; ` +
       `servidores-interpretados=${parsed.length} hosts=${hostsOf(parsed.map((server) => server.url), finalUrl).join(',') || '-'}; ` +
       `subpáginas=${downstream.join(',') || '-'}`;
   }, { enforce: true }).catch(() => `${name}: diagnóstico sin completar (timeout/error)`);

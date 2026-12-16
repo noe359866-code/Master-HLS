@@ -389,8 +389,8 @@ function extractLinksCandidates(html, baseUrl) {
 function extractRedirectTarget(html, baseUrl) {
   const text = String(html || '');
   const m =
-    text.match(/(?:window|top|self)?\.?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/i) ||
-    text.match(/(?:window|top|self)?\.?location\.replace\s*\(\s*['"]([^'"]+)['"]\s*\)/i) ||
+    text.match(/(?:window|top|self|document)?\.?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/i) ||
+    text.match(/(?:window|top|self|document)?\.?location\.(?:replace|assign)\s*\(\s*['"]([^'"]+)['"]\s*\)/i) ||
     text.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=([^"';\s>]+)["']/i);
   if (!m) return null;
   const resolved = resolveUrl(baseUrl, m[1].trim());
@@ -524,12 +524,7 @@ export async function extractVoe(embedUrl, { referer = '', language = '', timeou
       }
     }
 
-    const redirectMatch =
-      html.match(/window\.location\.href\s*=\s*['"]([^'"]+)['"]/i) ||
-      html.match(/window\.location\.replace\s*\(\s*['"]([^'"]+)['"]\s*\)/i) ||
-      html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=([^"';\s>]+)["']/i);
-
-    const nextUrl = redirectMatch ? resolveUrl(currentUrl, redirectMatch[1].trim()) : null;
+    const nextUrl = extractRedirectTarget(html, currentUrl);
     if (nextUrl && nextUrl !== currentUrl && !visited.has(nextUrl)) {
       currentUrl = nextUrl;
       continue;
@@ -993,6 +988,19 @@ export async function extractVimeos(embedUrl, { referer = 'https://spinoff.link/
     }
   }
 
+  // If Vimeos changes its playback shell to a wrapper page, reuse the generic
+  // iframe/redirect walker only when that structure is present. Do not repeat
+  // GETs for an empty form or a plain loading page with no player target.
+  if (media.length === 0 && /<iframe\b|(?:window|top|self|document)?\.?location(?:\.|\s*=)|http-equiv\s*=\s*["']refresh/i.test(html)) {
+    return extractGenericEmbed(embedUrl, {
+      host: 'Vimeos',
+      referer: referer || finalUrl,
+      language,
+      timeoutMs: Math.min(timeoutMs, 3000),
+      retries: 0,
+    });
+  }
+
   const subtitles = extractSubtitlesFromText(html, finalUrl);
   return media.slice(0, 3)
     .map((c) =>
@@ -1017,7 +1025,7 @@ export async function extractVimeos(embedUrl, { referer = 'https://spinoff.link/
  */
 export async function extractGenericEmbed(
   embedUrl,
-  { host = 'Embed', referer = '', language = '', timeoutMs = 10_000, depth = 0 } = {},
+  { host = 'Embed', referer = '', language = '', timeoutMs = 10_000, depth = 0, retries = 1 } = {},
 ) {
   const reqReferer = referer || `${getOrigin(embedUrl)}/`;
   const reqOrigin = getOrigin(reqReferer);
@@ -1027,6 +1035,7 @@ export async function extractGenericEmbed(
       ...(reqOrigin ? { Origin: reqOrigin } : {}),
     }),
     timeoutMs,
+    retries,
   });
   if (!res.ok || !res.text) return [];
 
@@ -1319,10 +1328,17 @@ export async function extractStreamsFromEmbed(
         return await rule.fn(url, { referer, language, timeoutMs, depth });
       } catch {
         // A brittle third-party player must not fail the whole provider pass.
-        // The generic parser is a safe fallback for ordinary HTML/JSON players.
+        // A generic fallback is safe here because the custom handler threw.
         if (depth > 0) return [];
         try {
-          return await extractGenericEmbed(url, { host: rule.name, referer, language, timeoutMs, depth });
+          return await extractGenericEmbed(url, {
+            host: rule.name,
+            referer,
+            language,
+            timeoutMs: Math.min(timeoutMs, 3000),
+            depth,
+            retries: 0,
+          });
         } catch {
           return [];
         }

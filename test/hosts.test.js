@@ -256,12 +256,33 @@ test('generic extractor preserves working iframe mirrors instead of stopping at 
   ]);
 });
 
+test('Vimeos extractor falls back to the generic iframe resolver when its player shell changes', async (t) => {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push(req.url);
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    if (req.url === '/vimeos') return res.end('<h1>Loading video</h1><iframe src="/player"></iframe>');
+    if (req.url === '/player') return res.end('<script>var file="https://cdn.example.com/fallback/master.m3u8";</script>');
+    res.end('');
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${port}`;
+
+  const streams = await extractStreamsFromEmbed(`${base}/vimeos`, { host: 'Vimeos' });
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, 'https://cdn.example.com/fallback/master.m3u8');
+  // The shared HTTP layer coalesces the identical Vimeos GET, then the generic
+  // parser follows the new wrapper iframe.
+  assert.deepEqual(requests, ['/vimeos', '/player']);
+});
+
 test('VOE follows relative redirect targets once and extracts the final HLS playlist', async (t) => {
   const requests = [];
   const server = http.createServer((req, res) => {
     requests.push(req.url);
     res.writeHead(200, { 'Content-Type': 'text/html' });
-    if (req.url === '/voe') return res.end('<script>window.location.href = "/final";</script>');
+    if (req.url === '/voe') return res.end('<script>document.location = "/final";</script>');
     if (req.url === '/final') return res.end('<script>var file = "https://cdn.example.com/voe/master.m3u8";</script>');
     res.end('');
   });

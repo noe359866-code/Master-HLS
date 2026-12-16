@@ -11,7 +11,7 @@ test('playback diagnosis reports only structure and hostnames, not signed URLs',
     <iframe src="https://vimeos.net/e/abc?token=private-token"></iframe>
     <iframe data-src="https://adservice.example/v?key=private-token"></iframe>
     <video src="https://cdn.example/video/master.m3u8?token=private-token"></video>
-    <script>const dataLink = [{"sortedEmbeds": [{"link": "private-token"}]}];</script>`;
+    <script>const dataLink = [{"sortedEmbeds": [{"link": "private-token"}]}]; const sources = [];</script>`;
   const shape = describePlayer(html, page);
   assert.equal(shape.frames, 2);
   assert.deepEqual(shape.frameHosts, ['vimeos.net', 'adservice.example']);
@@ -20,6 +20,9 @@ test('playback diagnosis reports only structure and hostnames, not signed URLs',
   assert.equal(shape.inline, 1);
   assert.equal(shape.dataLink, true);
   assert.equal(shape.sortedEmbeds, 1);
+  assert.equal(shape.playbackForm, false);
+  assert.equal(shape.redirectScript, false);
+  assert.equal(shape.mediaConfig, true);
   assert.doesNotMatch(JSON.stringify(shape), /private-token|\/e\/abc|\/video\/master/);
 });
 

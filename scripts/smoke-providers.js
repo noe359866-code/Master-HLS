@@ -96,10 +96,17 @@ export async function probe(resolve, media, config) {
       if (search.some(({ kind }) => ['html', 'json'].includes(kind))) return makeResult('sin-coincidencia-en-busqueda');
       return makeResult('busqueda-sin-respuesta-util');
     }
+    let verificationTimedOut = false;
     const verified = await withBudget(10_000, () => verifyCandidatesParallel(candidates.slice(0, 3), {
-      timeoutMs: 3000, concurrency: 1,
+      // Live CDNs can take more than three seconds to return a signed HLS
+      // manifest. Probe two mirrors concurrently while keeping the total
+      // diagnostic bounded by the enclosing ten-second budget.
+      timeoutMs: 4500,
+      concurrency: 2,
+      onIncomplete: () => { verificationTimedOut = true; },
     }));
-    return makeResult(verified.length ? 'verificado' : 'enlaces-no-verificados', candidates.length, verified.length);
+    const reason = verified.length ? 'verificado' : verificationTimedOut ? 'timeout-verificacion' : 'enlaces-no-verificados';
+    return makeResult(reason, candidates.length, verified.length);
   } catch {
     return makeResult('error-de-diagnostico');
   }
