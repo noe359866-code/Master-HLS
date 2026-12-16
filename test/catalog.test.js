@@ -40,7 +40,7 @@ const TV_ITEM = { id: 1396, name: 'Breaking Bad', poster_path: '/bb.jpg', first_
 /* ------------------------------ manifest ------------------------------ */
 
 test('getCatalogManifest exposes platform/genre/release catalogs per type', () => {
-  const c = getCatalogManifest();
+  const c = getCatalogManifest({ tmdbApiKey: 'test' });
   assert.equal(c.length, 27);
   const ids = c.map((x) => `${x.type}:${x.id}`);
   assert.ok(ids.includes('movie:mh-netflix'));
@@ -60,7 +60,7 @@ test('catalogs follow editorial order for both types without changing their IDs'
     ['netflix', 'Netflix'], ['paramount', 'Paramount+'], ['prime', 'Prime Video'],
     ['accion', 'Acción'], ['drama', 'Drama'], ['buscar', 'Buscar'],
   ];
-  const manifest = getCatalogManifest();
+  const manifest = getCatalogManifest({ tmdbApiKey: 'test' });
   const pairs = (type) => manifest.filter((entry) => entry.type === type).map(({ id, name }) => [id, name]);
   assert.deepEqual(pairs('movie'), movies.map(([key, name]) => [`mh-${key}`, name]));
   assert.deepEqual(pairs('series'), movies.filter(([key]) => key !== 'en-cines')
@@ -69,12 +69,14 @@ test('catalogs follow editorial order for both types without changing their IDs'
   assert.deepEqual(groups.map(({ label }) => label), ['Descubrir', 'Plataformas', 'Géneros', 'Búsqueda']);
   assert.deepEqual(groups.flatMap(({ items }) => items.map(({ key }) => key)), movies.map(([key]) => key));
   const essentials = groups.flatMap(({ items }) => items.filter((item) => item.essential).map(({ key }) => key));
-  assert.deepEqual(getCatalogManifest({ catalogKeys: essentials, catalogTypes: ['series'] }).map(({ id }) => id), ['mh-estrenos', 'mh-tendencia', 'mh-buscar']);
-  assert.deepEqual(getCatalogManifest({ catalogKeys: ['buscar', 'drama', 'netflix'] }).filter(({ type }) => type === 'movie').map(({ id }) => id), ['mh-netflix', 'mh-drama', 'mh-buscar']);
+  assert.deepEqual(getCatalogManifest({ tmdbApiKey: 'test', catalogKeys: essentials, catalogTypes: ['series'] }).map(({ id }) => id), ['mh-estrenos', 'mh-tendencia', 'mh-buscar']);
+  assert.deepEqual(getCatalogManifest({ tmdbApiKey: 'test', catalogKeys: ['buscar', 'drama', 'netflix'] }).filter(({ type }) => type === 'movie').map(({ id }) => id), ['mh-netflix', 'mh-drama', 'mh-buscar']);
 });
 
 test('parseCatalogExtra decodes skip and search', () => {
   assert.deepEqual(parseCatalogExtra('skip=20&search=matrix%20reload'), { skip: '20', search: 'matrix reload' });
+  assert.deepEqual(parseCatalogExtra('search=Mr. & Mrs. Smith&skip=20'), { search: 'Mr. & Mrs. Smith', skip: '20' });
+  assert.deepEqual(parseCatalogExtra('search=100% Wolf'), { search: '100% Wolf' });
   assert.deepEqual(parseCatalogExtra(''), {});
 });
 
@@ -301,7 +303,7 @@ test('resolveTmdbMeta retries with lightweight append_to_response if full TMDB d
   assert.equal(requests[1].params.append_to_response, 'external_ids');
 });
 
-test('server hides catalog/meta resources without a TMDB key', async (t) => {
+test('server exposes Nuvio catalogs and metadata without a TMDB key, but hides unsupported shelves', async (t) => {
   const baseConfig = { ...getBaseConfig({}), tmdbApiKey: '', logRequests: false };
   const app = createApp({ baseConfig });
   const server = app.listen(0, '127.0.0.1');
@@ -309,8 +311,15 @@ test('server hides catalog/meta resources without a TMDB key', async (t) => {
   t.after(() => server.close());
   const url = `http://127.0.0.1:${server.address().port}`;
   const manifest = await (await fetch(`${url}/manifest.json`)).json();
-  assert.deepEqual(manifest.resources, ['stream']);
-  assert.deepEqual(manifest.catalogs, []);
+  assert.deepEqual(manifest.resources, ['stream', 'catalog', 'meta']);
+  assert.equal(manifest.catalogs.length, 18);
+  assert.ok(manifest.catalogs.some((entry) => entry.type === 'movie' && entry.id === 'mh-estrenos' && entry.name === 'Novedades y próximos estrenos'));
+  assert.ok(manifest.catalogs.some((entry) => entry.type === 'series' && entry.id === 'mh-estrenos' && entry.name === 'Novedades y regresos'));
+  assert.ok(!manifest.catalogs.some((entry) => ['mh-en-cines', 'mh-apple', 'mh-max', 'mh-paramount', 'mh-crunchyroll'].includes(entry.id)));
+  assert.deepEqual(getCatalogManifest({ tmdbApiKey: '', catalogKeys: ['netflix'], catalogTypes: ['series'] })
+    .map(({ id, type }) => [id, type]), [['mh-netflix', 'series']]);
+  const disabled = await (await fetch(`${url}/catalog/movie/mh-en-cines.json`)).json();
+  assert.deepEqual(disabled, { metas: [] });
 });
 
 test('user-supplied TMDB v4 Read Access Token (long JWT) flows through config and resolves catalogs', async (t) => {

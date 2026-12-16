@@ -66,6 +66,10 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   assert.match(page, /id="urlBox"[^>]*readonly/);
   assert.match(page, /id="summaryResults"/);
   assert.match(page, /Tu catálogo en Stremio/);
+  assert.match(page, /"en-cines":\[\]/);
+  assert.match(page, /"netflix":\["movie","series"\]/);
+  assert.match(page, /Solo con clave TMDB/);
+  assert.match(page, /Cinemeta sirve de respaldo \(no garantiza español\)/);
   assert.match(page, /data-catalog-preset="essential"[^>]*>Esenciales/);
   assert.match(page, /data-catalog-preset="all"[^>]*>Todos/);
   assert.match(page, /data-catalog-preset="none"[^>]*>Ninguno/);
@@ -107,9 +111,10 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   assert.ok(manifest.catalogs.every((c) => c.type === 'movie'));
   assert.deepEqual(manifest.resources, ['stream', 'catalog', 'meta']);
 
-  // 3. The same server's default manifest stays unconfigured (no key -> stream only).
+  // 3. The server's default manifest exposes 18 Nuvio catalogs without a key.
   const plain = await (await fetch(`${base}/manifest.json`)).json();
-  assert.deepEqual(plain.resources, ['stream']);
+  assert.deepEqual(plain.resources, ['stream', 'catalog', 'meta']);
+  assert.equal(plain.catalogs.length, 18);
   assert.deepEqual(plain.types, ['movie', 'series']);
 
   // 4. Catalogs outside the user's selection resolve empty without hitting TMDB.
@@ -143,7 +148,9 @@ test('/configure renders the real picker and /<cfg>/ routes honor the user confi
   assert.match(landing, /HLS · MP4 directos/);
   assert.match(landing, /Calidad de video, a la vista/);
   assert.match(landing, /class="quality-grid"/);
-  assert.match(landing, /Listo sin API Key de TMDB/);
+  assert.match(landing, /Catálogos Nuvio sin API Key de TMDB/);
+  assert.match(landing, /class="tile netflix"/);
+  assert.doesNotMatch(landing, /class="tile apple"/);
   assert.match(landing, /TMDB 100% opcional/);
   assert.doesNotMatch(landing, /P2P|Torrentio|MediaFusion|Comet/i);
   assert.match(page, /Listo para usar sin API Key de TMDB/);

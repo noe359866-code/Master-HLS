@@ -1,7 +1,7 @@
 {
   "name": "fanpelis",
-  "version": "0.12.1",
-  "description": "Fanpelis — addon de Stremio con catálogos TMDB, streams directos HLS/MP4, configuración por usuario y diseño Apple TV+ × Prime Video.",
+  "version": "0.13.0",
+  "description": "Fanpelis — addon de Stremio con catálogos Nuvio/Cinemeta sin clave TMDB, streams HLS/MP4 de proveedores independientes y configuración por usuario.",
   "type": "module",
   "main": "src/server.js",
   "scripts": {

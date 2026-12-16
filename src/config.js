@@ -34,6 +34,10 @@ export function getBaseConfig(env = process.env) {
     enableCatalogs: envBool(env.ENABLE_CATALOGS, true),
     catalogLanguage: String(env.CATALOG_LANGUAGE || 'es-MX').trim(),
     catalogRegion: String(env.CATALOG_REGION || 'US').trim().toUpperCase(),
+    // Public catalog/metadata services: no user-owned TMDB key required.
+    // Bases are deployment-only overrides (also used by offline HTTP fixtures).
+    nuvioBase: normalizeOrigin(env.NUVIO_BASE_URL, 'https://catalog.nuvio.tv'),
+    cinemetaBase: normalizeOrigin(env.CINEMETA_BASE_URL, 'https://v3-cinemeta.strem.io'),
     tmdbApiBase: String(env.TMDB_API_BASE || 'https://api.themoviedb.org/3').trim().replace(/\/+$/, ''),
     verifyStreams: envBool(env.VERIFY_STREAMS, true),
     publicUrl: normalizeOrigin(env.PUBLIC_URL, ''),
@@ -80,8 +84,9 @@ export function getBaseConfig(env = process.env) {
     // saliente. Por carga se habilitan Pelis182, SpinFlix, Cuevana3, FanPelis,
     // FlixLatam y AnimeAV1; activación no significa disponibilidad garantizada.
     // En el sondeo directo del 15-12-2026 solo Pelis182 (con alias español) y
-    // AnimeAV1 dieron streams para las muestras. La ruta completa sin TMDB
+    // AnimeAV1 dieron streams para las muestras. La ruta antigua sin TMDB
     // entregó 0: Cinemeta solo aportó el título inglés de Interstellar.
+    // Ahora Nuvio configurado también aporta el título localizado cuando está disponible.
     // CineCalidad, PelisJuanita, LaMovie, VideoApp y VideoAPI tampoco
     // verificaron esas muestras: comparten parte
     // de la cadena de reproducción VideoApp/Vimeos y quedan apagados por defecto.
@@ -103,9 +108,9 @@ export function getBaseConfig(env = process.env) {
     enableVidRift: envBool(env.ENABLE_VIDRIFT, false),
     // GanoVideo (ganovideo.com), DramaFun (dah.dramafuntv.com) and FlixHQ
     // (flixhqz.com) have no TMDB-keyed player: their only entry point is the
-    // site's own search/catalog, which this addon never lists (catalogs come from
-    // TMDB). They stay in the registry but OFF by default, so they only look up
-    // the player for a title TMDB already resolved; opt in with
+    // site's own search/catalog, which this addon never lists (catalogs come
+    // from Nuvio or optional TMDB). They stay OFF by default and only look up
+    // the player for a title resolved by those metadata services; opt in with
     // ENABLE_GANOVIDEO / ENABLE_DRAMAFUN / ENABLE_FLIXHQ=1.
     enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, false),
     enableDramaFun: envBool(env.ENABLE_DRAMAFUN, false),

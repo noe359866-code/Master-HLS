@@ -96,7 +96,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
   ).join('');
 
   const catalogGroupsHtml = groups.map(({ key, label, caption, items }, index) => {
-    const checks = items.map((item) => `<label class="check"><input type="checkbox" class="cat" value="${esc(item.key)}" checked /> <span>${esc(item.label)}${item.types.length === 1 ? '<small>Solo películas</small>' : ''}</span></label>`).join('');
+    const checks = items.map((item) => `<label class="check"><input type="checkbox" class="cat" value="${esc(item.key)}" checked /> <span>${esc(item.label)}${!item.keylessTypes.length ? '<small>Solo con clave TMDB</small>' : item.types.length === 1 ? '<small>Solo películas</small>' : ''}</span></label>`).join('');
     return `<details class="catalog-fold"${index === 0 ? ' open' : ''}>
       <summary>
         <span class="catalog-group-label"><strong>${esc(label)}</strong><small>${esc(caption)}</small></span>
@@ -177,7 +177,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
             <span class="setup-index" aria-hidden="true">02</span>
             <div>
               <h2 id="catalog-title">Tu catálogo en Stremio <span class="optional-pill">Opcional</span></h2>
-              <p class="section-copy">Elige qué explorar en Apple TV+, Netflix, Paramount+, Prime Video y más. Solo requiere TMDB si deseas estas filas extra.</p>
+              <p class="section-copy">Sin clave ya tienes novedades, tendencias, búsqueda, Netflix, Disney+ y Prime Video con Nuvio. Apple TV+, Max, Paramount+, Crunchyroll y En cines solo aparecen con TMDB personal.</p>
             </div>
           </div>
           <div class="catalog-controls">
@@ -204,8 +204,8 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
           <div class="setup-heading">
             <span class="setup-index" aria-hidden="true">03</span>
             <div>
-              <h2 id="meta-title">TMDB y región <span class="optional-pill">Opcional</span></h2>
-              <p class="section-copy">Puedes instalar y reproducir al instante sin ninguna clave. Añade TMDB solo si quieres las filas de plataformas.</p>
+              <h2 id="meta-title">Idioma y región <span class="optional-pill">Sin clave</span></h2>
+              <p class="section-copy">Nuvio localiza títulos, sinopsis y episodios sin tu clave. Cinemeta respalda búsquedas y fichas; la reproducción depende de cada proveedor.</p>
             </div>
           </div>
           <div class="tmdb-ready-banner">
@@ -213,7 +213,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
               <strong>${hasServerTmdb ? '✓ El servidor ya incluye TMDB para catálogos' : '✓ Listo para usar sin API Key de TMDB'}</strong>
               <span>${hasServerTmdb
                 ? 'Puedes dejar la clave vacía y usar los catálogos directamente, o pegar una clave propia si prefieres.'
-                : 'Fanpelis funciona sin TMDB entregando streams directos HLS/MP4/DASH con Cinemeta. Solo pega una clave TMDB abajo si también quieres los 27 catálogos de plataformas.'}</span>
+                : 'Con Nuvio obtienes hasta 18 filas sin clave y fichas localizadas cuando están disponibles. Cinemeta sirve de respaldo (no garantiza español). La clave TMDB personal no hace falta.'}</span>
             </div>
           </div>
           <details class="tmdb-fold"${initial?.tmdb ? ' open' : ''}>
@@ -277,6 +277,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
     const TIMEOUT_MAX = ${timeoutMaxSec};
     const TIMEOUT_FLOOR = Math.min(TIMEOUT_MIN, TIMEOUT_MAX);
     const CATALOGS = ${jsonForScript(Object.fromEntries(options.map(({ key, types }) => [key, types])))};
+    const KEYLESS_CATALOGS = ${jsonForScript(Object.fromEntries(options.map(({ key, keylessTypes }) => [key, keylessTypes])))};
     const PRESETS = ${jsonForScript({
       essential: options.filter((option) => option.essential).map(({ key }) => key),
       all: options.map(({ key }) => key),
@@ -420,14 +421,15 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         btn.setAttribute('aria-disabled', String(atBoundary));
       });
       const types = new Set(cfg.types || ['movie', 'series']);
-      const countRows = (key) => CATALOGS[key].filter((type) => types.has(type)).length;
+      const hasTmdb = Boolean(cfg.tmdb || HAS_SERVER_TMDB);
+      const available = hasTmdb ? CATALOGS : KEYLESS_CATALOGS;
+      const countRows = (key) => available[key].filter((type) => types.has(type)).length;
       const activeOptions = cfg.cats ?? PRESETS.all;
       const selected = new Set(activeOptions);
       const total = PRESETS.all.reduce((sum, key) => sum + countRows(key), 0);
       const count = activeOptions.reduce((sum, key) => sum + countRows(key), 0);
-      const hasTmdb = Boolean(cfg.tmdb || HAS_SERVER_TMDB);
-      $('summaryCatalogs').textContent = hasTmdb ? (count + ' de ' + total) : (count + ' de ' + total + ' (sin TMDB)');
-      $('summaryTmdb').textContent = cfg.tmdb ? 'Clave personal' : (HAS_SERVER_TMDB ? 'Activa (servidor)' : 'Opcional (no requerida)');
+      $('summaryCatalogs').textContent = count + ' de ' + total + (hasTmdb ? ' (TMDB)' : ' (Nuvio)');
+      $('summaryTmdb').textContent = cfg.tmdb ? 'Clave personal' : (HAS_SERVER_TMDB ? 'Activa (servidor)' : 'No hace falta');
       catalogInputs.forEach((input) => { input.disabled = countRows(input.value) === 0; });
       document.querySelectorAll('[data-catalog-preset]').forEach((button) => {
         const keys = PRESETS[button.dataset.catalogPreset];

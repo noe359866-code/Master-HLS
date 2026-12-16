@@ -149,7 +149,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /Estado de los scrapers/);
   assert.match(landing, /providerStatus/);
   assert.match(landing, /loadStatus/);
-  assert.match(landing, /Catálogos TMDB/);
+  assert.match(landing, /Catálogos sin clave/);
   assert.match(landing, /Netflix/);
   // Provider names are no longer advertised on the landing hero.
   assert.ok(!landing.includes('✓ Cuevana3'));
@@ -219,6 +219,8 @@ test('getBaseConfig keeps the curated defaults on and the rest opt-in', async (t
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.catalogSource, 'nuvio-cinemeta');
+  assert.equal(health.catalogCount, 18);
   assert.equal(Object.keys(health.providers).length, 18);
   assert.equal(health.providers.animeflv, false);
   assert.equal(health.providers.pelisforte, false);

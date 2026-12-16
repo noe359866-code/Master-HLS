@@ -68,6 +68,16 @@ export async function checkBeamup(rawOrigin, { fetchImpl = fetch, timeoutMs = 80
       !manifest.resources?.includes('stream')) {
     throw new Error(`/manifest.json: addon, versión o recurso stream inesperado (esperada: ${version})`);
   }
+  const catalogSource = health.catalogSource;
+  const count = health.catalogCount;
+  if (!['tmdb', 'nuvio-cinemeta', 'disabled'].includes(catalogSource) ||
+      !Number.isInteger(count) || count < 0 ||
+      (catalogSource === 'disabled' && (count !== 0 || manifest.catalogs?.length !== 0 ||
+        manifest.resources.includes('catalog') || manifest.resources.includes('meta'))) ||
+      (catalogSource !== 'disabled' && (count < 1 || !manifest.resources.includes('catalog') || !manifest.resources.includes('meta') ||
+        manifest.catalogs?.length !== count))) {
+    throw new Error('/manifest.json: catálogos ausentes o inconsistentes con /health');
+  }
 
   for (const [field, path, mime] of ARTWORK) {
     let asset;
@@ -95,6 +105,8 @@ export async function checkBeamup(rawOrigin, { fetchImpl = fetch, timeoutMs = 80
     manifestUrl: `${origin}/manifest.json`,
     configureUrl: `${origin}/configure`,
     tmdbConfigured: Boolean(health.tmdbConfigured),
+    catalogSource,
+    catalogCount: count,
     version,
   };
 }
@@ -115,7 +127,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         const result = await checkBeamup(rawOrigin);
         console.log(`Beamup verificado: ${result.manifestUrl}`);
         console.log(`Configurar: ${result.configureUrl}`);
-        console.log(`Catálogos TMDB del servidor: ${result.tmdbConfigured ? 'activos' : 'sin clave'}`);
+        console.log(`Catálogos anunciados: ${result.catalogCount} (${result.catalogSource}); la reproducción requiere pruebas aparte.`);
         break;
       } catch (error) {
         console.error(`Intento ${attempt}/6: ${error.message}`);

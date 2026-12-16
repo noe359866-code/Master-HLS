@@ -13,11 +13,9 @@ services:
         value: production
       - key: VERIFY_STREAMS
         value: "1"
-      - key: TMDB_API_KEY
-        sync: false
-      # Keep this secret stable across deploys: it encrypts personal Stremio URLs.
-      - key: CONFIG_SECRET
-        sync: false
+      # No personal TMDB key or CONFIG_SECRET is required for Nuvio/Cinemeta.
+      # Set either manually in Render only if you opt into TMDB or encrypted
+      # personal-key URLs; keep CONFIG_SECRET stable between deployments.
       # Only the Render ingress may supply a trusted X-Forwarded-For hop.
       - key: TRUST_PROXY_HOPS
         value: "1"

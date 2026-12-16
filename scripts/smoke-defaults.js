@@ -75,7 +75,7 @@ export async function main() {
     annotate('error', reason);
     process.exitCode = 1;
   }
-  // Also exercise the real Stremio pipeline: Cinemeta metadata, the six
+  // Also exercise the real Stremio pipeline: Nuvio + Cinemeta metadata, the
   // concurrent default providers, one global deadline, and final verification.
   // Individual resolver probes alone cannot establish that /stream works.
   const target = parseStremioId('movie', 'tt0816692');
@@ -90,9 +90,9 @@ export async function main() {
   let metadataComparison = '';
   if (result.meta && !result.streams.length) {
     // The direct fixture includes a localized title. Retry Pelis182 with the
-    // *actual* Cinemeta metadata to separate title mismatch from concurrency.
+    // *actual* Nuvio/Cinemeta aliases to separate title mismatch from concurrency.
     const withMetadata = await probe(resolvePelis182Streams, result.meta, config);
-    metadataComparison = `Pelis182 con metadatos Cinemeta: ${withMetadata.reason}, ` +
+    metadataComparison = `Pelis182 con metadatos de la ruta real: ${withMetadata.reason}, ` +
       `${withMetadata.found} candidatos, ${withMetadata.verified} verificados`;
     lines.push(metadataComparison);
   }

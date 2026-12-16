@@ -280,6 +280,9 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     providers: enabledProviders.map(([name]) => name),
     tk: credentialFingerprint(config.tmdbApiKey),
     sources: credentialFingerprint(JSON.stringify(sources)),
+    metadata: credentialFingerprint(JSON.stringify([
+      config.nuvioBase, config.cinemetaBase, config.catalogLanguage, config.catalogRegion,
+    ])),
     pt: config.providerTimeoutMs,
     vt: config.verifyTimeoutMs,
     v: verifyRequired,
@@ -323,7 +326,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     // budgets inherit the outer deadline; they cannot extend the client time.
     const totalMs = config.providerTimeoutMs || 18_000;
     const metaMs = Math.max(1, Math.min(3500, Math.floor(totalMs * 0.20), remainingBudgetMs() - 150));
-    const meta = await withBudget(metaMs, () => resolveMediaMetadata(target, config.tmdbApiKey, config.tmdbApiBase),
+    const meta = await withBudget(metaMs, () => resolveMediaMetadata(target, config.tmdbApiKey, config.tmdbApiBase, config),
       { enforce: true }).catch((error) => {
       if (!(error instanceof BudgetExceededError)) throw error;
       // TMDB is optional: direct-ID providers can still use the remaining

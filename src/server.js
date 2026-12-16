@@ -45,14 +45,16 @@ export function buildManifest(config, baseUrl = '') {
     config.enableAnimeAV1 ? 'AnimeAV1' : null,
   ].filter(Boolean);
 
-  const catalogsEnabled = Boolean(config.enableCatalogs && config.tmdbApiKey);
+  const catalogsEnabled = Boolean(config.enableCatalogs);
   const catalogs = catalogsEnabled ? getCatalogManifest(config) : [];
   const types = Array.isArray(config.catalogTypes) && config.catalogTypes.length
     ? config.catalogTypes
     : ['movie', 'series'];
   const resources = catalogsEnabled ? ['stream', 'catalog', 'meta'] : ['stream'];
   const description = catalogsEnabled
-    ? 'Catálogo TMDB (plataformas, géneros, estrenos y en cines) con posters y metadatos, más streams directos HLS y MP4 en 🇲🇽 Latino, 🇪🇸 Castellano y 📝 audio original.'
+    ? config.tmdbApiKey
+      ? 'Catálogos TMDB (plataformas, géneros y estrenos) y metadatos, más streams HLS y MP4 de proveedores independientes.'
+      : 'Catálogos y metadatos localizados de Nuvio, con respaldo de búsqueda y fichas de Cinemeta; streams HLS y MP4 de proveedores independientes. No se requiere clave TMDB.'
     : `Streams directos HLS (.m3u8) y MP4 en 🇲🇽 Latino, 🇪🇸 Castellano y 📝 audio original. ${activeProviders.length} fuentes integradas.`;
 
   const origin = baseUrl.replace(/\/+$/, '');
@@ -91,9 +93,10 @@ function renderLandingPage(req, config) {
   const manifestUrl = `${baseUrl}/manifest.json`;
   const stremioUrl = manifestUrl.replace(/^https?:\/\//i, 'stremio://');
   const hasTmdb = Boolean(config.tmdbApiKey);
-  const tiles = PLATFORM_TILES.map(
-    (pl) => `<a class="tile ${pl.cls}" href="/configure#catalogos">${escapeHtml(pl.name)}<small>${escapeHtml(pl.sub || 'Catálogo')}</small></a>`,
-  ).join('\n        ');
+  const tiles = PLATFORM_TILES
+    .filter((pl) => hasTmdb || ['Netflix', 'Disney+', 'Prime Video'].includes(pl.name))
+    .map((pl) => `<a class="tile ${pl.cls}" href="/configure#catalogos">${escapeHtml(pl.name)}<small>${escapeHtml(pl.sub || 'Catálogo')}</small></a>`)
+    .join('\n        ');
 
   return `<!doctype html>
 <html lang="es">
@@ -109,9 +112,9 @@ function renderLandingPage(req, config) {
 
   <header class="hero">
     <div class="hero-inner">
-      <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Apple TV+ · Netflix · Paramount+ · Prime Video</div>
+      <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>${hasTmdb ? 'Apple TV+ · Netflix · Paramount+ · Prime Video' : 'Nuvio · Netflix · Prime Video · Disney+'}</div>
       <h1>Todo tu cine y series.<br>Sin barreras.</h1>
-      <p class="lead">Streams directos verificados en latino, castellano y audio original listos para Stremio sin necesitar API Key. Y si quieres aún más, activa los catálogos TMDB opcionales estilo plataforma.</p>
+      <p class="lead">${hasTmdb ? 'Explora películas y series con TMDB.' : 'Explora películas y series con Nuvio configurado en español y Cinemeta de respaldo, sin clave personal TMDB.'} Los streams directos dependen de proveedores externos: algunos títulos pueden no tener enlaces reproducibles.</p>
       <div class="row">
         <a class="btn btn-cinema" href="${escapeHtml(stremioUrl)}">▶ Instalar en Stremio</a>
         <a class="btn btn-primary" href="/configure">Personalizar addon</a>
@@ -120,8 +123,8 @@ function renderLandingPage(req, config) {
       </div>
       <div id="manifestBox" class="urlbox" style="margin-top: 22px;">${escapeHtml(manifestUrl)}</div>
       <div class="chips">
-        <span class="chip ${hasTmdb ? 'active' : 'active'}">${hasTmdb ? '✓ Catálogos TMDB activos' : '✓ Listo sin API Key de TMDB'}</span>
-        <span class="chip optional">${hasTmdb ? '✓ Modo completo' : '✦ TMDB 100% opcional'}</span>
+        <span class="chip active">${hasTmdb ? '✓ Catálogos TMDB activos' : '✓ Catálogos Nuvio sin API Key de TMDB'}</span>
+        <span class="chip optional">${hasTmdb ? '✓ 27 filas TMDB' : '✦ TMDB 100% opcional'}</span>
         <span class="chip">✓ HLS · MP4 directos</span>
         <span class="chip">✓ Subtítulos integrados</span>
         <span class="chip">🇲🇽 Latino · 🇪🇸 Castellano · 📝 Original</span>
@@ -134,7 +137,7 @@ function renderLandingPage(req, config) {
       <div class="section-head">
         <div>
           <h2>Tus plataformas, en filas</h2>
-          <p class="section-sub">Apple TV+, Netflix, Paramount+, Prime Video, Disney+, Max y Crunchyroll en un mismo lugar. Actívalas opcionalmente con TMDB.</p>
+          <p class="section-sub">${hasTmdb ? 'Filas de plataformas según TMDB/JustWatch para la región elegida.' : 'Netflix, Prime Video y Disney+ desde Nuvio sin clave. Las otras plataformas requieren TMDB personal y no se sustituyen por listas ajenas.'} El catálogo no confirma disponibilidad de reproducción.</p>
         </div>
         <a class="btn btn-glass" href="/configure#catalogos" style="padding: 9px 18px; font-size: 0.84rem;">Elegir catálogos →</a>
       </div>
@@ -150,17 +153,17 @@ function renderLandingPage(req, config) {
     </section>
 
     <section id="estrenosSection" hidden>
-      <h2>Estrenos</h2>
-      <p class="section-sub">Lo último en cines y plataformas, directo de tu catálogo TMDB.</p>
+      <h2>${hasTmdb ? 'Estrenos' : 'Novedades y próximos estrenos'}</h2>
+      <p class="section-sub">${hasTmdb ? 'Lanzamientos recientes de TMDB.' : 'Novedades desde Nuvio, incluidas películas todavía no estrenadas.'} Aparecer en el catálogo no garantiza vídeo.</p>
       <div class="row-scroll" id="estrenosRow"></div>
     </section>
 
     <div class="grid2">
       <div class="card feature-card">
         <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
-        <h2>Catálogos TMDB <span class="chip optional" style="font-size:0.68rem;padding:2px 8px;margin-left:6px;vertical-align:middle;">Opcional</span></h2>
-        <p>27 catálogos opcionales con posters y fichas completas (episodios incluidos): <strong>Estrenos, En cines, Tendencia, Populares, Acción, Drama</strong> y una fila por plataforma — Apple TV+, Netflix, Paramount+, Prime Video, Disney+, Max y Crunchyroll.</p>
-        <p>No son obligatorios: sin TMDB el addon funciona al 100% con Cinemeta y los catálogos nativos de Stremio. Personalízalo en <a href="/configure">Configurar</a>.</p>
+        <h2>${hasTmdb ? 'Catálogos TMDB' : 'Catálogos sin clave'} <span class="chip optional" style="font-size:0.68rem;padding:2px 8px;margin-left:6px;vertical-align:middle;">${hasTmdb ? 'TMDB / JustWatch' : 'Nuvio + Cinemeta'}</span></h2>
+        <p>${hasTmdb ? '27 filas de TMDB, incluidas En cines, Apple TV+, Max, Paramount+ y Crunchyroll.' : 'Hasta 18 filas de Nuvio para películas y series: novedades, tendencias, populares, búsqueda, Netflix, Disney+, Prime Video, acción y drama. Títulos y episodios localizados cuando Nuvio los ofrece.'}</p>
+        <p>${hasTmdb ? 'También puedes usar Nuvio y Cinemeta sin clave en otra instalación.' : 'Cinemeta respalda búsquedas y fichas IMDb cuando Nuvio no responde, pero no garantiza textos en español.'} El vídeo depende de proveedores separados. <a href="/configure">Configurar</a>.</p>
       </div>
       <div class="card feature-card">
         <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="9"/></svg></div>
@@ -296,8 +299,7 @@ function renderLandingPage(req, config) {
       return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
     async function loadEstrenos() {
-      // Solo datos reales del catálogo TMDB del addon: si no hay clave o no hay
-      // resultados, la fila permanece oculta (nada de contenido de relleno).
+      // Solo datos reales de Nuvio o TMDB; sin resultados no se muestra la fila.
       try {
         const res = await fetch('/catalog/movie/mh-estrenos.json');
         const data = await res.json();
@@ -305,8 +307,12 @@ function renderLandingPage(req, config) {
         if (metas.length === 0) return;
         const row = document.getElementById('estrenosRow');
         row.innerHTML = metas.map((m) => {
-          const tmdbId = String(m.id || '').replace(/^tmdb:/, '');
-          const href = 'https://www.themoviedb.org/movie/' + encodeURIComponent(tmdbId);
+          const id = String(m.id || '');
+          const href = /^tt\\d{5,12}$/.test(id)
+            ? 'https://www.imdb.com/title/' + id + '/'
+            : /^tmdb:\\d{1,12}$/.test(id)
+              ? 'https://www.themoviedb.org/movie/' + id.slice(5) : null;
+          if (!href) return '';
           return '<a class="poster" href="' + href + '" target="_blank" rel="noopener">' +
             '<img src="' + escHtml(m.poster) + '" alt="' + escHtml(m.name) + '" loading="lazy" />' +
             '<div class="p-title">' + escHtml(m.name) + '</div></a>';
@@ -369,6 +375,8 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       addon: 'Fanpelis',
       version: ADDON_VERSION,
       tmdbConfigured: Boolean(baseConfig.tmdbApiKey),
+      catalogSource: !baseConfig.enableCatalogs ? 'disabled' : (baseConfig.tmdbApiKey ? 'tmdb' : 'nuvio-cinemeta'),
+      catalogCount: baseConfig.enableCatalogs ? getCatalogManifest(baseConfig).length : 0,
       directStreamsOnly: true,
       providers: {
         pelis182: baseConfig.enablePelis182,

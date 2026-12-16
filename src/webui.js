@@ -446,7 +446,7 @@ export function renderNav({ active = 'home', installHref = '/configure' } = {}) 
 
 export function renderFooter(version) {
   return `<footer><div class="inner">
-    Fanpelis${version ? ` v${esc(version)}` : ''} · Addon de Stremio · Streams directos sin API obligatoria · Catálogos opcionales vía TMDB (JustWatch).
+    Fanpelis${version ? ` v${esc(version)}` : ''} · Addon de Stremio · Catálogos Nuvio sin clave (Cinemeta de respaldo) o TMDB opcional · Vídeo de proveedores independientes.
     Este producto usa la API de TMDB de forma opcional y no está avalado ni certificado por TMDB.
     <a href="${DISCORD_URL}" target="_blank" rel="noopener">Únete a nuestro Discord</a>
   </div></footer>`;

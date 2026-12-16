@@ -1,4 +1,7 @@
 import { tmdbFetch } from './tmdb.js';
+import {
+  clearPublicAddonCaches, cinematBase, mapPublicMeta, nuvioConfiguredBase, resolvePublicMeta, validPublicId,
+} from './public-addons.js';
 import { fulfilledValues, mapLimit } from './utils/async.js';
 import { TtlCache } from './utils/cache.js';
 import { credentialFingerprint } from './utils/cache-key.js';
@@ -11,6 +14,7 @@ const metaCache = new TtlCache({ maxEntries: 1000, defaultTtlMs: 6 * 60 * 60 * 1
 export function clearCatalogCaches() {
   catalogCache.clear();
   metaCache.clear();
+  clearPublicAddonCaches();
 }
 
 const GENRE_NAMES = {
@@ -63,6 +67,21 @@ const SPECS = CATALOG_TYPES.flatMap((type) => entries
     id: `mh-${key}`, key, type, name: names?.[type] || label, kind, genre: genres?.[type], providers, dynamic,
   })));
 
+// Only map shelves that Nuvio really exposes. Keep the existing mh-* IDs so
+// users' saved selections survive switching between keyless and personal TMDB.
+// Never label a different provider's shelf as Apple TV+/Max/etc. on fallback.
+const NUVIO_SHELVES = {
+  estrenos: { movie: 'new-and-upcoming-movies', series: 'new-and-returning-series' },
+  tendencia: { movie: 'trending-movies', series: 'trending-series' },
+  populares: { movie: 'popular-movies', series: 'popular-series' },
+  netflix: { movie: 'netflix-movies', series: 'netflix-series' },
+  disney: { movie: 'disney-plus-movies', series: 'disney-plus-series' },
+  prime: { movie: 'prime-video-movies', series: 'prime-video-series' },
+  accion: { movie: 'critically-acclaimed-movies', series: 'critically-acclaimed-series', genre: { movie: 'Action', series: 'Action & Adventure' } },
+  drama: { movie: 'critically-acclaimed-movies', series: 'critically-acclaimed-series', genre: { movie: 'Drama', series: 'Drama' } },
+  buscar: { movie: 'popular-movies', series: 'popular-series' },
+};
+
 /** Unique catalog keys (for user-config validation). */
 export function getCatalogKeys() {
   return entries.map(({ key }) => key);
@@ -74,6 +93,7 @@ export function getCatalogOptions() {
     key, label, caption,
     items: items.map(({ key: itemKey, label: itemLabel, types = CATALOG_TYPES, essential = false }) => ({
       key: itemKey, label: itemLabel, types: [...types], essential,
+      keylessTypes: types.filter((type) => Boolean(NUVIO_SHELVES[itemKey]?.[type])),
     })),
   }));
 }
@@ -82,10 +102,14 @@ export function getCatalogOptions() {
 export function getCatalogManifest(config = {}) {
   const types = Array.isArray(config.catalogTypes) ? config.catalogTypes : CATALOG_TYPES;
   const keys = Array.isArray(config.catalogKeys) ? new Set(config.catalogKeys) : null;
-  return SPECS.filter((s) => types.includes(s.type) && (!keys || keys.has(s.key))).map((s) => ({
+  const keyless = !config.tmdbApiKey;
+  return SPECS.filter((s) => types.includes(s.type) && (!keys || keys.has(s.key)) &&
+    (!keyless || NUVIO_SHELVES[s.key]?.[s.type])).map((s) => ({
     type: s.type,
     id: s.id,
-    name: s.name,
+    // Nuvio includes upcoming titles; this is not the TMDB-only "in cinemas" row.
+    name: keyless && s.key === 'estrenos'
+      ? (s.type === 'movie' ? 'Novedades y próximos estrenos' : 'Novedades y regresos') : s.name,
     pageSize: PAGE_SIZE,
     extra: s.kind === 'search'
       ? [{ name: 'search', isRequired: true }, { name: 'skip' }]
@@ -137,24 +161,84 @@ function mapPreview(r, type) {
 
 /** Parse the Stremio `extra` path segment ("skip=20&search=matrix"). */
 export function parseCatalogExtra(raw) {
+  // Express has already decoded route parameters: a literal '%' must not
+  // cause URIError, and an encoded '&' in a title must not split the search.
+  const decode = (value) => {
+    try { return decodeURIComponent(value).trim(); } catch { return value.trim(); }
+  };
   const out = {};
-  for (const part of String(raw || '').split('&')) {
+  for (const part of String(raw || '').split(/&(?=(?:skip|search|genre)=)/)) {
     if (!part) continue;
     const eq = part.indexOf('=');
     if (eq === -1) continue;
-    const k = decodeURIComponent(part.slice(0, eq)).trim();
-    const v = decodeURIComponent(part.slice(eq + 1)).trim();
+    const k = decode(part.slice(0, eq));
+    const v = decode(part.slice(eq + 1));
     if (k) out[k] = v;
   }
   return out;
 }
 
+function publicPreview(row, type) {
+  if (row?.adult === true || !validPublicId(row?.id)) return null;
+  const meta = mapPublicMeta(row, type);
+  if (!meta) return null;
+  const { id, name, poster, background, description, releaseInfo, imdbRating, genres } = meta;
+  return { id, type, name, poster, posterShape: 'poster', background, description, releaseInfo, imdbRating, genres };
+}
+
+async function resolveKeylessCatalog(spec, extra, config) {
+  const shelf = NUVIO_SHELVES[spec.key];
+  if (!shelf?.[spec.type]) return { metas: [] };
+  const search = String(extra.search || '').trim().slice(0, 120);
+  if (spec.kind === 'search' && !search) return { metas: [] };
+  const skip = Math.min(10_000, Math.max(0, Number.parseInt(extra.skip, 10) || 0));
+  const base = nuvioConfiguredBase(config);
+  const cmBase = cinematBase(config);
+  const cacheKey = JSON.stringify(['keyless', base, cmBase, spec.type, spec.id, skip, search]);
+  const cached = catalogCache.get(cacheKey);
+  if (cached) return cached;
+
+  const extras = [];
+  if (spec.kind === 'search') extras.push(`search=${encodeURIComponent(search)}`);
+  if (shelf.genre?.[spec.type]) extras.push(`genre=${encodeURIComponent(shelf.genre[spec.type])}`);
+  if (skip) extras.push(`skip=${skip}`);
+  const resource = `catalog/${spec.type}/${shelf[spec.type]}${extras.length ? `/${extras.join('&')}` : ''}.json`;
+  const nuvio = await fetchJson(`${base}/${resource}`, { timeoutMs: 4500, retries: 0 });
+  let rows = nuvio.ok && Array.isArray(nuvio.data?.metas) ? nuvio.data.metas : [];
+  let ok = nuvio.ok && Array.isArray(nuvio.data?.metas);
+
+  // Only search may fall back to Cinemeta. Replacing a Netflix shelf with an
+  // unrelated top list when Nuvio is unavailable would misrepresent it.
+  if (spec.kind === 'search' && !rows.some((row) => publicPreview(row, spec.type))) {
+    const cmExtra = [`search=${encodeURIComponent(search)}`, ...(skip ? [`skip=${skip}`] : [])].join('&');
+    const cm = await fetchJson(`${cmBase}/catalog/${spec.type}/top/${cmExtra}.json`, { timeoutMs: 3500, retries: 0 });
+    if (cm.ok && Array.isArray(cm.data?.metas)) {
+      rows = cm.data.metas;
+      ok = true;
+    }
+  }
+  const seen = new Set();
+  const metas = [];
+  for (const row of rows) {
+    const preview = publicPreview(row, spec.type);
+    if (!preview || seen.has(preview.id)) continue;
+    seen.add(preview.id);
+    metas.push(preview);
+    if (metas.length >= PAGE_SIZE) break;
+  }
+  const result = { metas };
+  // A failed upstream request is not proof that a shelf is empty.
+  if (ok) catalogCache.set(cacheKey, result, metas.length ? 30 * 60 * 1000 : 2 * 60 * 1000);
+  return result;
+}
+
 export async function resolveCatalog({ type, id, extra = {} }, config = {}) {
-  if (!config.enableCatalogs || !config.tmdbApiKey) return { metas: [] };
+  if (!config.enableCatalogs) return { metas: [] };
   const spec = SPECS.find((s) => s.id === id && s.type === type);
   if (!spec) return { metas: [] };
   if (Array.isArray(config.catalogTypes) && !config.catalogTypes.includes(type)) return { metas: [] };
   if (Array.isArray(config.catalogKeys) && !config.catalogKeys.includes(spec.key)) return { metas: [] };
+  if (!config.tmdbApiKey) return resolveKeylessCatalog(spec, extra, config);
 
   const lang = config.catalogLanguage || 'es-MX';
   const region = config.catalogRegion || 'US';
@@ -301,24 +385,11 @@ async function buildSeriesVideos(tmdbId, detail, config) {
   return collected.sort((a, b) => a.season - b.season || a.episode - b.episode);
 }
 
-async function fetchCinemetaMeta(type, imdbId, config = {}) {
-  if (!imdbId) return null;
-  const base = String(config.cinemetaBase || 'https://v3-cinemeta.strem.io').replace(/\/+$/, '');
-  const cmRes = await fetchJson(`${base}/meta/${type}/${imdbId}.json`, {
-    timeoutMs: 4500,
-    retries: 0,
-  });
-  return cmRes.ok && cmRes.data?.meta ? cmRes.data.meta : null;
-}
-
-/** Full TMDB metadata for a catalog item (tmdb: id), incl. series episodes. */
+/** Full metadata for a catalog item, incl. localized keyless IMDb episodes. */
 export async function resolveTmdbMeta(target, config = {}) {
   const type = target.type === 'series' ? 'series' : 'movie';
   if (!config.tmdbApiKey) {
-    if (target.imdbId) {
-      return { meta: await fetchCinemetaMeta(type, target.imdbId, config) };
-    }
-    return { meta: null };
+    return { meta: await resolvePublicMeta({ ...target, type }, config) };
   }
   const media = type === 'series' ? 'tv' : 'movie';
   const lang = config.catalogLanguage || 'es-MX';
@@ -331,7 +402,7 @@ export async function resolveTmdbMeta(target, config = {}) {
     const first = (type === 'series' ? find?.tv_results : find?.movie_results)?.[0];
     tmdbId = first?.id ? String(first.id) : null;
     if (!tmdbId) {
-      return { meta: await fetchCinemetaMeta(type, target.imdbId, config) };
+      return { meta: await resolvePublicMeta({ ...target, type }, config) };
     }
   }
   if (!tmdbId) return { meta: null };
@@ -356,10 +427,7 @@ export async function resolveTmdbMeta(target, config = {}) {
     }, 6000, base);
   }
   if (!detail?.id) {
-    if (target.imdbId) {
-      return { meta: await fetchCinemetaMeta(type, target.imdbId, config) };
-    }
-    return { meta: null };
+    return { meta: await resolvePublicMeta({ ...target, type }, config) };
   }
 
   const name = detail.title || detail.name || detail.original_title || detail.original_name;

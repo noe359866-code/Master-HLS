@@ -1,10 +1,10 @@
+import { fetchCinemetaMeta, fetchNuvioMeta, nuvioTmdbId } from './public-addons.js';
 import { TtlCache } from './utils/cache.js';
 import { credentialFingerprint } from './utils/cache-key.js';
 import { remainingBudgetMs } from './utils/context.js';
 import { fetchJson } from './utils/http.js';
 
 const TMDB_API_BASE = 'https://api.themoviedb.org/3';
-const CINEMETA_BASE = 'https://v3-cinemeta.strem.io';
 
 const metaCache = new TtlCache({ maxEntries: 1000, defaultTtlMs: 6 * 60 * 60 * 1000 });
 
@@ -62,37 +62,18 @@ function extractYear(dateStr) {
   return m ? Number.parseInt(m[1], 10) : null;
 }
 
-async function fetchCinemeta(type, imdbId) {
-  if (!imdbId) return null;
-  const res = await fetchJson(`${CINEMETA_BASE}/meta/${type}/${imdbId}.json`, {
-    timeoutMs: 4000,
-    retries: 0,
-  });
-  const meta = res.ok ? res.data?.meta : null;
-  if (!meta) return null;
-
-  const year = extractYear(meta.releaseInfo || meta.year);
-  const titles = meta.name ? [String(meta.name).trim()] : [];
-  const tmdbId = meta.moviedb_id ? String(meta.moviedb_id).trim() : null;
-  return {
-    imdbId,
-    tmdbId,
-    title: meta.name || imdbId,
-    originalTitle: meta.name || imdbId,
-    titles,
-    year,
-    episodeTitle: null,
-  };
-}
-
 /**
- * Resolve rich metadata (imdbId, tmdbId, localized + original titles, year, episode title)
- * using TMDB API (with Cinemeta fallback if TMDB key is missing or fails).
+ * Resolve localized and original title aliases for stream providers. TMDB is
+ * optional: Nuvio (configured locale) + Cinemeta (IMDb/original title) are
+ * queried in parallel when no key is available, within the caller's budget.
  */
-export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase = TMDB_API_BASE) {
+export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase = TMDB_API_BASE, addonConfig = {}) {
   const { type, imdbId: rawImdb, tmdbId: rawTmdb, season, episode } = target;
   const base = tmdbApiBase || TMDB_API_BASE;
-  const key = JSON.stringify([type, rawImdb, rawTmdb, season, episode, base, credentialFingerprint(tmdbApiKey)]);
+  const key = JSON.stringify([
+    type, rawImdb, rawTmdb, season, episode, base, credentialFingerprint(tmdbApiKey),
+    addonConfig.nuvioBase, addonConfig.cinemetaBase, addonConfig.catalogLanguage, addonConfig.catalogRegion,
+  ]);
   const cached = metaCache.get(key);
   if (cached) return cached;
 
@@ -159,21 +140,39 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
     }
   }
 
-  // 4. Cinemeta fallback if TMDB gave nothing and we have IMDb ID
-  if ((titles.length === 0 || !tmdbId) && imdbId) {
-    const cm = await fetchCinemeta(type, imdbId);
-    if (cm) {
-      tmdbId = tmdbId || cm.tmdbId;
-      title = title || cm.title;
-      originalTitle = originalTitle || cm.originalTitle;
-      if (titles.length === 0) titles = cm.titles;
-      year = year || cm.year;
+  // 4. No key (or TMDB details failed): Nuvio supplies the localized name and
+  // exact episode; Cinemeta supplies the original IMDb name and TMDB ID.
+  if (titles.length === 0 || (!tmdbId && imdbId)) {
+    const nuvioId = imdbId || (tmdbId ? `tmdb:${tmdbId}` : null);
+    const [localized, original] = await Promise.all([
+      nuvioId ? fetchNuvioMeta(type, nuvioId, addonConfig) : null,
+      imdbId ? fetchCinemetaMeta(type, imdbId, addonConfig) : null,
+    ]);
+    const resolvedImdb = /^tt\d{5,12}$/i.test(localized?.id || '') ? localized.id.toLowerCase() : null;
+    imdbId = imdbId || resolvedImdb;
+    const cm = original || (resolvedImdb && remainingBudgetMs() > 600
+      ? await fetchCinemetaMeta(type, resolvedImdb, addonConfig) : null);
+    tmdbId = tmdbId || (cm?.moviedb_id && /^\d{1,12}$/.test(String(cm.moviedb_id))
+      ? String(cm.moviedb_id) : null) || nuvioTmdbId(localized, type);
+    title = title || localized?.name || cm?.name || null;
+    originalTitle = originalTitle || cm?.name || localized?.name || null;
+    year = year || extractYear(localized?.releaseInfo || localized?.released || cm?.releaseInfo || cm?.year);
+    if (type === 'series' && Number.isInteger(season) && Number.isInteger(episode) && !episodeTitle) {
+      const video = [localized, cm].flatMap((source) => Array.isArray(source?.videos) ? source.videos : [])
+        .find((v) => v?.season === season && (v.episode === episode || v.number === episode));
+      episodeTitle = video?.title || video?.name || null;
+    }
+    const seen = new Set();
+    for (const candidate of [title, localized?.name, cm?.name, originalTitle]) {
+      const clean = typeof candidate === 'string' ? candidate.trim() : '';
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        titles.push(clean);
+      }
     }
   }
 
-  if (titles.length === 0 && title) {
-    titles = [title];
-  }
+  if (titles.length === 0 && title) titles = [title];
 
   const result = {
     type,
