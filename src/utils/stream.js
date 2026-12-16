@@ -445,7 +445,11 @@ function looksLikeHtml(snippet) {
  * Verify that an extracted HLS or MP4 URL actually responds with media content.
  * Returns the candidate enriched with finalUrl / detectedHeight / videoSize.
  */
-export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypassCache = false, allowUrl } = {}) {
+export async function verifyCandidateStream(
+  candidate,
+  timeoutMs = 5500,
+  { bypassCache = false, allowUrl, onIncomplete } = {},
+) {
   const kind = classifyMediaUrl(candidate?.url, candidate?.format || candidate?.declaredType);
   if (!kind || (allowUrl && !allowUrl(candidate.url, candidate))) return null;
   // The same policy must hold on every HTTP redirect and on the final URL,
@@ -478,13 +482,20 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
     verifyCache.set(cacheKey, { dead: true }, VERIFY_DEAD_TTL);
     return null;
   };
+  // A transport timeout or cancellation is not evidence that the stream is
+  // dead. Let the caller distinguish an incomplete probe from a completed
+  // negative verification so it can avoid caching an incomplete response.
+  const markIncomplete = () => {
+    if (typeof onIncomplete === 'function') onIncomplete();
+    return null;
+  };
 
   const headers = Object.fromEntries(playbackHeaders(candidate.headers));
 
   try {
     if (kind === 'dash') {
       const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000, acceptUrl });
-      if (!res.ok) return res.status === 0 ? null : markDead();
+      if (!res.ok) return res.status === 0 ? markIncomplete() : markDead();
       if (/attachment/i.test(res.contentDisposition)) return markDead();
       if (!/<MPD[\s>]/i.test(res.text)) return markDead();
 
@@ -497,7 +508,11 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
       if (playable) {
         const next = { ...candidate, url: playable.url, format: playable.format };
         if (declaredHeight && !next.detectedHeight) next.detectedHeight = declaredHeight;
-        const verified = await verifyCandidateStream(next, timeoutMs, { bypassCache: true, allowUrl });
+        const verified = await verifyCandidateStream(next, timeoutMs, {
+          bypassCache: true,
+          allowUrl,
+          onIncomplete,
+        });
         if (verified) {
           const detectedLanguage = verified.detectedLanguage || dashLang;
           const facts = {
@@ -539,7 +554,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
 
     if (kind === 'hls') {
       const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000, acceptUrl });
-      if (!res.ok) return res.status === 0 ? null : markDead();
+      if (!res.ok) return res.status === 0 ? markIncomplete() : markDead();
       if (/attachment/i.test(res.contentDisposition)) return markDead();
       const playlistText = String(res.text || '').replace(/^\uFEFF/, '').trimStart();
       if (!/^#EXTM3U(?:\r?\n|$)/.test(playlistText)) return markDead();
@@ -561,6 +576,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
           const vres = !acceptUrl || acceptUrl(variantUrl)
             ? await fetchText(variantUrl, { headers, timeoutMs: Math.min(timeoutMs, 4000), retries: 0, maxBytes: 1_000_000, acceptUrl })
             : { ok: false, text: '' };
+          if (!vres.ok && vres.status === 0 && typeof onIncomplete === 'function') onIncomplete();
           const variantText = String(vres.text || '').replace(/^\uFEFF/, '').trimStart();
           if (vres.ok && /^#EXTM3U/.test(variantText)) {
             const { seconds, live } = parseHlsDuration(variantText);
@@ -602,7 +618,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
       acceptUrl,
     });
 
-    if (res.status === 0) return null; // opaque/transport failure is not proof of a dead URL
+    if (res.status === 0) return markIncomplete(); // opaque/transport failure is not proof of a dead URL
     if ([403, 405, 501].includes(res.status)) {
       const probe = await withHttpResponse(candidate.url, {
         headers: { ...headers, Range: 'bytes=0-1023' },
@@ -615,7 +631,7 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
       }));
       if (looksLikeHtml(probe.snippet)) return markDead();
       res = probe.response;
-      if (res.status === 0) return null;
+      if (res.status === 0) return markIncomplete();
     }
 
     const okStatus = res.status === 200 || res.status === 206;
@@ -644,27 +660,39 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, { bypas
     return { ...candidate, ...facts, format: 'mp4', verified: true };
   } catch {
     // A failed or cancelled request is not proof that the URL is invalid.
+    markIncomplete();
     return null;
   }
 }
 
 export async function verifyCandidatesParallel(
   candidates,
-  { timeoutMs = 5500, concurrency = 8, bypassCache = false, allowUrl } = {},
+  { timeoutMs = 5500, concurrency = 8, bypassCache = false, allowUrl, onIncomplete } = {},
 ) {
   if (!Array.isArray(candidates) || candidates.length === 0) return [];
   const results = new Array(candidates.length).fill(null);
   let cursor = 0;
+  const markIncomplete = () => {
+    if (typeof onIncomplete === 'function') onIncomplete();
+  };
 
   async function worker() {
     while (cursor < candidates.length && !getRequestContext()?.signal?.aborted && remainingBudgetMs() > 0) {
       const idx = cursor++;
-      results[idx] = await verifyCandidateStream(candidates[idx], timeoutMs, { bypassCache, allowUrl });
+      results[idx] = await verifyCandidateStream(candidates[idx], timeoutMs, {
+        bypassCache,
+        allowUrl,
+        onIncomplete: markIncomplete,
+      });
     }
   }
 
   const workers = Array.from({ length: Math.min(concurrency, candidates.length) }, () => worker());
   await Promise.all(workers);
+  // A deadline can expire between workers, leaving candidates that were never
+  // probed. That is an incomplete verification pass, even if no individual
+  // fetch returned a transport timeout.
+  if (cursor < candidates.length || getRequestContext()?.signal?.aborted) markIncomplete();
   return results.filter(Boolean);
 }
 
