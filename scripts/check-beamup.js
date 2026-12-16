@@ -1,8 +1,11 @@
+import { lookup } from 'node:dns/promises';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { readBodyCapped } from '../src/utils/http.js';
 
 const { version: ADDON_VERSION } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const DEFAULT_TIMEOUT_MS = 12_000; // Above Node's default 10s connect timeout, so its cause is visible.
+const DEFAULT_ATTEMPTS = 18;
 const ARTWORK = [
   ['logo', '/assets/logo-small.png', 'image/png'],
   ['background', '/assets/hero.jpg', 'image/jpeg'],
@@ -23,21 +26,65 @@ export function normalizeBeamupOrigin(raw) {
   }
 }
 
-async function request(fetchImpl, origin, path, method, timeoutMs) {
-  let response;
+function errorCodes(error) {
+  const codes = new Set();
+  const seen = new Set();
+  function visit(current) {
+    if (!current || typeof current !== 'object' || seen.has(current)) return;
+    seen.add(current);
+    if (typeof current.code === 'string' && /^[A-Z][A-Z\d_]{2,64}$/.test(current.code)) codes.add(current.code);
+    if (typeof current.name === 'string' && /^(?:TimeoutError|AbortError)$/.test(current.name)) codes.add(current.name);
+    if (current.cause) visit(current.cause);
+    if (Array.isArray(current.errors)) current.errors.forEach(visit);
+  }
+  visit(error);
+  return [...codes];
+}
+
+function networkFailure(path, error, timeoutMs, stage = 'connection') {
+  const codes = errorCodes(error);
+  let reason = 'red, TLS o timeout';
+  if (codes.some((code) => /^(?:EAI_AGAIN|ENOTFOUND|ENODATA|EAI_NODATA|EAI_NONAME|EAI_FAIL)$/.test(code))) reason = 'DNS';
+  else if (codes.some((code) => /CERT|TLS|SSL|ALPN|EPROTO/.test(code))) reason = 'TLS/certificado';
+  else if (codes.some((code) => /TIMEOUT|TIMEDOUT|TimeoutError|AbortError/.test(code))) reason = `timeout (${timeoutMs} ms)`;
+  else if (codes.some((code) => /^(?:ECONNREFUSED|ECONNRESET|ECONNABORTED|EHOSTUNREACH|EHOSTDOWN|ENETUNREACH|ENETDOWN|EPIPE|UND_ERR_SOCKET)$/.test(code))) reason = 'conexión rechazada, interrumpida o inaccesible';
+  const details = codes.length ? `; ${codes.join(', ')}` : '';
+  const failure = new Error(`${path.split('?')[0]}: ${stage === 'body' ? 'respuesta HTTP incompleta' : 'sin respuesta HTTP'} (${reason}${details})`, { cause: error });
+  failure.networkStage = stage;
+  failure.codes = codes;
+  return failure;
+}
+
+async function fetchResponse(fetchImpl, origin, path, method, timeoutMs) {
   try {
-    response = await fetchImpl(`${origin}${path}`, {
+    return await fetchImpl(`${origin}${path}`, {
       method,
-      redirect: 'error',
+      // A redirect is an HTTP response, not a network failure. Never follow it:
+      // this checker must not contact a different origin (or hide a 3xx).
+      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
       headers: { 'Cache-Control': 'no-cache' },
     });
-  } catch {
-    throw new Error(`${path.split('?')[0]}: sin respuesta HTTP (red, TLS o timeout)`);
+  } catch (error) {
+    throw networkFailure(path, error, timeoutMs);
   }
+}
+
+async function request(fetchImpl, origin, path, method, timeoutMs) {
+  const response = await fetchResponse(fetchImpl, origin, path, method, timeoutMs);
   if (!response.ok) {
+    const location = response.headers.get('location');
+    const isRedirect = response.status >= 300 && response.status < 400;
     await response.body?.cancel().catch(() => {});
-    throw new Error(`${path.split('?')[0]}: HTTP ${response.status}`);
+    let detail = '';
+    if (isRedirect) {
+      let sameOrigin = false;
+      try { sameOrigin = new URL(location, origin).origin === origin; } catch { /* Invalid Location. */ }
+      detail = location ? ` (redirección ${sameOrigin ? 'al mismo origen' : 'a otro origen o inválida'}; no seguida)` : ' (redirección sin Location; no seguida)';
+    }
+    const failure = new Error(`${path.split('?')[0]}: HTTP ${response.status}${detail}`);
+    failure.status = response.status;
+    throw failure;
   }
   return response;
 }
@@ -48,15 +95,21 @@ async function getJson(fetchImpl, origin, path, timeoutMs) {
     await response.body?.cancel().catch(() => {});
     throw new Error(`${path}: se esperaba JSON, no una página de error`);
   }
+  let body;
   try {
-    return JSON.parse(await readBodyCapped(response, 96_000));
+    body = await readBodyCapped(response, 96_000);
+  } catch (error) {
+    throw networkFailure(path, error, timeoutMs, 'body');
+  }
+  try {
+    return JSON.parse(body);
   } catch {
     throw new Error(`${path}: JSON ausente o inválido`);
   }
 }
 
 /** Validate a *real* deployment before announcing its public, non-personal install URL. */
-export async function checkBeamup(rawOrigin, { fetchImpl = fetch, timeoutMs = 8000, version = ADDON_VERSION } = {}) {
+export async function checkBeamup(rawOrigin, { fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS, version = ADDON_VERSION } = {}) {
   const origin = normalizeBeamupOrigin(rawOrigin);
   const health = await getJson(fetchImpl, origin, '/health', timeoutMs);
   if (health?.ok !== true || health.addon !== 'Fanpelis' || health.version !== version) {
@@ -95,17 +148,13 @@ export async function checkBeamup(rawOrigin, { fetchImpl = fetch, timeoutMs = 80
   await configure.body?.cancel().catch(() => {});
   // A stream-only manifest must not hide still-live public catalog/meta routes.
   for (const path of ['/catalog/movie/mh-netflix.json', '/meta/movie/tt0816692.json']) {
-    let response;
-    try {
-      response = await fetchImpl(`${origin}${path}`, {
-        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-        headers: { 'Cache-Control': 'no-cache' },
-      });
-    } catch {
-      throw new Error(`${path}: sin respuesta HTTP (red, TLS o timeout)`);
-    }
+    const response = await fetchResponse(fetchImpl, origin, path, 'GET', timeoutMs);
     await response.body?.cancel().catch(() => {});
-    if (response.status !== 404) throw new Error(`${path}: se esperaba HTTP 404, llegó ${response.status}`);
+    if (response.status !== 404) {
+      const failure = new Error(`${path}: se esperaba HTTP 404, llegó ${response.status}`);
+      failure.status = response.status;
+      throw failure;
+    }
   }
   return {
     manifestUrl: `${origin}/manifest.json`,
@@ -115,29 +164,86 @@ export async function checkBeamup(rawOrigin, { fetchImpl = fetch, timeoutMs = 80
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const rawOrigin = process.argv[2];
-  let validOrigin = false;
+async function diagnoseDns(hostname, lookupImpl, logger) {
+  let timer;
   try {
-    normalizeBeamupOrigin(rawOrigin);
-    validOrigin = true;
+    const records = await Promise.race([
+      lookupImpl(hostname, { all: true }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error('DNS timeout'), { code: 'DNS_TIMEOUT' })), 5000);
+      }),
+    ]);
+    const families = [...new Set(records.map(({ family }) => `IPv${family}`))];
+    logger.error(`DNS: ${hostname} ${families.length ? `resuelve (${families.join('/')})` : 'no devolvió direcciones'}.`);
+    return [];
   } catch (error) {
-    console.error(error.message);
-    process.exitCode = 1;
+    const codes = errorCodes(error);
+    logger.error(`DNS: ${hostname} no se pudo resolver${codes.length ? ` (${codes.join(', ')})` : ''}.`);
+    return codes;
+  } finally {
+    clearTimeout(timer);
   }
-  if (validOrigin) {
-    for (let attempt = 1; attempt <= 6; attempt++) {
-      try {
-        const result = await checkBeamup(rawOrigin);
-        console.log(`Beamup verificado: ${result.manifestUrl}`);
-        console.log(`Configurar: ${result.configureUrl}`);
-        console.log('Solo stream anunciado; las rutas de catálogo/ficha devuelven 404. La reproducción requiere pruebas aparte.');
-        break;
-      } catch (error) {
-        console.error(`Intento ${attempt}/6: ${error.message}`);
-        if (attempt === 6) process.exitCode = 1;
-        else await new Promise((resolve) => setTimeout(resolve, 3000 * attempt));
-      }
+}
+
+function hintFor(error, dnsCodes = []) {
+  if (error.networkStage === 'connection') {
+    const codes = [...new Set([...error.codes, ...dnsCodes])];
+    if (codes.some((code) => /^(?:EAI_AGAIN|ENOTFOUND|ENODATA|EAI_NODATA|EAI_NONAME|EAI_FAIL|DNS_TIMEOUT)$/.test(code))) {
+      return 'Comprueba que Beamup haya creado el registro DNS del subdominio; en un primer despliegue puede tardar en propagarse.';
     }
+    if (codes.some((code) => /CERT|TLS|SSL|ALPN|EPROTO/.test(code))) {
+      return 'Comprueba el certificado TLS del dominio de Beamup; no desactives la verificación HTTPS.';
+    }
+    if (codes.some((code) => /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|UND_ERR_SOCKET/.test(code))) {
+      return 'El DNS pudo resolverse, pero el proxy no acepta o no permite la conexión; revisa Beamup y los logs del servicio.';
+    }
+    if (codes.some((code) => /TIMEOUT|TIMEDOUT|TimeoutError|AbortError/.test(code))) {
+      return 'El runner agotó el tiempo de conexión; comprueba el proxy/TLS de Beamup y los logs del servicio.';
+    }
+    return 'El runner no recibió HTTP: comprueba la red/TLS de Beamup y los logs del servicio. El push de Git no garantiza que el proxy esté listo.';
+  }
+  if (error.networkStage === 'body') return 'Beamup respondió cabeceras, pero no completó la respuesta; revisa el proxy y los logs del servicio.';
+  if ([502, 503, 504].includes(error.status)) return 'El proxy respondió, pero el servicio aún no está listo; revisa los logs de Beamup.';
+  return '';
+}
+
+/** Retry a full verification so a new Beamup DNS record or swarm service can become ready. */
+export async function runBeamupCheck(rawOrigin, {
+  fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS, version = ADDON_VERSION,
+  attempts = DEFAULT_ATTEMPTS, delayForAttempt = (attempt) => Math.min(20_000, attempt * 5000),
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), lookupImpl = lookup, logger = console,
+} = {}) {
+  const origin = normalizeBeamupOrigin(rawOrigin);
+  if (!Number.isInteger(attempts) || attempts < 1 || attempts > 60) throw new Error('Intentos de Beamup inválidos.');
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 1) throw new Error('Timeout de Beamup inválido.');
+  logger.log(`Comprobando Beamup: ${origin} (hasta ${attempts} intentos; timeout por solicitud: ${timeoutMs} ms).`);
+  let lastError;
+  let dnsCodes = [];
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return await checkBeamup(origin, { fetchImpl, timeoutMs, version });
+    } catch (error) {
+      lastError = error;
+      logger.error(`Intento ${attempt}/${attempts}: ${error.message}`);
+      if (error.networkStage === 'connection' && (attempt === 1 || attempt === attempts)) {
+        dnsCodes = await diagnoseDns(new URL(origin).hostname, lookupImpl, logger);
+      }
+      if (attempt < attempts) await sleep(delayForAttempt(attempt));
+    }
+  }
+  const hint = hintFor(lastError, dnsCodes);
+  if (hint) logger.error(`Diagnóstico: ${hint}`);
+  throw lastError;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const result = await runBeamupCheck(process.argv[2]);
+    console.log(`Beamup verificado: ${result.manifestUrl}`);
+    console.log(`Configurar: ${result.configureUrl}`);
+    console.log('Solo stream anunciado; las rutas de catálogo/ficha devuelven 404. La reproducción requiere pruebas aparte.');
+  } catch (error) {
+    console.error(`No se pudo verificar Beamup: ${error.message}`);
+    process.exitCode = 1;
   }
 }

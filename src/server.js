@@ -13,11 +13,24 @@ import { createResolutionGuard } from './utils/rate-limit.js';
 
 const { version: ADDON_VERSION } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const ASSETS_DIR = fileURLToPath(new URL('../public', import.meta.url));
+const BEAMUP_SLUG = '[a-f0-9]{12}-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?';
+const BEAMUP_PUBLIC_HOST = new RegExp(`^(${BEAMUP_SLUG}\\.baby-beamup\\.club)(?::443)?$`, 'i');
+const BEAMUP_INTERNAL_HOST = new RegExp(`^(${BEAMUP_SLUG})(?::[0-9]+)?$`, 'i');
 
 function getPublicBaseUrl(req, config) {
   if (config?.publicUrl) return config.publicUrl;
-  const protoHeader = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-  const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  const firstHeader = (header) => String(header || '').split(',')[0].trim();
+  const protoHeader = firstHeader(req.headers['x-forwarded-proto']);
+  const forwardedHost = firstHeader(req.headers['x-forwarded-host']);
+  const rawHost = firstHeader(req.headers.host);
+  const hostHeader = forwardedHost || rawHost;
+  // Beamup's swarm Nginx may forward its single-label upstream name as Host
+  // instead of the public hostname. It still maps to <slug>.baby-beamup.club.
+  const forwardedInternal = forwardedHost.match(BEAMUP_INTERNAL_HOST);
+  const publicMatch = forwardedHost.match(BEAMUP_PUBLIC_HOST) || ((!forwardedHost || forwardedInternal) && rawHost.match(BEAMUP_PUBLIC_HOST));
+  if (publicMatch) return `https://${publicMatch[1].toLowerCase()}`;
+  const internalMatch = forwardedInternal || (!forwardedHost && rawHost.match(BEAMUP_INTERNAL_HOST));
+  if (internalMatch) return `https://${internalMatch[1].toLowerCase()}.baby-beamup.club`;
   const proto = protoHeader || req.protocol || 'http';
   return hostHeader ? `${proto}://${hostHeader}` : `http://127.0.0.1:${config?.port || 7000}`;
 }

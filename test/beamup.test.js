@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { getBaseConfig } from '../src/config.js';
 import { createApp } from '../src/server.js';
-import { checkBeamup, normalizeBeamupOrigin } from '../scripts/check-beamup.js';
+import { checkBeamup, normalizeBeamupOrigin, runBeamupCheck } from '../scripts/check-beamup.js';
 
 const origin = 'https://a1b2c3d4e5f6-fanpelis-stremio-docker.baby-beamup.club';
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -13,6 +13,26 @@ const manifest = {
   background: `${origin}/assets/hero.jpg?v=${VERSION}`,
 };
 const health = { ok: true, addon: 'Fanpelis', version: VERSION, streamOnly: true };
+
+function successfulFetch(url) {
+  const path = new URL(url).pathname;
+  if (path === '/health') return Response.json(health);
+  if (path === '/manifest.json') return Response.json(manifest);
+  if (path === '/configure') return new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } });
+  if (path.startsWith('/assets/')) {
+    return new Response(null, { headers: {
+      'Content-Type': path.endsWith('.png') ? 'image/png' : 'image/jpeg',
+      'Access-Control-Allow-Origin': '*', 'Content-Length': '100',
+    } });
+  }
+  return Response.json({ error: 'Not found' }, { status: 404 });
+}
+
+function capturedLogger() {
+  const log = [];
+  const error = [];
+  return { log, error, logger: { log: (message) => log.push(message), error: (message) => error.push(message) } };
+}
 
 test('Beamup accepts only a public HTTPS deployment origin, not install links or credentials', () => {
   assert.equal(normalizeBeamupOrigin(`${origin}/`), origin);
@@ -93,18 +113,141 @@ test('Beamup check rejects undisclosed live catalog/meta routes', async () => {
     const fetchImpl = async (url, options) => {
       const path = new URL(url).pathname;
       calls.push(`${options.method} ${path}`);
-      if (path === '/health') return Response.json(health);
-      if (path === '/manifest.json') return Response.json(manifest);
-      if (path === '/configure') return new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } });
-      if (path.startsWith('/assets/')) {
-        return new Response(null, { headers: {
-          'Content-Type': path.endsWith('.png') ? 'image/png' : 'image/jpeg',
-          'Access-Control-Allow-Origin': '*', 'Content-Length': '100',
-        } });
-      }
-      return Response.json({ error: 'Not found' }, { status: path === exposed ? 200 : 404 });
+      return path === exposed ? Response.json({ exposed: true }) : successfulFetch(url);
     };
     await assert.rejects(checkBeamup(origin, { fetchImpl }), /se esperaba HTTP 404, llegó 200/);
     assert.equal(calls.at(-1), `GET ${exposed}`);
   }
+});
+
+test('Beamup reports HTTP redirects instead of calling them a network failure and never follows them', async () => {
+  for (const [location, detail] of [
+    ['/health/', 'al mismo origen'],
+    ['https://elsewhere.example/health?secret=fixture', 'a otro origen'],
+    [undefined, 'sin Location'],
+  ]) {
+    const calls = [];
+    const fetchImpl = async (url, options) => {
+      calls.push([url, options.redirect]);
+      return new Response(null, { status: 302, headers: location ? { Location: location } : {} });
+    };
+    await assert.rejects(checkBeamup(origin, { fetchImpl }), (error) => {
+      assert.match(error.message, new RegExp(`/health: HTTP 302.*${detail}.*no seguida`));
+      assert.doesNotMatch(error.message, /sin respuesta HTTP|secret|elsewhere/);
+      assert.equal(error.status, 302);
+      return true;
+    });
+    assert.deepEqual(calls, [[`${origin}/health`, 'manual']]);
+  }
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    const path = new URL(url).pathname;
+    calls.push([path, options.redirect]);
+    return path === '/catalog/movie/mh-netflix.json'
+      ? new Response(null, { status: 307, headers: { Location: '/elsewhere' } }) : successfulFetch(url);
+  };
+  await assert.rejects(checkBeamup(origin, { fetchImpl }), /se esperaba HTTP 404, llegó 307/);
+  assert.equal(calls.at(-1)[0], '/catalog/movie/mh-netflix.json');
+  assert.ok(calls.every(([, redirect]) => redirect === 'manual'));
+});
+
+test('Beamup preserves DNS, TLS and timeout causes instead of hiding them behind fetch failed', async () => {
+  const failures = [
+    [new TypeError('fetch failed', { cause: Object.assign(new Error('lookup failed'), { code: 'ENOTFOUND' }) }), /sin respuesta HTTP \(DNS; ENOTFOUND\)/],
+    [new TypeError('fetch failed', { cause: Object.assign(new Error('cert failed'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }) }), /TLS\/certificado; ERR_TLS_CERT_ALTNAME_INVALID/],
+    [new TypeError('fetch failed', { cause: new AggregateError([
+      Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }),
+      Object.assign(new Error('unreachable'), { code: 'EHOSTUNREACH' }),
+    ]) }), /conexión rechazada.*ECONNREFUSED, EHOSTUNREACH/],
+    [new DOMException('The operation was aborted due to timeout', 'TimeoutError'), /timeout \(12000 ms\); TimeoutError/],
+  ];
+  for (const [failure, expected] of failures) {
+    await assert.rejects(checkBeamup(origin, { fetchImpl: async () => { throw failure; } }), (error) => {
+      assert.match(error.message, expected);
+      assert.equal(error.networkStage, 'connection');
+      assert.equal(error.cause, failure);
+      return true;
+    });
+  }
+});
+
+test('Beamup distinguishes an incomplete HTTP body from invalid JSON', async () => {
+  const failure = new TypeError('fetch failed', { cause: Object.assign(new Error('body timeout'), { code: 'UND_ERR_BODY_TIMEOUT' }) });
+  const body = new ReadableStream({ start(controller) { controller.error(failure); } });
+  const fetchImpl = async () => new Response(body, { headers: { 'Content-Type': 'application/json' } });
+  await assert.rejects(checkBeamup(origin, { fetchImpl }), (error) => {
+    assert.match(error.message, /respuesta HTTP incompleta.*UND_ERR_BODY_TIMEOUT/);
+    assert.equal(error.networkStage, 'body');
+    return true;
+  });
+  await assert.rejects(checkBeamup(origin, { fetchImpl: async () => new Response('broken', { headers: { 'Content-Type': 'application/json' } }) }), /JSON ausente o inválido/);
+});
+
+test('Beamup retries a transient deployment failure and stops after a complete success', async () => {
+  const { logger, log, error } = capturedLogger();
+  const sleeps = [];
+  const calls = [];
+  let healthAttempts = 0;
+  const result = await runBeamupCheck(origin, {
+    attempts: 3, logger, sleep: async (ms) => { sleeps.push(ms); },
+    lookupImpl: async () => { throw new Error('DNS must not run for an HTTP response'); },
+    fetchImpl: async (url, options) => {
+      const path = new URL(url).pathname;
+      calls.push(path);
+      if (path === '/health' && ++healthAttempts < 3) return new Response(null, { status: 503 });
+      return successfulFetch(url);
+    },
+  });
+  assert.equal(result.manifestUrl, `${origin}/manifest.json`);
+  assert.deepEqual(sleeps, [5000, 10000]);
+  assert.equal(healthAttempts, 3);
+  assert.equal(calls.filter((path) => path === '/manifest.json').length, 1);
+  assert.ok(log[0].includes(origin));
+  assert.match(log[0], /hasta 3 intentos/);
+  assert.deepEqual(error, ['Intento 1/3: /health: HTTP 503', 'Intento 2/3: /health: HTTP 503']);
+});
+
+test('Beamup default readiness budget uses 18 attempts and caps delays at 20 seconds', async () => {
+  const { logger, error } = capturedLogger();
+  const sleeps = [];
+  let calls = 0;
+  await assert.rejects(runBeamupCheck(origin, {
+    logger, sleep: async (ms) => { sleeps.push(ms); },
+    fetchImpl: async () => { calls++; return new Response(null, { status: 502 }); },
+    lookupImpl: async () => { throw new Error('DNS must not run for an HTTP response'); },
+  }), /HTTP 502/);
+  assert.equal(calls, 18);
+  assert.deepEqual(sleeps.slice(0, 4), [5000, 10000, 15000, 20000]);
+  assert.equal(sleeps.length, 17);
+  assert.ok(sleeps.every((ms) => ms <= 20000));
+  assert.ok(error.at(-1).includes('El proxy respondió'));
+});
+
+test('Beamup diagnoses DNS on first and final connection failures and never retries invalid origins', async () => {
+  const { logger, error } = capturedLogger();
+  const sleeps = [];
+  const dnsCalls = [];
+  const failure = new TypeError('fetch failed', { cause: Object.assign(new Error('lookup'), { code: 'ENOTFOUND' }) });
+  await assert.rejects(runBeamupCheck(origin, {
+    attempts: 2, logger, sleep: async (ms) => { sleeps.push(ms); },
+    fetchImpl: async () => { throw failure; },
+    lookupImpl: async (hostname, options) => {
+      dnsCalls.push([hostname, options]);
+      if (dnsCalls.length === 1) return [{ address: '192.0.2.1', family: 4 }];
+      throw Object.assign(new Error('lookup'), { code: 'ENOTFOUND' });
+    },
+  }), /sin respuesta HTTP \(DNS; ENOTFOUND\)/);
+  assert.deepEqual(sleeps, [5000]);
+  assert.deepEqual(dnsCalls, [[new URL(origin).hostname, { all: true }], [new URL(origin).hostname, { all: true }]]);
+  assert.ok(error.some((message) => message.includes('resuelve (IPv4)')));
+  assert.ok(error.some((message) => message.includes('no se pudo resolver (ENOTFOUND)')));
+  assert.ok(error.some((message) => message.includes('Diagnóstico: Comprueba que Beamup haya creado el registro DNS')));
+
+  const invalid = capturedLogger();
+  await assert.rejects(runBeamupCheck('https://example.com', {
+    attempts: 2, logger: invalid.logger, fetchImpl: () => { throw new Error('must not fetch'); },
+    lookupImpl: () => { throw new Error('must not resolve'); }, sleep: () => { throw new Error('must not sleep'); },
+  }), /origen HTTPS de Beamup/);
+  assert.deepEqual(invalid.log, []);
+  assert.deepEqual(invalid.error, []);
 });
