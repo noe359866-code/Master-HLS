@@ -197,13 +197,16 @@ test('Beamup Action is manual, uses a PAT only to register/revoke and never stor
   assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/);
   assert.equal([...workflow.matchAll(/secrets\.BEAMUP_GH_TOKEN/g)].length, 2);
   assert.doesNotMatch(workflow, /BEAMUP_SSH_PRIVATE_KEY|ssh_private_key:|private_key=/);
+  assert.match(workflow, /gh api "repos\/\$GITHUB_REPOSITORY\/commits\/main" --jq \.sha/);
+  assert.match(workflow, /Re-run jobs reutiliza el SHA anterior/);
   assert.match(workflow, /node scripts\/beamup-ephemeral-key\.js register/);
   assert.match(workflow, /id: verify[\s\S]*node scripts\/check-beamup\.js/);
   assert.match(workflow, /if: failure\(\) && steps\.deploy\.outcome == 'success' && steps\.verify\.outcome == 'failure'/);
   assert.match(workflow, /ssh -T -i[\s\S]*dokku@a\.baby-beamup\.club logs "\$BEAMUP_APP"[\s\S]*tail -n 80/);
   assert.match(workflow, /if: always\(\)[\s\S]*node scripts\/beamup-ephemeral-key\.js revoke/);
   assert.match(workflow, /if: success\(\)[\s\S]*GITHUB_STEP_SUMMARY/);
-  assert.match(workflow, /git push --force beamup HEAD:master/);
+  assert.match(workflow, /bash scripts\/beamup-push\.sh/);
+  assert.match(workflow, /Commit de GitHub: \$GITHUB_SHA/);
 });
 
 test('the private key path must be outside the checkout', () => {
