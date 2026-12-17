@@ -66,9 +66,12 @@ export function getBaseConfig(env = process.env) {
     // MEDIA_HOST_ALLOWLIST. Disabled by default so rotating CDNs used by
     // SpinFlix, Cuevana3, Pelis182 and embed extractors work.
     strictMediaHostAllowlist: envBool(env.STRICT_MEDIA_HOST_ALLOWLIST, false),
-    // Only Movy is enabled by deployment settings; old ENABLE_* flags are
-    // intentionally ignored so removed sources cannot be reactivated by .env.
+    // Movy and 7Movies are enabled by default. FlyStream needs a browser
+    // challenge session whose short-lived cookie is included in the stream row,
+    // so it remains explicitly opt-in for private/self-hosted deployments.
     enableMovy: envBool(env.ENABLE_MOVY, true),
+    enableSevenMovies: envBool(env.ENABLE_7MOVIES, true),
+    enableFlyStream: envBool(env.ENABLE_FLYSTREAM, false),
     enablePelis182: false,
     enableSpinFlix: false,
     enableCuevana3: false,
@@ -86,6 +89,10 @@ export function getBaseConfig(env = process.env) {
     enableAnimeFLV: false,
     enableAnimeAV1: false,
     movyBaseUrl: normalizeOrigin(env.MOVY_BASE_URL, 'https://www.movy.sx'),
+    sevenMoviesBaseUrl: normalizeOrigin(env.SEVENMOVIES_BASE_URL, 'https://7movies.ac'),
+    sevenMoviesEncryptUrl: String(env.SEVENMOVIES_ENCRYPT_URL || 'https://enc-dec.app/api/enc-vidlink').trim(),
+    sevenMoviesVidlinkApi: String(env.SEVENMOVIES_VIDLINK_API || 'https://vidlink.pro/api/b').trim(),
+    flystreamBaseUrl: normalizeOrigin(env.FLYSTREAM_BASE_URL, 'https://flystream.net'),
     pelis182BaseUrl: normalizeOrigin(env.PELIS182_BASE_URL, 'https://pelis182.net'),
     spinflixApiUrl: normalizeOrigin(env.SPINFLIX_API_URL, 'https://lamoviebot.tvymas.workers.dev'),
     cuevana3BaseUrl: normalizeOrigin(env.CUEVANA3_BASE_URL, 'https://cuevanas3.pro'),

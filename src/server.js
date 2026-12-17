@@ -65,7 +65,11 @@ function getPublicBaseUrl(req, config) {
 }
 
 export function buildManifest(config, baseUrl = '') {
-  const activeProviders = config.enableMovy ? ['Movy'] : [];
+  const activeProviders = [
+    config.enableMovy && 'Movy',
+    config.enableSevenMovies && '7Movies',
+    config.enableFlyStream && 'FlyStream',
+  ].filter(Boolean);
 
   // Nuvio and Cinemeta only help resolve IMDb/TMDB IDs to titles internally.
   // Stremio must never see a catalog or meta resource from this addon.
@@ -343,7 +347,11 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       internalMetadataSources: baseConfig.tmdbApiKey ? ['tmdb', 'nuvio', 'cinemeta'] : ['nuvio', 'cinemeta'],
       streamOnly: true,
       directStreamsOnly: true,
-      providers: { movy: baseConfig.enableMovy },
+      providers: {
+        movy: baseConfig.enableMovy,
+        sevenMovies: baseConfig.enableSevenMovies,
+        flyStream: baseConfig.enableFlyStream,
+      },
       limits: {
         maxStreams: baseConfig.maxStreams,
         maxStreamsPerProvider: baseConfig.maxStreamsPerProvider,

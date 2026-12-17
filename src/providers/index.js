@@ -14,6 +14,8 @@ import {
   verifyCandidatesParallel,
 } from '../utils/stream.js';
 import { resolveMovyStreams } from './movy.js';
+import { resolveSevenMoviesStreams } from './sevenmovies.js';
+import { resolveFlystreamStreams } from './flystream.js';
 import { resolveAnimeAV1Streams } from './animeav1.js';
 import { resolveAnimeFLVStreams } from './animeflv.js';
 import { resolveCuevana3Streams } from './cuevana3.js';
@@ -223,6 +225,8 @@ export function clearStreamCache() {
 
 const PROVIDER_RESOLVERS = [
   ['Movy', 'enableMovy', resolveMovyStreams],
+  ['7Movies', 'enableSevenMovies', resolveSevenMoviesStreams],
+  ['FlyStream', 'enableFlyStream', resolveFlystreamStreams],
   ['Pelis182', 'enablePelis182', resolvePelis182Streams],
   ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams],
   ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],
@@ -278,7 +282,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
   // the same process. Keep those results isolated without storing credentials
   // or signed provider URLs as plaintext cache keys.
   const sources = Object.entries(config)
-    .filter(([name]) => /(?:BaseUrl|ApiUrl)$/.test(name) || name === 'youplexScraperSecret')
+    .filter(([name]) => /(?:BaseUrl|ApiUrl|Api|EncryptUrl)$/.test(name) || name === 'youplexScraperSecret')
     .sort(([a], [b]) => a.localeCompare(b));
   const cacheKey = JSON.stringify({
     raw: target.rawId,
@@ -482,8 +486,10 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
       if (finalCandidates.length > 0) {
         // With verification switched off there is no safe recheck on a cache
         // hit. Limit unverified signed links to a brief window as well.
-        const ttl = meta.metadataIncomplete || !verifyRequired
-          ? Math.min(maxTtl, PARTIAL_METADATA_TTL_MS) : maxTtl;
+        const ttl = finalCandidates.some((candidate) => candidate.provider === 'FlyStream')
+          ? Math.min(maxTtl, 30_000)
+          : meta.metadataIncomplete || !verifyRequired
+            ? Math.min(maxTtl, PARTIAL_METADATA_TTL_MS) : maxTtl;
         streamCache.set(cacheKey, cached, ttl);
       } else if (!meta.metadataIncomplete && Array.isArray(meta.titles) && meta.titles.length > 0) {
         streamCache.set(cacheKey, cached, Math.min(maxTtl, PARTIAL_METADATA_TTL_MS));

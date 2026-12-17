@@ -3,6 +3,8 @@ import { pathToFileURL } from 'node:url';
 import * as cheerio from 'cheerio';
 import { getBaseConfig } from '../src/config.js';
 import { resolveMovyStreams } from '../src/providers/movy.js';
+import { resolveSevenMoviesStreams } from '../src/providers/sevenmovies.js';
+import { resolveFlystreamStreams } from '../src/providers/flystream.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
 
@@ -19,6 +21,8 @@ const seriesSamples = [
 // A search page or iframe is not sufficient: probe() verifies the final HLS.
 const PROVIDERS = [
   ['Movy', 'enableMovy', resolveMovyStreams, [...movieSamples, ...seriesSamples]],
+  ['7Movies', 'enableSevenMovies', resolveSevenMoviesStreams, [...movieSamples, ...seriesSamples]],
+  ['FlyStream', 'enableFlyStream', resolveFlystreamStreams, [...movieSamples, ...seriesSamples]],
 ];
 
 export function selectSmokeProviders({ general = false, config = getBaseConfig({}) } = {}) {
@@ -206,6 +210,15 @@ async function main() {
       annotate('warning', line);
     } else {
       annotate('error', line);
+      process.exitCode = 1;
+    }
+  }
+  const requiredProvider = process.argv.find((arg) => arg.startsWith('--require-provider='))
+    ?.slice('--require-provider='.length);
+  if (requiredProvider) {
+    const matching = runs.find((run) => run[0]?.provider.toLowerCase() === requiredProvider.toLowerCase());
+    if (!matching?.some(({ verified }) => verified > 0)) {
+      annotate('error', `El proveedor obligatorio ${requiredProvider} no entregó ningún stream verificado en las muestras.`);
       process.exitCode = 1;
     }
   }

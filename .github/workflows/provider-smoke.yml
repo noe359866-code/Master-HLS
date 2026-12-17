@@ -1,4 +1,4 @@
-name: Movy en vivo
+name: Nuevos proveedores en vivo
 
 on:
   push:
@@ -14,6 +14,10 @@ on:
       - 'src/config.js'
       - 'src/providers/index.js'
       - 'src/providers/movy.js'
+      - 'src/providers/sevenmovies.js'
+      - 'src/providers/flystream.js'
+      - 'src/clientapps.js'
+      - 'src/utils/context.js'
       - 'src/server.js'
       - 'src/tmdb.js'
       - 'src/utils/allowlist.js'
@@ -26,7 +30,7 @@ permissions:
 
 jobs:
   smoke:
-    name: Movy directo en Chromium
+    name: Movy, 7Movies y FlyStream en vivo
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -38,10 +42,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Verificar Movy en muestras conocidas
-        run: |
-          export MOVY_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
-          node scripts/smoke-providers.js --general
+      - name: Probar proveedores nuevos contra fuentes reales
+        env:
+          ENABLE_FLYSTREAM: '1'
+          FLYSTREAM_CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
+          MOVY_CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
+        run: node scripts/smoke-providers.js --general --require-provider=7Movies
       - name: Verificar resolución completa del addon
         if: success() || failure()
         run: |

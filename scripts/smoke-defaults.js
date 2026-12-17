@@ -3,6 +3,8 @@ import { pathToFileURL } from 'node:url';
 import { getBaseConfig, parseStremioId } from '../src/config.js';
 import { resolveAllStreams } from '../src/providers/index.js';
 import { resolveMovyStreams } from '../src/providers/movy.js';
+import { resolveSevenMoviesStreams } from '../src/providers/sevenmovies.js';
+import { resolveFlystreamStreams } from '../src/providers/flystream.js';
 import { compact, probe } from './smoke-providers.js';
 
 // Known titles, no deployment secrets or TMDB key. This tests extraction plus
@@ -16,6 +18,8 @@ const anime = { type: 'series', title: 'Dan Da Dan', titles: ['Dandadan'], year:
 
 const providers = [
   ['Movy', 'enableMovy', resolveMovyStreams, [movie, series]],
+  ['7Movies', 'enableSevenMovies', resolveSevenMoviesStreams, [movie, series]],
+  ['FlyStream', 'enableFlyStream', resolveFlystreamStreams, [movie, series]],
 ];
 
 function annotate(level, message) {

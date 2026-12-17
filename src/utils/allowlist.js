@@ -34,6 +34,24 @@ export const MEDIA_HOST_RULES = [
       { host: 'mildtrail.top', roles: ['video'], subdomains: true },
     ],
   },
+  /* ----------------------------- 7Movies / VidLink ----------------------- */
+  {
+    id: 'sevenmovies',
+    hosts: [
+      { host: '7movies.ac', roles: ['catalog', 'player', 'api'], subdomains: true },
+      { host: 'vidlink.pro', roles: ['player', 'api'], subdomains: true },
+      { host: 'enc-dec.app', roles: ['api'], subdomains: true },
+      { host: 'hakunaymatata.com', roles: ['video'], subdomains: true },
+    ],
+  },
+  /* ------------------------------- FlyStream ----------------------------- */
+  {
+    id: 'flystream',
+    hosts: [
+      { host: 'flystream.net', roles: ['catalog', 'player', 'api', 'video'], subdomains: true },
+    ],
+  },
+
   /* ------------------------------- VideoAPI ------------------------------ */
   {
     id: 'videoapi',

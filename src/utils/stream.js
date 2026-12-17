@@ -808,6 +808,8 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
         'User-Agent': userAgent,
         ...(referer ? { Referer: referer } : {}),
         ...(origin ? { Origin: origin } : {}),
+        ...(candidate.provider === 'FlyStream' && candidate.headers?.Cookie
+          ? { Cookie: candidate.headers.Cookie } : {}),
       },
     };
   }
