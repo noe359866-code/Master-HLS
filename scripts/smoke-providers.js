@@ -57,6 +57,24 @@ export function selectSmokeProviders({ general = false, config = getBaseConfig({
   return general ? PROVIDERS : PROVIDERS.filter(([, flag]) => config[flag]);
 }
 
+function expectedTypesFor(provider) {
+  return ({
+    CineCalidad: ['movie'],
+    DramaFun: ['series'],
+    AnimeFLV: ['series'],
+    AnimeAV1: ['series'],
+  })[provider] || ['movie', 'series'];
+}
+
+/** Distinguish an entirely empty sample from a provider that works for one type. */
+export function coverageStatus(run) {
+  const provider = run[0]?.provider;
+  const expected = expectedTypesFor(provider);
+  const covered = expected.filter((type) => run.some((item) => item.media.type === type && item.hls > 0));
+  if (covered.length === expected.length) return 'HLS verificado';
+  return covered.length ? 'cobertura parcial' : 'sin HLS verificado';
+}
+
 function transportError(response) {
   const message = response.error || '';
   if (/timeout|abort/i.test(message)) return 'timeout';
@@ -210,20 +228,14 @@ async function main() {
       summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} | ${hls} | ${evidence.replaceAll('|', '\\|')} |`);
     }
     const detail = `${provider}: ${details.join(' | ')}`;
-    if (general) generalDetails.push({ provider, detail, hasHls: run.some(({ hls }) => hls > 0) });
-    else annotate(run.some(({ hls }) => hls > 0) ? 'notice' : 'warning', detail);
+    const coverage = coverageStatus(run);
+    if (general) generalDetails.push({ provider, detail, coverage });
+    else annotate(coverage === 'HLS verificado' ? 'notice' : 'warning', `${coverage}: ${detail}`);
   }
-  // Require a media verification for each content type supported by the provider.
-  const failed = runs.filter((run) => {
-    const expectedTypes = ({
-      CineCalidad: ['movie'],
-      AnimeFLV: ['series'],
-      AnimeAV1: ['series'],
-    })[run[0].provider] || ['movie', 'series'];
-    return !expectedTypes.every((type) => run.some((item) => item.media.type === type && item.hls > 0));
-  });
+  // Fully qualify only when each content type sampled for that provider works.
+  const failed = runs.filter((run) => coverageStatus(run) !== 'HLS verificado');
   if (failed.length) {
-    const line = `Sin HLS verificado en la cobertura de muestra: ${failed.map((run) => run[0].provider).join(', ')}.`;
+    const line = `Cobertura completa aún no verificada (parcial o sin HLS): ${failed.map((run) => `${run[0].provider}=${coverageStatus(run)}`).join(', ')}.`;
     summary.push('', line);
     if (general) {
       // Optional providers are intentionally not production-enabled until they
@@ -235,13 +247,12 @@ async function main() {
     }
   }
   if (general) {
-    const failedNames = new Set(failed.map((run) => run[0].provider));
     for (let index = 0; index < generalDetails.length; index += 3) {
       const batch = generalDetails.slice(index, index + 3);
-      const body = batch.map(({ provider, detail }) =>
-        `${provider} [${failedNames.has(provider) ? 'sin cobertura HLS' : 'HLS verificado'}]: ${detail}`,
+      const body = batch.map(({ provider, detail, coverage }) =>
+        `${provider} [${coverage}]: ${detail}`,
       ).join(' || ');
-      annotate(batch.some(({ provider }) => failedNames.has(provider)) ? 'warning' : 'notice',
+      annotate(batch.some(({ coverage }) => coverage !== 'HLS verificado') ? 'warning' : 'notice',
         `Diagnóstico general ${index + 1}-${index + batch.length}/${generalDetails.length}: ${body}`);
     }
     summary.push('', 'Este diagnóstico no habilita proveedores automáticamente. Solo se conserva como activo el resolver que supere la verificación de medios.');
