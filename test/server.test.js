@@ -151,7 +151,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.ok(health.limits);
   assert.equal(health.limits.maxStreams, 15);
   assert.equal(health.limits.maxStreamsPerProvider, 5);
-  assert.equal(health.limits.perProviderTimeoutMs, 7000);
+  assert.equal(health.limits.perProviderTimeoutMs, 10_000);
   assert.ok(health.metrics);
   assert.ok(health.http);
   assert.equal(typeof health.http.requests, 'number');
@@ -180,7 +180,7 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
   for (const flag of retiredFlags) assert.equal(defaults[flag], false, `${flag} must remain retired`);
   assert.equal(defaults.maxStreams, 15, 'the addon caps the total result list');
   assert.equal(defaults.maxStreamsPerProvider, 5, 'each provider is capped independently');
-  assert.equal(defaults.perProviderTimeoutMs, 7000, 'each provider has its own timeout cap');
+  assert.equal(defaults.perProviderTimeoutMs, 10_000, 'each provider has its own timeout cap');
   assert.equal(getBaseConfig({ PER_PROVIDER_TIMEOUT_MS: '4200' }).perProviderTimeoutMs, 4200);
   assert.equal(getBaseConfig({ ENABLE_YOUPLEX: '0' }).enableYouplex, false);
   assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);

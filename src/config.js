@@ -49,7 +49,7 @@ export function getBaseConfig(env = process.env) {
     maxActiveResolutions: envInt(env.MAX_ACTIVE_RESOLUTIONS, 8, 1),
     trustProxyHops: envInt(env.TRUST_PROXY_HOPS, 0, 0),
     providerTimeoutMs: envInt(env.PROVIDER_TIMEOUT_MS, 18_000, 2000),
-    perProviderTimeoutMs: envInt(env.PER_PROVIDER_TIMEOUT_MS, 7000, 1000),
+    perProviderTimeoutMs: envInt(env.PER_PROVIDER_TIMEOUT_MS, 10_000, 1000),
     streamCacheTtlMs: envInt(env.STREAM_CACHE_TTL_MS, 30 * 60 * 1000, 1000),
     // Final stream list caps (Stremio UX: avoid 40 near-duplicate entries).
     maxStreams: envInt(env.MAX_STREAMS, 15, 1),

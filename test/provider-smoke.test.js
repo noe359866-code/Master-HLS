@@ -15,14 +15,14 @@ test('live diagnostics include only the single replacement source', () => {
   assert.deepEqual(selectSmokeProviders().map(([name]) => name), ['Movy']);
 });
 
-test('coverage labels distinguish full, partial and empty sample results', () => {
-  const movieAndSeries = (movieHls, seriesHls) => [
-    { provider: 'Pelis182', media: { type: 'movie' }, hls: movieHls },
-    { provider: 'Pelis182', media: { type: 'series' }, hls: seriesHls },
+test('coverage labels count verified HLS and MP4 for movies and series', () => {
+  const movieAndSeries = (movie, series) => [
+    { provider: 'Movy', media: { type: 'movie' }, ...movie },
+    { provider: 'Movy', media: { type: 'series' }, ...series },
   ];
-  assert.equal(coverageStatus(movieAndSeries(1, 0)), 'cobertura parcial');
-  assert.equal(coverageStatus(movieAndSeries(0, 0)), 'sin HLS verificado');
-  assert.equal(coverageStatus(movieAndSeries(1, 1)), 'HLS verificado');
+  assert.equal(coverageStatus(movieAndSeries({ hls: 1 }, { verified: 0 })), 'cobertura parcial');
+  assert.equal(coverageStatus(movieAndSeries({ verified: 0 }, { verified: 0 })), 'sin streams verificados');
+  assert.equal(coverageStatus(movieAndSeries({ verified: 1 }, { verified: 1 })), 'streams verificados');
 });
 
 test('a structural HTTP diagnosis does not treat a challenge page as a successful search', () => {

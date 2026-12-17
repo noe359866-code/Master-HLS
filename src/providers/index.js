@@ -131,7 +131,7 @@ function runProvider(name, resolver, meta, config) {
   const parent = getRequestContext();
   const ms = Math.max(1, Math.min(
     config.providerTimeoutMs || 18_000,
-    config.perProviderTimeoutMs || 7000,
+    config.perProviderTimeoutMs || 10_000,
     remainingBudgetMs(),
   ));
   const startedAt = Date.now();

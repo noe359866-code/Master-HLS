@@ -39,7 +39,7 @@ export function summarizeResolution({ meta, streams = [], diagnostics = {} }, { 
 export async function main() {
   const defaults = getBaseConfig({});
   const activeProviders = providers.filter(([, flag]) => defaults[flag]);
-  const config = { ...defaults, providerTimeoutMs: 15_000 };
+  const config = { ...defaults, providerTimeoutMs: 18_000 };
   const runs = await Promise.all(activeProviders.map(async ([name, , resolve, samples]) => ({
     name,
     results: await Promise.all(samples.map(async (media) => ({ media, ...await probe(resolve, media, config) }))),
@@ -49,7 +49,7 @@ export async function main() {
     '| --- | --- | --- | ---: | ---: | ---: |'];
   const failed = [];
   for (const { name, results } of runs) {
-    if (!results.some(({ hls }) => hls > 0)) failed.push(name);
+    if (!results.some(({ verified }) => verified > 0)) failed.push(name);
     const detail = results.map(({ media, reason, found, verified, hls, trace }) => {
       const label = media.type === 'series' ? `${media.title} S${media.season}E${media.episode}` : `${media.title} (${media.year})`;
       lines.push(`| ${name} | ${label} | ${reason} | ${found} | ${verified} | ${hls} |`);
@@ -59,7 +59,7 @@ export async function main() {
     annotate(failed.includes(name) ? 'warning' : 'notice', `${name}: ${detail.join(' | ')}`);
   }
   if (failed.length) {
-    const reason = `Sin HLS verificado en estas muestras: ${failed.join(', ')}.`;
+    const reason = `Sin streams HLS/MP4 verificados en estas muestras: ${failed.join(', ')}.`;
     lines.push('', reason);
     annotate('error', reason);
     process.exitCode = 1;

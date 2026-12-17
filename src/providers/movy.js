@@ -90,7 +90,7 @@ export async function resolveMovyStreams(media, config = {}) {
   let context;
   let page;
   const streams = new Map();
-  const budget = Math.max(1000, Math.min(config.perProviderTimeoutMs || 7000, remainingBudgetMs() - 250));
+  const budget = Math.max(1000, Math.min(config.perProviderTimeoutMs || 10_000, remainingBudgetMs() - 250));
   const deadline = Date.now() + budget;
 
   try {
