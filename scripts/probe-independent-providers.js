@@ -59,8 +59,40 @@ try {
   for (const provider of providers) {
     for (const media of samples) {
       const candidates = new Map();
+      const apiCalls = new Map();
       const page = await context.newPage();
+      page.on('request', (request) => {
+        if (!['fetch', 'xhr'].includes(request.resourceType()) || apiCalls.size >= 12) return;
+        try {
+          const url = new URL(request.url());
+          const path = url.pathname.replace(/\/\d+(?=\/|$)/g, '/{id}');
+          const keys = [...url.searchParams.keys()].filter((key) => /^[a-z0-9_]{1,40}$/i.test(key)).sort().join(',') || '-';
+          apiCalls.set(request.url(), { path: `${request.method()} ${path} params=${keys}`, status: 0, type: '-', mediaRefs: 0 });
+        } catch { /* Ignore malformed or non-HTTP request URLs. */ }
+      });
       page.on('response', async (response) => {
+        try {
+          const request = response.request();
+          const call = apiCalls.get(request.url());
+          if (call) {
+            call.status = response.status();
+            const headers = await response.allHeaders();
+            call.type = String(headers['content-type'] || '').split(';')[0].slice(0, 40) || '-';
+            if (/json/i.test(call.type)) {
+              const data = await response.json().catch(() => null);
+              const countRefs = (value, depth = 0) => {
+                if (depth > 6 || value == null) return 0;
+                if (typeof value === 'string') return /^https?:\/\//i.test(value) && /m3u8|mp4|stream|source/i.test(value) ? 1 : 0;
+                if (Array.isArray(value)) return value.reduce((sum, item) => sum + countRefs(item, depth + 1), 0);
+                if (typeof value === 'object') return Object.values(value).reduce((sum, item) => sum + countRefs(item, depth + 1), 0);
+                return 0;
+              };
+              call.mediaRefs = countRefs(data);
+              call.keys = data && typeof data === 'object' && !Array.isArray(data) ? Object.keys(data).slice(0, 8).join(',') || '-' : '-';
+            }
+          }
+        } catch { /* Keep the request entry without parsed body details. */ }
+
         try {
           const url = new URL(response.url());
           const headers = await response.allHeaders();
@@ -92,6 +124,7 @@ try {
         pageStatus: response?.status() || 0,
         title: title || '-',
         candidates: [...candidates.values()],
+        apiCalls: [...apiCalls.values()],
       });
       await page.close();
     }
@@ -104,5 +137,6 @@ for (const result of results) {
   const verified = result.candidates.filter((candidate) => candidate.verified);
   const formats = [...new Set(result.candidates.map((candidate) => candidate.format))].join(',') || '-';
   const hosts = [...new Set(result.candidates.map((candidate) => candidate.host))].join(',') || '-';
-  annotate(`${result.provider} | ${result.sample} | page=${result.pageStatus} | candidates=${result.candidates.length} | verified=${verified.length} (${verified.map((candidate) => candidate.format).join(',') || '-'}) | hosts=${hosts} | title=${result.title}`);
+  const api = result.apiCalls.map((call) => `${call.status} ${call.path} type=${call.type} mediaRefs=${call.mediaRefs}${call.keys ? ` keys=${call.keys}` : ''}`).join(' ~ ') || '-';
+  annotate(`${result.provider} | ${result.sample} | page=${result.pageStatus} | candidates=${result.candidates.length} | verified=${verified.length} (${verified.map((candidate) => candidate.format).join(',') || '-'}) | hosts=${hosts} | api=${api} | title=${result.title}`);
 }
