@@ -71,14 +71,13 @@ test('LaMovie is registered and ignores related titles when extracting its playe
   assert.deepEqual(requests, ['/wp-api/v1/search', '/', '/pelicula/horizonte/', '/player/lm']);
 });
 
-test('new sources can be disabled independently and require real search metadata', async (t) => {
-  const config = getBaseConfig({ ENABLE_CINECALIDAD: '0', ENABLE_LAMOVIE: '0', ENABLE_PELISJUANITA: '1', PELISJUANITA_BASE_URL: 'https://fixture.test/' });
+test('retired sources cannot be re-enabled from deployment environment variables', async (t) => {
+  const config = getBaseConfig({ ENABLE_CINECALIDAD: '1', ENABLE_LAMOVIE: '1', ENABLE_PELISJUANITA: '1', PELISJUANITA_BASE_URL: 'https://fixture.test/' });
   assert.equal(config.enableCineCalidad, false);
   assert.equal(config.enableLaMovie, false);
-  assert.equal(config.enablePelisJuanita, true);
-  // Providers without live-verified HLS remain individually re-enableable.
+  assert.equal(config.enablePelisJuanita, false);
   assert.equal(getBaseConfig({}).enablePelisJuanita, false);
-  assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '1' }).enablePelisJuanita, true);
+  assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '1' }).enablePelisJuanita, false);
   assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '0' }).enablePelisJuanita, false);
   assert.equal(config.pelisjuanitaBaseUrl, 'https://fixture.test');
   const fetchMock = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected request'); });

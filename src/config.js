@@ -66,31 +66,26 @@ export function getBaseConfig(env = process.env) {
     // MEDIA_HOST_ALLOWLIST. Disabled by default so rotating CDNs used by
     // SpinFlix, Cuevana3, Pelis182 and embed extractors work.
     strictMediaHostAllowlist: envBool(env.STRICT_MEDIA_HOST_ALLOWLIST, false),
-    enablePelis182: envBool(env.ENABLE_PELIS182, true),
-    // Disabled by default after the latest live probe yielded no verified stream.
-    // Keep their adapters available for targeted requalification via ENABLE_*.
-    enableSpinFlix: envBool(env.ENABLE_SPINFLIX, false),
-    enableCuevana3: envBool(env.ENABLE_CUEVANA3, false),
-    enableFanPelis: envBool(env.ENABLE_FANPELIS, false),
-    // FlixLatam had no verified HLS in the latest live probe; keep opt-in.
-    enableFlixLatam: envBool(env.ENABLE_FLIXLATAM, false),
-    // Resolvers without a verified stream in the latest live run stay opt-in.
-    // Their code remains available for requalification with ENABLE_<PROVIDER>=1.
-    enableYouplex: envBool(env.ENABLE_YOUPLEX, false),
-    enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, false),
-    enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, false),
-    enableLaMovie: envBool(env.ENABLE_LAMOVIE, false),
-    enableVideoApp: envBool(env.ENABLE_VIDEOAPP, false),
-    // VideoAPI (videoapi.la) serves a public TMDB-keyed player (`/e/movie/{tmdb}`,
-    // `/e/tv/{tmdb}/{temporada}/{episodio}`). It is the same player contract as
-    // VideoApp (it even hands out `videoapp.zip` embeds): it only resolves the
-    // stream for a TMDB id, nothing else.
-    enableVideoAPI: envBool(env.ENABLE_VIDEOAPI, false),
-    enableVidRift: envBool(env.ENABLE_VIDRIFT, false),
-    enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, false),
-    enableDramaFun: envBool(env.ENABLE_DRAMAFUN, false),
-    enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, false),
-    enableAnimeAV1: envBool(env.ENABLE_ANIMEAV1, true),
+    // Only Movy is enabled by deployment settings; old ENABLE_* flags are
+    // intentionally ignored so removed sources cannot be reactivated by .env.
+    enableMovy: envBool(env.ENABLE_MOVY, true),
+    enablePelis182: false,
+    enableSpinFlix: false,
+    enableCuevana3: false,
+    enableFanPelis: false,
+    enableFlixLatam: false,
+    enableYouplex: false,
+    enableCineCalidad: false,
+    enablePelisJuanita: false,
+    enableLaMovie: false,
+    enableVideoApp: false,
+    enableVideoAPI: false,
+    enableVidRift: false,
+    enableGanoVideo: false,
+    enableDramaFun: false,
+    enableAnimeFLV: false,
+    enableAnimeAV1: false,
+    movyBaseUrl: normalizeOrigin(env.MOVY_BASE_URL, 'https://www.movy.sx'),
     pelis182BaseUrl: normalizeOrigin(env.PELIS182_BASE_URL, 'https://pelis182.net'),
     spinflixApiUrl: normalizeOrigin(env.SPINFLIX_API_URL, 'https://lamoviebot.tvymas.workers.dev'),
     cuevana3BaseUrl: normalizeOrigin(env.CUEVANA3_BASE_URL, 'https://cuevanas3.pro'),

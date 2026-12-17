@@ -8,13 +8,11 @@ import { clearVerifyCache } from '../src/utils/stream.js';
 const origin = 'https://provider.example';
 const request = `${origin}/?s=fixture`;
 
-test('general live diagnostics explicitly include all providers, including disabled ones', () => {
-  const disabled = selectSmokeProviders({ general: true, config: {} });
-  assert.equal(disabled.length, 16);
-  assert.ok(disabled.some(([name]) => name === 'AnimeFLV'));
-  assert.ok(disabled.some(([name]) => name === 'VideoApp'));
+test('live diagnostics include only the single replacement source', () => {
+  const providers = selectSmokeProviders({ general: true, config: {} });
+  assert.deepEqual(providers.map(([name]) => name), ['Movy']);
   assert.deepEqual(selectSmokeProviders({ config: {} }), []);
-  assert.deepEqual(selectSmokeProviders().map(([name]) => name).sort(), ['AnimeAV1', 'Pelis182']);
+  assert.deepEqual(selectSmokeProviders().map(([name]) => name), ['Movy']);
 });
 
 test('coverage labels distinguish full, partial and empty sample results', () => {
@@ -25,12 +23,6 @@ test('coverage labels distinguish full, partial and empty sample results', () =>
   assert.equal(coverageStatus(movieAndSeries(1, 0)), 'cobertura parcial');
   assert.equal(coverageStatus(movieAndSeries(0, 0)), 'sin HLS verificado');
   assert.equal(coverageStatus(movieAndSeries(1, 1)), 'HLS verificado');
-  assert.equal(coverageStatus([
-    { provider: 'AnimeAV1', media: { type: 'series' }, hls: 2 },
-  ]), 'HLS verificado');
-  assert.equal(coverageStatus([
-    { provider: 'DramaFun', media: { type: 'series' }, hls: 1 },
-  ]), 'HLS verificado');
 });
 
 test('a structural HTTP diagnosis does not treat a challenge page as a successful search', () => {

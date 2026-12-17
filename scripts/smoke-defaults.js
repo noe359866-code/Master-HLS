@@ -2,12 +2,7 @@ import { appendFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { getBaseConfig, parseStremioId } from '../src/config.js';
 import { resolveAllStreams } from '../src/providers/index.js';
-import { resolveAnimeAV1Streams } from '../src/providers/animeav1.js';
-import { resolveCuevana3Streams } from '../src/providers/cuevana3.js';
-import { resolveFanPelisStreams } from '../src/providers/fanpelis.js';
-import { resolveFlixLatamStreams } from '../src/providers/flixlatam.js';
-import { resolvePelis182Streams } from '../src/providers/pelis182.js';
-import { resolveSpinFlixStreams } from '../src/providers/spinflix.js';
+import { resolveMovyStreams } from '../src/providers/movy.js';
 import { compact, probe } from './smoke-providers.js';
 
 // Known titles, no deployment secrets or TMDB key. This tests extraction plus
@@ -20,12 +15,7 @@ const anime = { type: 'series', title: 'Dan Da Dan', titles: ['Dandadan'], year:
   season: 1, episode: 2 };
 
 const providers = [
-  ['Pelis182', 'enablePelis182', resolvePelis182Streams, [movie, series]],
-  ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams, [movie, series]],
-  ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams, [movie, series]],
-  ['FanPelis', 'enableFanPelis', resolveFanPelisStreams, [movie, series]],
-  ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams, [movie, series]],
-  ['AnimeAV1', 'enableAnimeAV1', resolveAnimeAV1Streams, [anime]],
+  ['Movy', 'enableMovy', resolveMovyStreams, [movie, series]],
 ];
 
 function annotate(level, message) {
@@ -88,10 +78,10 @@ export async function main() {
   if (!result.streams.length) process.exitCode = 1;
   let metadataComparison = '';
   if (result.meta && !result.streams.length) {
-    // The direct fixture includes a localized title. Retry Pelis182 with the
-    // *actual* Nuvio/Cinemeta aliases to separate title mismatch from concurrency.
-    const withMetadata = await probe(resolvePelis182Streams, result.meta, config);
-    metadataComparison = `Pelis182 con metadatos de la ruta real: ${withMetadata.reason}, ` +
+    // Retry Movy with the actual Nuvio/Cinemeta metadata to separate title
+    // identification from the browser-backed resolver.
+    const withMetadata = await probe(resolveMovyStreams, result.meta, config);
+    metadataComparison = `Movy con metadatos de la ruta real: ${withMetadata.reason}, ` +
       `${withMetadata.found} candidatos, ${withMetadata.verified} verificados`;
     lines.push(metadataComparison);
   }

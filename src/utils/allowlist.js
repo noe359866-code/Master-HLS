@@ -24,6 +24,16 @@
  */
 
 export const MEDIA_HOST_RULES = [
+  /* --------------------------------- Movy --------------------------------- */
+  {
+    id: 'movy',
+    hosts: [
+      { host: 'movy.sx', roles: ['catalog', 'player', 'api'], subdomains: true },
+      { host: 'moon.goldenkite.top', roles: ['video'] },
+      { host: 'olivewave.top', roles: ['video'], subdomains: true },
+      { host: 'mildtrail.top', roles: ['video'], subdomains: true },
+    ],
+  },
   /* ------------------------------- VideoAPI ------------------------------ */
   {
     id: 'videoapi',

@@ -49,6 +49,7 @@ test('internal metadata and stream caches isolate Nuvio language, region and sou
   const base = getBaseConfig({ NUVIO_BASE_URL: first, CINEMETA_BASE_URL: first, PELIS182_BASE_URL: provider });
   const config = { ...base, verifyStreams: false, tmdbApiKey: '' };
   for (const key of Object.keys(config)) if (key.startsWith('enable') && key !== 'enablePelis182') config[key] = false;
+  config.enablePelis182 = true;
   const localeEs = { ...config, metadataLanguage: 'es-ES' };
   const regionMx = { ...config, metadataRegion: 'MX' };
   const originDos = { ...config, nuvioBase: second };

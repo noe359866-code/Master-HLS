@@ -65,24 +65,7 @@ function getPublicBaseUrl(req, config) {
 }
 
 export function buildManifest(config, baseUrl = '') {
-  const activeProviders = [
-    config.enablePelis182 ? 'Pelis182' : null,
-    config.enableSpinFlix ? 'SpinFlix' : null,
-    config.enableCuevana3 ? 'Cuevana3' : null,
-    config.enableFanPelis ? 'FanPelis' : null,
-    config.enableFlixLatam ? 'FlixLatam' : null,
-    config.enableYouplex ? 'Youplex' : null,
-    config.enableCineCalidad ? 'CineCalidad' : null,
-    config.enablePelisJuanita ? 'PelisJuanita' : null,
-    config.enableLaMovie ? 'LaMovie' : null,
-    config.enableVideoApp ? 'VideoApp' : null,
-    config.enableVideoAPI ? 'VideoAPI' : null,
-    config.enableVidRift ? 'VidRift' : null,
-    config.enableGanoVideo ? 'GanoVideo' : null,
-    config.enableDramaFun ? 'DramaFun' : null,
-    config.enableAnimeFLV ? 'AnimeFLV' : null,
-    config.enableAnimeAV1 ? 'AnimeAV1' : null,
-  ].filter(Boolean);
+  const activeProviders = config.enableMovy ? ['Movy'] : [];
 
   // Nuvio and Cinemeta only help resolve IMDb/TMDB IDs to titles internally.
   // Stremio must never see a catalog or meta resource from this addon.
@@ -360,24 +343,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       internalMetadataSources: baseConfig.tmdbApiKey ? ['tmdb', 'nuvio', 'cinemeta'] : ['nuvio', 'cinemeta'],
       streamOnly: true,
       directStreamsOnly: true,
-      providers: {
-        pelis182: baseConfig.enablePelis182,
-        spinflix: baseConfig.enableSpinFlix,
-        cuevana3: baseConfig.enableCuevana3,
-        fanpelis: baseConfig.enableFanPelis,
-        flixlatam: baseConfig.enableFlixLatam,
-        youplex: baseConfig.enableYouplex,
-        cinecalidad: baseConfig.enableCineCalidad,
-        pelisjuanita: baseConfig.enablePelisJuanita,
-        lamovie: baseConfig.enableLaMovie,
-        videoapp: baseConfig.enableVideoApp,
-        videoapi: baseConfig.enableVideoAPI,
-        vidrift: baseConfig.enableVidRift,
-        ganovideo: baseConfig.enableGanoVideo,
-        dramafun: baseConfig.enableDramaFun,
-        animeflv: baseConfig.enableAnimeFLV,
-        animeav1: baseConfig.enableAnimeAV1,
-      },
+      providers: { movy: baseConfig.enableMovy },
       limits: {
         maxStreams: baseConfig.maxStreams,
         maxStreamsPerProvider: baseConfig.maxStreamsPerProvider,

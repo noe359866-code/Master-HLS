@@ -13,6 +13,7 @@ import {
   toStremioStream,
   verifyCandidatesParallel,
 } from '../utils/stream.js';
+import { resolveMovyStreams } from './movy.js';
 import { resolveAnimeAV1Streams } from './animeav1.js';
 import { resolveAnimeFLVStreams } from './animeflv.js';
 import { resolveCuevana3Streams } from './cuevana3.js';
@@ -35,9 +36,8 @@ const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000
 /**
  * Allowlist decision for one extracted candidate: playable format (HLS/MP4/DASH)
  * and, when `strictHosts` is enabled, a host on the media allowlist (see
- * `utils/allowlist.js`). Rotating CDN hosts used by SpinFlix, Cuevana3,
- * Pelis182 and third-party extractors pass format checks without
- * requiring every dynamic CDN domain to be pre-registered.
+ * `utils/allowlist.js`). Movy's rotating CDN hosts pass format checks in the
+ * default mode without requiring every dynamic hostname to be pre-registered.
  */
 export function allowlistCandidate(candidate, { rules = buildMediaHostRules(), strictHosts = true } = {}) {
   const fmt = classifyMediaUrl(candidate?.url, candidate?.format);
@@ -222,6 +222,7 @@ export function clearStreamCache() {
 }
 
 const PROVIDER_RESOLVERS = [
+  ['Movy', 'enableMovy', resolveMovyStreams],
   ['Pelis182', 'enablePelis182', resolvePelis182Streams],
   ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams],
   ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],

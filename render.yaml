@@ -13,6 +13,10 @@ services:
         value: production
       - key: VERIFY_STREAMS
         value: "1"
+      - key: MOVY_CHROMIUM_EXECUTABLE
+        value: /usr/bin/chromium
+      - key: ENABLE_MOVY
+        value: "1"
       # Stream-only: Nuvio/Cinemeta identify titles internally without TMDB.
       # Keep an existing CONFIG_SECRET only if legacy encrypted URLs use it;
       # neither it nor TMDB_API_KEY is required by the current configurator.

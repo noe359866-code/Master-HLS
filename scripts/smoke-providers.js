@@ -2,22 +2,7 @@ import { appendFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import * as cheerio from 'cheerio';
 import { getBaseConfig } from '../src/config.js';
-import { resolveAnimeAV1Streams } from '../src/providers/animeav1.js';
-import { resolveAnimeFLVStreams } from '../src/providers/animeflv.js';
-import { resolveCuevana3Streams } from '../src/providers/cuevana3.js';
-import { resolveDramaFunStreams } from '../src/providers/dramafun.js';
-import { resolveFanPelisStreams } from '../src/providers/fanpelis.js';
-import { resolveFlixLatamStreams } from '../src/providers/flixlatam.js';
-import { resolveGanoVideoStreams } from '../src/providers/ganovideo.js';
-import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
-import { resolvePelis182Streams } from '../src/providers/pelis182.js';
-import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
-import { resolveSpinFlixStreams } from '../src/providers/spinflix.js';
-import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
-import { resolveVideoAppStreams } from '../src/providers/videoapp.js';
-import { resolveVideoAPIStreams } from '../src/providers/videoapi.js';
-import { resolveVidRiftStreams } from '../src/providers/vidrift.js';
-import { resolveYouplexStreams } from '../src/providers/youplex.js';
+import { resolveMovyStreams } from '../src/providers/movy.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
 
@@ -28,42 +13,20 @@ const movieSamples = [
 const seriesSamples = [
   { type: 'series', title: 'Breaking Bad', year: 2008, tmdbId: 1396, imdbId: 'tt0903747', season: 1, episode: 1 },
 ];
-const animeSamples = [
-  { type: 'series', title: 'Dan Da Dan', titles: ['Dandadan'], year: 2024, season: 1, episode: 2 },
-];
+
 
 // Smoke each adapter even when it is intentionally disabled in production.
 // A search page or iframe is not sufficient: probe() verifies the final HLS.
 const PROVIDERS = [
-  ['Pelis182', 'enablePelis182', resolvePelis182Streams, [...movieSamples, ...seriesSamples]],
-  ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams, [...movieSamples, ...seriesSamples]],
-  ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams, [...movieSamples, ...seriesSamples]],
-  ['FanPelis', 'enableFanPelis', resolveFanPelisStreams, [...movieSamples, ...seriesSamples]],
-  ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams, [...movieSamples, ...seriesSamples]],
-  ['Youplex', 'enableYouplex', resolveYouplexStreams, [...movieSamples, ...seriesSamples]],
-  ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams, movieSamples],
-  ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams, [...movieSamples, ...seriesSamples]],
-  ['LaMovie', 'enableLaMovie', resolveLaMovieStreams, [...movieSamples, ...seriesSamples]],
-  ['VideoApp', 'enableVideoApp', resolveVideoAppStreams, [...movieSamples, ...seriesSamples]],
-  ['VideoAPI', 'enableVideoAPI', resolveVideoAPIStreams, [...movieSamples, ...seriesSamples]],
-  ['VidRift', 'enableVidRift', resolveVidRiftStreams, [...movieSamples, ...seriesSamples]],
-  ['GanoVideo', 'enableGanoVideo', resolveGanoVideoStreams, [...movieSamples, ...seriesSamples]],
-  ['DramaFun', 'enableDramaFun', resolveDramaFunStreams, [...movieSamples, ...seriesSamples]],
-  ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams, animeSamples],
-  ['AnimeAV1', 'enableAnimeAV1', resolveAnimeAV1Streams, animeSamples],
+  ['Movy', 'enableMovy', resolveMovyStreams, [...movieSamples, ...seriesSamples]],
 ];
 
 export function selectSmokeProviders({ general = false, config = getBaseConfig({}) } = {}) {
   return general ? PROVIDERS : PROVIDERS.filter(([, flag]) => config[flag]);
 }
 
-function expectedTypesFor(provider) {
-  return ({
-    CineCalidad: ['movie'],
-    DramaFun: ['series'],
-    AnimeFLV: ['series'],
-    AnimeAV1: ['series'],
-  })[provider] || ['movie', 'series'];
+function expectedTypesFor() {
+  return ['movie', 'series'];
 }
 
 /** Distinguish an entirely empty sample from a provider that works for one type. */

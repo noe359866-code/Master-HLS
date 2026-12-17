@@ -1,57 +1,34 @@
-name: Proveedores en vivo
+name: Movy en vivo
 
 on:
   push:
     branches: ['**']
     paths:
       - '.github/workflows/provider-smoke.yml'
+      - 'apt.txt'
+      - 'docker/Dockerfile'
+      - 'package.json'
+      - 'package-lock.json'
       - 'scripts/smoke-providers.js'
       - 'scripts/smoke-defaults.js'
-      - 'scripts/inspect-playback.js'
-      - 'scripts/compare-lamovie.js'
-      - 'scripts/trace-lamovie-browser.js'
-      - 'scripts/trace-pelisjuanita.js'
-      - 'scripts/probe-independent-providers.js'
       - 'src/config.js'
-      - 'src/public-addons.js'
+      - 'src/providers/index.js'
+      - 'src/providers/movy.js'
+      - 'src/server.js'
       - 'src/tmdb.js'
-      - 'src/catalog.js'
-      - 'src/providers/animeav1.js'
-      - 'src/providers/animeflv.js'
-      - 'src/providers/cuevana3.js'
-      - 'src/providers/dramafun.js'
-      - 'src/providers/fanpelis.js'
-      - 'src/providers/flixlatam.js'
-      - 'src/providers/ganovideo.js'
-      - 'src/providers/lamovie.js'
-      - 'src/providers/pelis182.js'
-      - 'src/providers/pelisjuanita.js'
-      - 'src/providers/spinflix.js'
-      - 'src/providers/spanish-catalogs.js'
-      - 'src/providers/videoapi.js'
-      - 'src/providers/videoapp.js'
-      - 'src/providers/vidrift.js'
-      - 'src/providers/youplex.js'
-      - 'src/extractors/hosts.js'
-      - 'src/utils/crypto.js'
-      - 'src/utils/embeds.js'
-      - 'src/utils/http.js'
+      - 'src/utils/allowlist.js'
+      - 'src/utils/outbound.js'
       - 'src/utils/stream.js'
   workflow_dispatch:
-    inputs:
-      inspect_frontends:
-        description: Inspeccionar las peticiones públicas de los frontends con Chromium
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 jobs:
   smoke:
-    name: Proveedores activos sin credenciales
+    name: Movy directo en Chromium
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with:
@@ -61,35 +38,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Comparar cliente público de LaMovie con LaMovieBot
-        if: inputs.inspect_frontends
-        run: node scripts/compare-lamovie.js
-      - name: Observar peticiones públicas de LaMovie desde Chromium
-        if: inputs.inspect_frontends
-        continue-on-error: true
+      - name: Verificar Movy en muestras conocidas
         run: |
-          export CHROME_PATH="$(command -v google-chrome)"
-          npm install --prefix "$RUNNER_TEMP/lamovie-browser" --no-package-lock --no-save playwright-core@1.59.1
-          node scripts/trace-lamovie-browser.js
-      - name: Inspeccionar el catálogo público de PelisJuanita
-        if: inputs.inspect_frontends
-        continue-on-error: true
+          export MOVY_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          node scripts/smoke-providers.js --general
+      - name: Verificar resolución completa del addon
+        if: success() || failure()
         run: |
-          export CHROME_PATH="$(command -v google-chrome)"
-          node scripts/trace-pelisjuanita.js
-      - name: Sondear candidatos de otro proyecto con Chromium
-        if: github.event_name == 'push' || inputs.inspect_frontends
-        continue-on-error: true
-        run: |
-          export CHROME_PATH="$(command -v google-chrome)"
-          npm install --prefix "$RUNNER_TEMP/provider-browser" --no-package-lock --no-save playwright-core@1.59.1
-          node scripts/probe-independent-providers.js
-      - name: Verificar otros proveedores sin credenciales
-        if: success() || failure()
-        run: node scripts/smoke-providers.js --general
-      - name: Diagnosticar reproductores sin exponer enlaces
-        if: success() || failure()
-        run: node scripts/inspect-playback.js
-      - name: Verificar proveedores habilitados por defecto
-        if: success() || failure()
-        run: node scripts/smoke-defaults.js
+          export MOVY_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          node scripts/smoke-defaults.js
