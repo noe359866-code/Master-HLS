@@ -1,12 +1,10 @@
-import { lookup } from 'node:dns/promises';
 import { chromium } from 'playwright-core';
 import { getRequestContext, remainingBudgetMs } from '../utils/context.js';
-import { isBlockedIp, assertOutboundUrl } from '../utils/outbound.js';
+import { assertOutboundUrl } from '../utils/outbound.js';
 import { classifyMediaUrl, detectQuality, isBlacklistedUrl } from '../utils/stream.js';
 
 const DEFAULT_BASE = 'https://www.movy.sx';
-const DNS_CACHE_TTL_MS = 60_000;
-const DNS_CACHE = new Map();
+const MOVY_HOST_SUFFIXES = ['movy.sx', 'goldenkite.top', 'olivewave.top', 'mildtrail.top'];
 let activeBrowsers = 0;
 const browserWaiters = [];
 const MAX_ACTIVE_BROWSERS = 2;
@@ -45,18 +43,9 @@ export function candidateFromMovyUrl(rawUrl) {
   };
 }
 
-async function isPublicHost(hostname) {
-  const cached = DNS_CACHE.get(hostname);
-  if (cached && cached.expiresAt > Date.now()) return cached.ok;
-  try {
-    const addresses = await lookup(hostname, { all: true, verbatim: true });
-    const ok = addresses.length > 0 && addresses.every(({ address }) => !isBlockedIp(address));
-    DNS_CACHE.set(hostname, { ok, expiresAt: Date.now() + DNS_CACHE_TTL_MS });
-    return ok;
-  } catch {
-    DNS_CACHE.set(hostname, { ok: false, expiresAt: Date.now() + 5000 });
-    return false;
-  }
+function isAllowedMovyHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  return MOVY_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
 }
 
 async function acquireBrowserSlot(signal) {
@@ -129,7 +118,7 @@ export async function resolveMovyStreams(media, config = {}) {
       try {
         const safeUrl = assertOutboundUrl(request.url(), { allowPrivate: false });
         parsed = new URL(safeUrl);
-        if (!await isPublicHost(parsed.hostname)) return route.abort();
+        if (!isAllowedMovyHost(parsed.hostname)) return route.abort();
       } catch {
         return route.abort();
       }
@@ -161,8 +150,4 @@ export async function resolveMovyStreams(media, config = {}) {
     await browser?.close().catch(() => {});
     releaseBrowserSlot();
   }
-}
-
-export function resetMovyDnsCache() {
-  DNS_CACHE.clear();
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMovyUrl, candidateFromMovyUrl, resetMovyDnsCache } from '../src/providers/movy.js';
+import { buildMovyUrl, candidateFromMovyUrl } from '../src/providers/movy.js';
 import { getBaseConfig } from '../src/config.js';
 import { buildManifest } from '../src/server.js';
 
@@ -34,9 +34,4 @@ test('only Movy remains enabled and advertised by default', () => {
   assert.match(manifest.description, /1 fuentes de vídeo/);
   const off = buildManifest({ ...config, enableMovy: false });
   assert.match(off.description, /0 fuentes de vídeo/);
-});
-
-test('Movy DNS cache can be cleared between tests', () => {
-  resetMovyDnsCache();
-  assert.ok(true);
 });
