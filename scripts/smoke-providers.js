@@ -6,6 +6,7 @@ import { resolveMovyStreams } from '../src/providers/movy.js';
 import { resolveSevenMoviesStreams } from '../src/providers/sevenmovies.js';
 import { resolveFlystreamStreams } from '../src/providers/flystream.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
+import { fetchText } from '../src/utils/http.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
 
 const movieSamples = [
@@ -138,6 +139,24 @@ export async function probe(resolve, media, config) {
       onIncomplete: () => { verificationTimedOut = true; },
     }));
     const hls = verified.filter((candidate) => candidate.format === 'hls').length;
+    if (!verified.length && candidates.length) {
+      await withBudget(6000, () => Promise.all(candidates.slice(0, 3).map(async (candidate) => {
+        const response = await fetchText(candidate.url, {
+          headers: { ...(candidate.headers || {}), Range: 'bytes=0-2047' },
+          timeoutMs: 3500,
+          retries: 0,
+          maxBytes: 2048,
+        });
+        let host = 'host-desconocido';
+        try { host = new URL(response.url || candidate.url).host; } catch { /* omit malformed */ }
+        const contentType = String(response.contentType || '').toLowerCase();
+        const kind = /mpegurl|vnd\.apple\.mpegurl/.test(contentType) ? 'hls'
+          : /video\/mp4/.test(contentType) ? 'mp4'
+            : /text\/html|json/.test(contentType) ? 'bloqueo-html-json'
+              : response.ok ? 'respuesta-sin-tipo-media' : response.status ? 'http-error' : 'sin-respuesta';
+        trace.push({ stage: 'verificacion-final', host, status: response.status || 0, kind, format: candidate.format });
+      }))).catch(() => {});
+    }
     const reason = hls ? 'hls-verificado'
       : verified.length ? 'mp4-verificado'
         : verificationTimedOut ? 'timeout-verificacion' : 'enlaces-no-verificados';
