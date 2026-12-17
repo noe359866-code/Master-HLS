@@ -94,9 +94,16 @@ export function describePage(response, requestedUrl) {
   });
   const fields = [...new Set($('form input[name]').map((_, el) => $(el).attr('name')).get())]
     .filter((name) => /^(s|q|search|query|keyword|keywords|buscar|term)$/i.test(name)).slice(0, 4);
+  const formRoutes = [...new Set($('form').toArray().map((el) => {
+    let action;
+    try { action = new URL($(el).attr('action') || url.pathname, url); } catch { return ''; }
+    if (action.origin !== url.origin) return '';
+    const method = String($(el).attr('method') || 'get').toLowerCase();
+    return `${method}:${action.pathname}`;
+  }).filter(Boolean))].slice(0, 3);
   return {
     ...info, title, kind: restricted ? 'acceso-restringido' : parking ? 'dominio-aparcado' : 'html',
-    internal: internal.size, detailLinks, fields,
+    internal: internal.size, detailLinks, fields, formRoutes,
     prefixes: [...prefixes].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([prefix, n]) => `${prefix}:${n}`),
     players: $('iframe, video, [data-embed], [data-player], [data-iframe]').length,
   };
@@ -162,7 +169,7 @@ export async function probe(resolve, media, config) {
 export function compact(entry) {
   if (!entry.host) return entry.stage;
   const shape = entry.kind === 'html'
-    ? ` internos=${entry.internal} fichas=${entry.detailLinks} player=${entry.players} formas=${entry.fields.join(',') || '-'} rutas=${entry.prefixes.join(',') || '-'} titulo=${entry.title || '-'}`
+    ? ` internos=${entry.internal} fichas=${entry.detailLinks} player=${entry.players} formas=${entry.fields.join(',') || '-'}@${entry.formRoutes?.join(',') || '-'} rutas=${entry.prefixes.join(',') || '-'} titulo=${entry.title || '-'}`
     : entry.kind === 'json' ? ` entradas=${entry.entries ?? 'esquema-no-reconocido'}` : '';
   return `${entry.stage} ${entry.host} ${entry.status || '-'} ${entry.kind}${entry.redirected ? ' redirigido' : ''}${entry.matched ? ' coincide' : ''}${shape}`;
 }

