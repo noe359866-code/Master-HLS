@@ -233,8 +233,8 @@ async function main() {
   }
   if (general) {
     const failedNames = new Set(failed.map((run) => run[0].provider));
-    for (let index = 0; index < generalDetails.length; index += 6) {
-      const batch = generalDetails.slice(index, index + 6);
+    for (let index = 0; index < generalDetails.length; index += 3) {
+      const batch = generalDetails.slice(index, index + 3);
       const body = batch.map(({ provider, detail }) =>
         `${provider} [${failedNames.has(provider) ? 'sin cobertura HLS' : 'HLS verificado'}]: ${detail}`,
       ).join(' || ');
