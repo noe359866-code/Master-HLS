@@ -37,7 +37,7 @@ export function candidateFromMovyUrl(rawUrl) {
     url,
     format,
     provider: 'Movy',
-    language: 'No identificado',
+    language: 'Audio original',
     quality: detectQuality(url, path.match(/(?:^|[-_])s?(2160|1440|1080|720|576|480|360|240)p(?:[-_.]|$)/i)?.[1]
       ? `${path.match(/(?:^|[-_])s?(2160|1440|1080|720|576|480|360|240)p(?:[-_.]|$)/i)[1]}p` : ''),
   };

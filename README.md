@@ -11,11 +11,12 @@ Addon de Stremio **solo para resolver streams** de películas, series y anime: e
 
 ## Proveedores de vídeo
 
-El addon integra **Movy** y **7Movies** como fuentes activas por defecto. **FlyStream** está incluido pero desactivado salvo opt-in: su anti-bot entrega cookies de sesión necesarias para reproducir y esas cabeceras se exponen al cliente Stremio junto a la fila del stream. Actívalo solo en una instancia privada/autohospedada que controles; no lo habilites en un endpoint público compartido.
+El addon integra **Movy, 7Movies y FlyStream** como fuentes activas por defecto. FlyStream entrega al reproductor la cookie temporal de su challenge junto con la fila del stream para que pueda abrir el HLS. Por ese motivo, si el servicio es público o compartido, desactívalo con `ENABLE_FLYSTREAM=0`; el valor por defecto `1` cumple el modo solicitado y conviene usarlo solo si aceptas que los clientes que consulten el addon reciban esa sesión.
 
 - **Movy**: abre el reproductor en Chromium y captura URLs directas HLS/MP4; películas usan `/movie/{tmdbId}?play=true` y episodios `/tv/{tmdbId}/{temporada}/{episodio}?play=true`. Configura `ENABLE_MOVY=0` para apagarlo y `MOVY_BASE_URL` para cambiar el origen.
 - **7Movies**: consulta el servicio de resolución de VidLink con el ID TMDB y, si no hay stream, prueba el endpoint de descargas directas del sitio. Solo se devuelven URLs HLS/MP4 que pasan los filtros/verificación del addon. Configura `ENABLE_7MOVIES=0` para apagarlo.
-- **FlyStream**: usa Chromium para establecer una sesión del navegador y consultar `/api/streams`; acepta únicamente URLs HLS/MP4 del propio dominio y envía la cookie de sesión al reproductor. Requiere `ENABLE_FLYSTREAM=1` y `FLYSTREAM_CHROMIUM_EXECUTABLE` (o `MOVY_CHROMIUM_EXECUTABLE`/`CHROME_PATH`).
+- **FlyStream**: usa Chromium para establecer una sesión del navegador y consultar `/api/streams`; acepta únicamente URLs HLS/MP4 del propio dominio y envía la cookie de sesión al reproductor. Está activo por defecto (`ENABLE_FLYSTREAM=1`); `ENABLE_FLYSTREAM=0` lo desactiva. `FLYSTREAM_CHROMIUM_EXECUTABLE` puede indicar el binario (si no, usa `MOVY_CHROMIUM_EXECUTABLE`/`CHROME_PATH`).
+- Las filas de estos tres proveedores se marcan **Audio original** en la interfaz. Si un manifiesto declara una pista de idioma identificable, la verificación puede sustituir esa etiqueta por el idioma detectado; el rótulo de proveedor no garantiza que cada título tenga pista VO disponible.
 - Docker instala Chromium; Render lo instala mediante `apt.txt`. Los resolvers se implementaron independientemente a partir de los contratos de API descritos en [direct-streams-providers](https://github.com/phuanh004/direct-streams-providers); ese repositorio indica MIT en su README, pero no publica un archivo `LICENSE`, y no se copió su código.
 - Las 16 fuentes históricas permanecen retiradas; sus antiguos flags no se leen ni se reactivan.
 
@@ -134,7 +135,7 @@ El archivo se conserva fuera de la raíz para que Dokku use el buildpack. No lo 
 
 ## Alternativa: despliegue en Render.com
 
-> **Estado actual:** Movy y 7Movies se consultan por defecto; FlyStream es opt-in y no se recomienda en un servicio público porque requiere entregar cookies de sesión al cliente. Las otras 16 fuentes permanecen retiradas. La respuesta se limita a 15 streams en total y 5 por fuente.
+> **Estado actual:** Movy, 7Movies y FlyStream se consultan por defecto; desactiva FlyStream en servicios públicos/compartidos si no quieres entregar su cookie temporal al cliente. Las otras 16 fuentes permanecen retiradas. La respuesta se limita a 15 streams en total y 5 por fuente.
 
 ### Opción A: Blueprint (`render.yaml`)
 1. Sube este repositorio a GitHub.
@@ -223,7 +224,7 @@ El configurador genera `https://tu-dominio/{config}/manifest.json` sin credencia
 | `LOG_REQUESTS` | `1` | Log de una línea por cada resolución |
 | `ENABLE_MOVY` | `1` | Activa/desactiva Movy |
 | `ENABLE_7MOVIES` | `1` | Activa/desactiva 7Movies |
-| `ENABLE_FLYSTREAM` | `0` | Habilita FlyStream; requiere instancia privada porque sus cookies de sesión pasan al reproductor |
+| `ENABLE_FLYSTREAM` | `1` | Activa FlyStream; pon `0` en servicios públicos/compartidos porque su cookie temporal pasa al reproductor |
 | `MOVY_BASE_URL` / `MOVY_CHROMIUM_EXECUTABLE` | `www.movy.sx` / Chromium del sistema | Origen de Movy y ruta opcional del navegador |
 | `SEVENMOVIES_BASE_URL` | `https://7movies.ac` | Origen del fallback de descargas de 7Movies |
 | `SEVENMOVIES_ENCRYPT_URL` | `https://enc-dec.app/api/enc-vidlink` | Endpoint de generación de hash usado por VidLink |
@@ -252,7 +253,7 @@ Las pruebas usan HTML, JSON y servidores HTTP locales para comprobar extractores
 ### GitHub Actions
 
 - **CI** ejecuta `npm ci`, `npm audit --audit-level=moderate`, `npm test`, el contrato Beamup y el smoke HTTP en Node 22 y 24; también prueba el Docker opcional en Node 22. El proyecto requiere Node ≥20.19: `css-what@^8.1.0` se fuerza en la cadena `cheerio-select`/`css-select` para corregir avisos moderados mientras esa cadena se actualiza; la prueba de selectores y la suite de scrapers detectan incompatibilidades. No necesita claves ni proveedores externos.
-- **Nuevos proveedores en vivo** prueba Movy, 7Movies y FlyStream con películas/episodios y verifica HLS/MP4. El workflow exige al menos un stream verificado de 7Movies; Movy/FlyStream quedan como diagnósticos no bloqueantes porque FlyStream depende del challenge de navegador y es opt-in. Después prueba la ruta completa del addon con las fuentes activas por defecto. Una muestra pasada no demuestra cobertura general ni disponibilidad en todas las redes; el smoke live no sustituye pruebas en el dispositivo de destino.
+- **Nuevos proveedores en vivo** prueba Movy, 7Movies y FlyStream con películas/episodios y verifica HLS/MP4. El workflow exige al menos un stream verificado de 7Movies; Movy/FlyStream quedan como diagnósticos no bloqueantes porque sus upstreams aplican límites/challenges variables. Después prueba la ruta completa del addon con las fuentes activas por defecto. Una muestra pasada no demuestra cobertura general ni disponibilidad en todas las redes; el smoke live no sustituye pruebas en el dispositivo de destino.
 
 **Resultado desde GitHub Actions, 15-12-2026:** [sondeo de fuentes, reproductores y ruta completa](https://github.com/noe359866-code/Master-HLS/actions/runs/49671538001). En las muestras del conjunto por defecto, **Pelis182** verificó 1/1 stream para *Interstellar* **cuando recibió también `Interestelar`** (no para *Breaking Bad S1E1*) y **AnimeAV1** verificó 2/7 candidatos para *Dan Da Dan S1E2*. **SpinFlix, Cuevana3 y FanPelis** devolvieron JSON 200 con búsqueda y reproductores/embeds, pero **0 candidatos finales**; eso localiza el problema después del catálogo, no prueba por sí solo si el extractor o el host de vídeo cambió. **FlixLatam** obtuvo HTML 200 de Embed69 e interpretó nueve servidores, pero las subpáginas le dieron «Loading»/«Redirecting» sin vídeo directo; en otra ejecución Embed69 respondió 403 (restricción intermitente). **CineCalidad, PelisJuanita, LaMovie, VideoApp y VideoAPI** no verificaron ninguno de los títulos probados; VideoApp y VideoAPI alcanzaron HTML 200 cuyo iframe `vimeos.net` también respondió 200 con «Loading video» pero sin HLS/MP4 estático. Además, la **resolución completa sin clave TMDB entregó 0 streams antes de integrar Nuvio**: Cinemeta dio solo un título inglés y Pelis182 tampoco encontró candidatos al recibir exactamente esos metadatos; los seis resolutores terminaron sin timeout. Son resultados históricos acotados a **ese runner, esos títulos y la configuración anterior**, no una verificación del despliegue Render ni de todos los reproductores. La nueva comprobación con Nuvio figura a continuación; estos resultados históricos no certifican disponibilidad externa actual.
 

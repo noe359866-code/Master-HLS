@@ -55,7 +55,7 @@ function candidate(raw, media, source, headers = {}) {
     ...safe,
     provider: '7Movies',
     quality,
-    language: 'No identificado',
+    language: 'Audio original',
     title: media.title || 'Video',
     source,
     headers: safePlaybackHeaders(headers),

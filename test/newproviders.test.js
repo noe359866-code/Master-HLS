@@ -25,6 +25,7 @@ test('7Movies maps only direct playable VidLink URLs and carries the source head
   } } }, { title: 'Sample' });
   assert.equal(streams.length, 1);
   assert.equal(streams[0].provider, '7Movies');
+  assert.equal(streams[0].language, 'Audio original');
   assert.equal(streams[0].format, 'hls');
   assert.equal(streams[0].quality, '1080p');
   assert.equal(streams[0].headers.Origin, 'https://vidlink.pro');
@@ -126,6 +127,7 @@ test('FlyStream requires a session and accepts only FlyStream-hosted HLS or MP4 
   ] }, media, { cookie: 'challenge=session-value', userAgent: 'test-agent' });
   assert.equal(streams.length, 2);
   assert.equal(streams[0].provider, 'FlyStream');
+  assert.equal(streams[0].language, 'Audio original');
   assert.equal(streams[0].headers.Cookie, 'challenge=session-value');
   assert.equal(streams[0].headers['User-Agent'], 'test-agent');
   assert.equal(streams[0].title, 'FlyStream S2 1080p');

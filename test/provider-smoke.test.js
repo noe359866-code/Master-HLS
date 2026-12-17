@@ -8,11 +8,12 @@ import { clearVerifyCache } from '../src/utils/stream.js';
 const origin = 'https://provider.example';
 const request = `${origin}/?s=fixture`;
 
-test('live diagnostics include the three investigated sources; only enabled sources run by default', () => {
+test('live diagnostics include the three investigated sources, enabled by default', () => {
   const providers = selectSmokeProviders({ general: true, config: {} });
   assert.deepEqual(providers.map(([name]) => name), ['Movy', '7Movies', 'FlyStream']);
   assert.deepEqual(selectSmokeProviders({ config: {} }), []);
-  assert.deepEqual(selectSmokeProviders().map(([name]) => name), ['Movy', '7Movies']);
+  assert.deepEqual(selectSmokeProviders().map(([name]) => name), ['Movy', '7Movies', 'FlyStream']);
+  assert.deepEqual(selectSmokeProviders({ config: { enableFlyStream: false, enableMovy: true } }).map(([name]) => name), ['Movy']);
 });
 
 test('coverage labels count verified HLS and MP4 for movies and series', () => {

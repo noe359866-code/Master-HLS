@@ -66,12 +66,12 @@ export function getBaseConfig(env = process.env) {
     // MEDIA_HOST_ALLOWLIST. Disabled by default so rotating CDNs used by
     // SpinFlix, Cuevana3, Pelis182 and embed extractors work.
     strictMediaHostAllowlist: envBool(env.STRICT_MEDIA_HOST_ALLOWLIST, false),
-    // Movy and 7Movies are enabled by default. FlyStream needs a browser
-    // challenge session whose short-lived cookie is included in the stream row,
-    // so it remains explicitly opt-in for private/self-hosted deployments.
+    // The provider session cookie is exposed in FlyStream's stream row so the
+    // player's HLS requests can clear the site challenge. Operators on public
+    // shared hosts should explicitly set ENABLE_FLYSTREAM=0.
     enableMovy: envBool(env.ENABLE_MOVY, true),
     enableSevenMovies: envBool(env.ENABLE_7MOVIES, true),
-    enableFlyStream: envBool(env.ENABLE_FLYSTREAM, false),
+    enableFlyStream: envBool(env.ENABLE_FLYSTREAM, true),
     enablePelis182: false,
     enableSpinFlix: false,
     enableCuevana3: false,

@@ -16,6 +16,7 @@ test('Movy accepts only direct HLS/MP4 media and ignores initialization or subti
   assert.equal(hls.format, 'hls');
   assert.equal(hls.provider, 'Movy');
   assert.equal(hls.quality, '1080p');
+  assert.equal(hls.language, 'Audio original');
   assert.equal(candidateFromMovyUrl('https://moon.goldenkite.top/vd/abc/init-s1080p-v1-a1.mp4'), null);
   assert.equal(candidateFromMovyUrl('https://moon.goldenkite.top/vd/abc/seg-1-s1080p-v1-a1.m4s'), null);
   assert.equal(candidateFromMovyUrl('https://moon.goldenkite.top/subs/eng.vtt'), null);
@@ -23,20 +24,20 @@ test('Movy accepts only direct HLS/MP4 media and ignores initialization or subti
   assert.equal(candidateFromMovyUrl('https://moon.goldenkite.top/embed.html'), null);
 });
 
-test('Movy and 7Movies are enabled by default while FlyStream remains opt-in', () => {
+test('Movy, 7Movies and FlyStream are enabled by default and legacy sources stay retired', () => {
   const config = getBaseConfig({});
   assert.equal(config.enableMovy, true);
   assert.equal(config.enableSevenMovies, true);
-  assert.equal(config.enableFlyStream, false);
+  assert.equal(config.enableFlyStream, true);
   for (const key of Object.keys(config)) {
     if (key.startsWith('enable') && !['enableMovy', 'enableSevenMovies', 'enableFlyStream'].includes(key)) {
       assert.equal(config[key], false);
     }
   }
   assert.equal(getBaseConfig({ ENABLE_PELIS182: '1' }).enablePelis182, false);
-  assert.equal(getBaseConfig({ ENABLE_FLYSTREAM: '1' }).enableFlyStream, true);
+  assert.equal(getBaseConfig({ ENABLE_FLYSTREAM: '0' }).enableFlyStream, false);
   const manifest = buildManifest(config);
-  assert.match(manifest.description, /2 fuentes de vídeo/);
-  const off = buildManifest({ ...config, enableMovy: false, enableSevenMovies: false });
+  assert.match(manifest.description, /3 fuentes de vídeo/);
+  const off = buildManifest({ ...config, enableMovy: false, enableSevenMovies: false, enableFlyStream: false });
   assert.match(off.description, /0 fuentes de vídeo/);
 });

@@ -147,7 +147,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   const { version } = await (await fetch(`${base}/manifest.json`)).json();
   assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.equal(health.version, version);
-  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: false });
+  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: true });
   assert.ok(health.limits);
   assert.equal(health.limits.maxStreams, 15);
   assert.equal(health.limits.maxStreamsPerProvider, 5);
@@ -168,13 +168,13 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig enables Movy and 7Movies; FlyStream remains explicitly opt-in', async (t) => {
+test('Movy, 7Movies and FlyStream are enabled by default; FlyStream can be opted out', async (t) => {
   const defaults = getBaseConfig({});
   assert.equal(defaults.enableMovy, true);
   assert.equal(defaults.enableSevenMovies, true);
-  assert.equal(defaults.enableFlyStream, false, 'FlyStream session cookies are not exposed by default');
+  assert.equal(defaults.enableFlyStream, true);
   assert.equal(getBaseConfig({ ENABLE_7MOVIES: '0' }).enableSevenMovies, false);
-  assert.equal(getBaseConfig({ ENABLE_FLYSTREAM: '1' }).enableFlyStream, true);
+  assert.equal(getBaseConfig({ ENABLE_FLYSTREAM: '0' }).enableFlyStream, false);
   const retiredFlags = [
     'enablePelis182', 'enableSpinFlix', 'enableCuevana3', 'enableFanPelis',
     'enableFlixLatam', 'enableYouplex', 'enableCineCalidad', 'enablePelisJuanita',
@@ -218,12 +218,12 @@ test('getBaseConfig enables Movy and 7Movies; FlyStream remains explicitly opt-i
   assert.deepEqual(health.internalMetadataSources, ['nuvio', 'cinemeta']);
   assert.ok(!Object.hasOwn(health, 'catalogSource'));
   assert.ok(!Object.hasOwn(health, 'catalogCount'));
-  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: false });
+  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: true });
   assert.deepEqual(health.clientApps.map((app) => app.id), ['stremio', 'nuvio', 'wuplay', 'otras']);
   assert.equal(health.clientApps[0].timeoutMs, 30_000);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
-  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: false }, 'retired providers are not exposed by health');
+  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: true }, 'retired providers are not exposed by health');
   assert.equal(getBaseConfig({ ENABLE_VIDEOAPI: '0' }).enableVideoAPI, false);
   assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
   assert.equal(defaults.videoapiBaseUrl, 'https://videoapi.la');

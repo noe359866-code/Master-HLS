@@ -70,7 +70,7 @@ export function mapFlystreamResponse(payload, media, session = {}, origin = DEFA
       ...safe,
       provider: 'FlyStream',
       quality: detectQuality(safe.url, quality),
-      language: 'No identificado',
+      language: 'Audio original',
       title: `FlyStream${bucket} ${quality}${codec ? ` ${codec}` : ''}`,
       headers,
       subtitles: [],
