@@ -60,6 +60,7 @@ try {
     for (const media of samples) {
       const candidates = new Map();
       const apiCalls = new Map();
+      const playerCode = new Set();
       const page = await context.newPage();
       page.on('request', (request) => {
         if (!['fetch', 'xhr'].includes(request.resourceType()) || apiCalls.size >= 12) return;
@@ -75,6 +76,21 @@ try {
         } catch { /* Ignore malformed or non-HTTP request URLs. */ }
       });
       page.on('response', async (response) => {
+        try {
+          const contentType = String(response.headers()['content-type'] || '');
+          if (/javascript/i.test(contentType) && playerCode.size < 3) {
+            const script = await response.text().catch(() => '');
+            for (const term of ['/miami/sources', 'crush.wasm', 'miami']) {
+              const at = script.indexOf(term);
+              if (at < 0) continue;
+              const raw = script.slice(Math.max(0, at - 180), Math.min(script.length, at + 320));
+              const safe = raw.replace(/https?:\/\/[^\s"'<>]+/gi, '[url]')
+                .replace(/[A-Za-z0-9+/_=-]{16,}/g, '[opaque]')
+                .replace(/\s+/g, ' ').slice(0, 400);
+              playerCode.add(`${term}: ${safe}`);
+            }
+          }
+        } catch { /* Ignore script inspection failures. */ }
         try {
           const request = response.request();
           const call = apiCalls.get(request.url());
@@ -164,6 +180,7 @@ try {
         title: title || '-',
         candidates: [...candidates.values()],
         apiCalls: [...apiCalls.values()],
+        playerCode: [...playerCode],
       });
       await page.close();
     }
@@ -177,5 +194,5 @@ for (const result of results) {
   const formats = [...new Set(result.candidates.map((candidate) => candidate.format))].join(',') || '-';
   const hosts = [...new Set(result.candidates.map((candidate) => candidate.host))].join(',') || '-';
   const api = result.apiCalls.map((call) => `${call.status} ${call.path} type=${call.type}${call.bodyKind ? ` body=${call.bodyKind}/${call.bodyLength}` : ''}${call.mediaHosts?.length ? ` mediaHosts=${call.mediaHosts.join(',')}` : ''}${call.schema?.length ? ` schema=${call.schema.join(',')}` : ''}${call.keys ? ` keys=${call.keys}` : ''}${call.preview ? ` preview=${call.preview}` : ''}`).join(' ~ ') || '-';
-  annotate(`${result.provider} | ${result.sample} | page=${result.pageStatus} | candidates=${result.candidates.length} | verified=${verified.length} (${verified.map((candidate) => candidate.format).join(',') || '-'}) | hosts=${hosts} | api=${api} | title=${result.title}`);
+  annotate(`${result.provider} | ${result.sample} | page=${result.pageStatus} | candidates=${result.candidates.length} | verified=${verified.length} (${verified.map((candidate) => candidate.format).join(',') || '-'}) | hosts=${hosts} | api=${api} | playerCode=${result.playerCode.join(' || ') || '-'} | title=${result.title}`);
 }
