@@ -157,7 +157,7 @@ function annotate(level, message) {
 }
 
 async function main() {
-  const config = { ...getBaseConfig({}), providerTimeoutMs: 15_000 }; // No deployment secrets or overrides.
+  const config = { ...getBaseConfig({}), providerTimeoutMs: 25_000 }; // No deployment secrets or overrides.
   const general = process.argv.includes('--general');
   const selection = selectSmokeProviders({ general, config });
   if (!selection.length) {

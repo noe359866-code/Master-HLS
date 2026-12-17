@@ -191,7 +191,7 @@ Abre `https://tu-dominio/configure` y elige:
 
 - **Idioma** (`es-MX` por defecto) y **región** (`US` por defecto) para los títulos y equivalencias consultados internamente en Nuvio.
 - **Resultados**: máximo total y por proveedor, dentro de los límites del servidor.
-- **App y tiempo de espera**: Stremio (18 s), Nuvio (12 s), Wuplay (10 s) u Otras apps (15 s). Puedes ajustar el tiempo sin superar `PROVIDER_TIMEOUT_MS`; viaja en la URL como `app` y `timeout`.
+- **App y tiempo de espera**: Stremio (25 s), Nuvio (12 s), Wuplay (10 s) u Otras apps (15 s). Puedes ajustar el tiempo sin superar `PROVIDER_TIMEOUT_MS`; viaja en la URL como `app` y `timeout`.
 
 El configurador genera `https://tu-dominio/{config}/manifest.json` sin credenciales personales. Las URLs antiguas en base64 o cifradas siguen funcionando para **streams**, respetando idioma, región, límites y clave TMDB anterior si existe; `types` y `cats` antiguos se ignoran y **no** reactivan catálogos/fichas. La página nunca vuelve a mostrar una clave al reabrir `/{config}/configure`. Si posees una URL antigua en base64 con clave TMDB, recuerda que esa clave es legible para cualquiera que tenga el enlace: rótala si lo compartiste. Para preservar URLs cifradas previas, conserva su `CONFIG_SECRET` estable (mínimo 32 caracteres); sin él, esas URLs dejan de abrir. El endpoint `POST /config-link` sigue disponible para compatibilidad con clientes anteriores, pero el configurador no pide claves nuevas. Las antiguas opciones de P2P también se ignoran.
 
@@ -214,8 +214,8 @@ El configurador genera `https://tu-dominio/{config}/manifest.json` sin credencia
 | `TMDB_API_BASE` | `https://api.themoviedb.org/3` | Base TMDB solo si utilizas clave personal/proxy propio |
 | `VERIFY_STREAMS` | `1` | Verificar que cada URL responde antes de entregarla; `STRICT_MEDIA_HOST_ALLOWLIST=1` fuerza la verificación aunque aquí figure `0` |
 | `VERIFY_TIMEOUT_MS` | `5500` | Timeout por URL durante la verificación |
-| `PROVIDER_TIMEOUT_MS` | `18000` | Presupuesto máximo de **toda** la respuesta (Nuvio/Cinemeta o TMDB + proveedores + verificación + caché); `/configure` puede acortarlo |
-| `PER_PROVIDER_TIMEOUT_MS` | `10000` | Límite individual de Movy; nunca puede superar el presupuesto global |
+| `PROVIDER_TIMEOUT_MS` | `25000` | Presupuesto máximo de **toda** la respuesta (metadatos + Movy + verificación + caché); `/configure` puede acortarlo |
+| `PER_PROVIDER_TIMEOUT_MS` | `15000` | Límite individual del navegador de Movy; nunca puede superar el presupuesto global |
 | `STREAM_CACHE_TTL_MS` | `1800000` | TTL máximo de streams positivos completos y verificados; resultados parciales, no verificados y vacíos válidos duran como máximo 30 s, y los enlaces verificados se revalidan antes de entregarse |
 | `MAX_STREAMS` | `15` | Máximo de streams entregados a Stremio |
 | `MAX_STREAMS_PER_PROVIDER` | `5` | Máximo de streams por proveedor |

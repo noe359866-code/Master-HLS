@@ -130,8 +130,8 @@ function safeProviderError(error, config) {
 function runProvider(name, resolver, meta, config) {
   const parent = getRequestContext();
   const ms = Math.max(1, Math.min(
-    config.providerTimeoutMs || 18_000,
-    config.perProviderTimeoutMs || 10_000,
+    config.providerTimeoutMs || 25_000,
+    config.perProviderTimeoutMs || 15_000,
     remainingBudgetMs(),
   ));
   const startedAt = Date.now();
@@ -246,7 +246,7 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
   // The entire response, including TMDB, providers, verification AND a cache
   // recheck, has one deadline. A hanging stage cannot hold the HTTP response.
   try {
-    return await withBudget(config.providerTimeoutMs || 18_000, () =>
+    return await withBudget(config.providerTimeoutMs || 25_000, () =>
       resolveAllStreamsWithinBudget(target, config, { bypassCache, startedAt }), { enforce: true });
   } catch (error) {
     if (!(error instanceof BudgetExceededError)) throw error;
@@ -351,7 +351,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
   if (!cached) {
     // Reserve most of the request for providers and verification. Nested
     // budgets inherit the outer deadline; they cannot extend the client time.
-    const totalMs = config.providerTimeoutMs || 18_000;
+    const totalMs = config.providerTimeoutMs || 25_000;
     const metaMs = Math.max(1, Math.min(3500, Math.floor(totalMs * 0.20), remainingBudgetMs() - 150));
     let metadataError = null;
     const meta = await withBudget(metaMs, () => resolveMediaMetadata(target, config.tmdbApiKey, config.tmdbApiBase, config),

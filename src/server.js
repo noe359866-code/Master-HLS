@@ -404,7 +404,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         playbackDefaults: {
           maxStreams: baseConfig.maxStreams ?? 15,
           maxStreamsPerProvider: baseConfig.maxStreamsPerProvider ?? 5,
-          providerTimeoutMs: baseConfig.providerTimeoutMs ?? 18_000,
+          providerTimeoutMs: baseConfig.providerTimeoutMs ?? 25_000,
         },
         metadataDefaults: {
           lang: baseConfig.metadataLanguage || 'es-MX',

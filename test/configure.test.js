@@ -133,7 +133,7 @@ test('/configure only offers stream settings; old personal URLs keep their strea
   assert.match(page, /name="clientApp" value="nuvio"/);
   assert.match(page, /name="clientApp" value="wuplay"/);
   assert.match(page, /name="clientApp" value="otras"/);
-  assert.match(page, /id="timeout" type="number" min="5" max="18"/);
+  assert.match(page, /id="timeout" type="number" min="5" max="25"/);
   assert.match(page, /id="summaryApp"/);
   assert.match(page, /id="appHint"/);
   assert.match(page, /id="maxStreamsPerProvider" type="number" min="1" max="5"/);
@@ -174,7 +174,7 @@ test('/configure only offers stream settings; old personal URLs keep their strea
   const appPrefill = await (await fetch(`${base}/${appCfg}/configure`)).text();
   assert.match(appPrefill, /"app":"wuplay"/);
   assert.match(appPrefill, /"timeout":8/);
-  assert.match(appPrefill, /const TIMEOUT_MAX = 18;/);
+  assert.match(appPrefill, /const TIMEOUT_MAX = 25;/);
   assert.equal((await fetch(`${base}/bm90LWpzb24/manifest.json`)).status, 404);
 
   const landing = await (await fetch(`${base}/`)).text();

@@ -107,7 +107,7 @@ export function mergeConfig(base, user) {
   if (!user) return base;
   // The app preset (or the user's own seconds) can only shorten the server
   // budget, never exceed it: the deployment stays protected.
-  const serverMax = base.providerTimeoutMs ?? 18_000;
+  const serverMax = base.providerTimeoutMs ?? 25_000;
   const floor = Math.min(TIMEOUT_MIN_MS, serverMax);
   const requested = user.timeout ? user.timeout * 1000 : (getClientApp(user.app)?.timeoutMs ?? 0);
   const providerTimeoutMs = requested

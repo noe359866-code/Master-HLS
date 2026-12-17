@@ -39,7 +39,7 @@ export function summarizeResolution({ meta, streams = [], diagnostics = {} }, { 
 export async function main() {
   const defaults = getBaseConfig({});
   const activeProviders = providers.filter(([, flag]) => defaults[flag]);
-  const config = { ...defaults, providerTimeoutMs: 18_000 };
+  const config = { ...defaults, providerTimeoutMs: 25_000 };
   const runs = await Promise.all(activeProviders.map(async ([name, , resolve, samples]) => ({
     name,
     results: await Promise.all(samples.map(async (media) => ({ media, ...await probe(resolve, media, config) }))),

@@ -15,8 +15,8 @@ export const CLIENT_APPS = [
     id: 'stremio',
     label: 'Stremio',
     caption: 'Escritorio, móvil, TV y web',
-    timeoutMs: 18_000,
-    note: 'Stremio espera respuestas largas: se consultan todos los proveedores y se verifican los enlaces.',
+    timeoutMs: 25_000,
+    note: 'El navegador de Movy necesita unos segundos extra para resolver el enlace antes de verificarlo.',
   },
   {
     id: 'nuvio',
