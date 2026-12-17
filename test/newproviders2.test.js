@@ -10,6 +10,7 @@ import {
   resolveDramaFunStreams,
 } from '../src/providers/dramafun.js';
 import {
+  buildFlixHQSearchUrls,
   flixHQOrigins,
   parseFlixHQCards,
   parseFlixHQServers,
@@ -311,6 +312,7 @@ test('FlixHQ discovers allowlisted mirror hosts using the provider rule id', () 
   assert.ok(origins.includes('https://flixhq.to'));
   assert.ok(origins.includes('https://flixhq.ru'));
   assert.ok(origins.includes('https://flixhq.click'));
+  assert.ok(!origins.includes('https://img.icdn.my.id'), 'thumbnail-only hosts must never be used as catalog mirrors');
 });
 
 test('parseFlixHQCards reads movie and TV cards with their ids', () => {
@@ -377,7 +379,7 @@ test('resolveFlixHQStreams follows the live q search form, lists servers and res
 
   const streams = await resolveFlixHQStreams(
     { type: 'movie', title: 'The Hide', year: 2008 },
-    { flixhqBaseUrl: base, mediaHostAllowlist: '127.0.0.1:catalog|player|api|video' },
+    { flixhqBaseUrl: base, flixhqIncludeMirrors: false, mediaHostAllowlist: '127.0.0.1:catalog|player|api|video' },
   );
   assert.equal(streams.length, 1);
   assert.equal(streams[0].url, 'https://cdn.example/the-hide/master.m3u8');
@@ -386,29 +388,13 @@ test('resolveFlixHQStreams follows the live q search form, lists servers and res
   assert.ok(requests[0].startsWith('/search/?q='), 'match the current live form before trying legacy ?s= mirrors');
 });
 
-test('FlixHQ falls back to the slug search route used by independent clients', async (t) => {
-  const requests = [];
-  const { base } = await fixture(t, (req, res) => {
-    requests.push(req.url);
-    const url = new URL(req.url, 'http://fixture');
-    if (url.pathname === '/search/') {
-      res.writeHead(200, HTML);
-      res.end('<title>Search</title><form action="/search/" method="get"><input name="q"></form>');
-      return;
-    }
-    if (url.pathname.toLowerCase() === '/search/the-hide') {
-      res.writeHead(200, HTML);
-      res.end('<h3><a href="/movie/the-hide-8037/">The Hide</a></h3>');
-      return;
-    }
-    res.writeHead(404).end();
-  });
-
-  await resolveFlixHQStreams(
-    { type: 'movie', title: 'The Hide', year: 2008 },
-    { flixhqBaseUrl: base },
-  );
-  assert.ok(requests.some((request) => new URL(request, base).pathname.toLowerCase() === '/search/the-hide'));
+test('FlixHQ searches the current GET form first, then independent and legacy routes', () => {
+  assert.deepEqual(buildFlixHQSearchUrls('https://flixhqz.com/', 'The Hide'), [
+    'https://flixhqz.com/search/?q=The%20Hide',
+    'https://flixhqz.com/search/The-Hide',
+    'https://flixhqz.com/?s=The%20Hide',
+    'https://flixhqz.com/?q=The%20Hide',
+  ]);
 });
 
 test('resolveFlixHQStreams picks the requested season and episode for a series', async (t) => {
@@ -451,7 +437,7 @@ test('resolveFlixHQStreams picks the requested season and episode for a series',
 
   const streams = await resolveFlixHQStreams(
     { type: 'series', title: 'Breaking Bad', year: 2008, season: 2, episode: 2 },
-    { flixhqBaseUrl: base, mediaHostAllowlist: '127.0.0.1:catalog|player|api|video' },
+    { flixhqBaseUrl: base, flixhqIncludeMirrors: false, mediaHostAllowlist: '127.0.0.1:catalog|player|api|video' },
   );
   assert.equal(streams.length, 1);
   assert.equal(streams[0].url, 'https://cdn.example/bb/s02e02.m3u8');
