@@ -17,7 +17,6 @@ Addon de Stremio **solo para resolver streams** de películas, series y anime: e
 2. **SpinFlix** (`spinoff.link/pelis/#/`): búsqueda, verificación por IMDb/TMDB y resolución HLS (`.m3u8` + subtítulos `.vtt`) vía LaMovieBot (`/streamurl?embed_url=…`, respaldo `url=…`) y Vimeos.
 3. **Cuevana3** (`cuevanas3.pro`): búsqueda en API `/wp-api/v1` (por título localizado y `original_title`), paginación de episodios, resolución de `player.php` inline o con saltos intermedios y extracción de visores HLS/MP4.
 4. **FanPelis** (`fanpelis.to`): API `/api/rest/search` → `/episodes?post_id=…` → `/player?post_id=…` con respaldo HTML de búsqueda WordPress (`/?s=` → `/search/<q>/`), películas (`/peliculas/…`), series (`/series/…`) y anime (`/animes/…`). Selecciona el episodio por temporada/número (también espejos `-2`) y resuelve sus visores (Vimeos, VOE, VideoApp, …) a HLS/MP4.
-5. **PelisForte** (`www2.pelisforte.se`): adaptador opt-in; el sitio ha publicado principalmente descargas comprimidas (`mp4.nu/download.php` → 1fichier/Pixeldrain) sin reproductor online. `ENABLE_PELISFORTE=1` lo activa; `PELISFORTE_BASE_URL` cambia el dominio.
 6. **FlixLatam** (`flixlatam.com` / `embed69.org`): búsqueda de películas y series en Latino, Castellano y Subtitulado; prioriza Embed69 (con soporte Anubis PoW + descifrado AES-CBC de `dataLink`) con respaldo a `/vidurl/` y búsqueda HTML DooPlay. En el último sondeo interpretó servidores pero no produjo un stream verificado; Embed69 también respondió 403 de forma intermitente. Queda opt-in tras no verificar un HLS en el último smoke; `ENABLE_FLIXLATAM=1` la activa y `FLIXLATAM_BASE_URL` cambia el dominio.
 
 7. **CineCalidad** (`cinecalidad.org` / `www.cinecalidad.am`): usa la nueva API JSON `/wp-api/v1` de `cinecalidad.org` (películas, series y anime con Vimeos/VideoApp) con respaldo HTML a `www.cinecalidad.am` (`/ver-pelicula/`, `/ver-serie/`). **PelisJuanita** (`pelisjuanita.org`): API pública de catálogo (`/api/rest/v1`) y reproductor `videoapp.mov`/Vimeos. Ambos quedan opt-in: en las muestras live sus reproductores no dieron HLS/MP4 verificado, lo cual no demuestra que fallen todos los títulos ni todas las redes. Se pueden reactivar con `ENABLE_CINECALIDAD=1` / `ENABLE_PELISJUANITA=1`.
@@ -236,8 +235,8 @@ El configurador genera `https://tu-dominio/{config}/manifest.json` sin credencia
 | `HTTP_GLOBAL_CONCURRENCY` | `32` | Peticiones HTTP simultáneas globales |
 | `HTTP_HOST_CONCURRENCY` | `6` | Peticiones HTTP simultáneas por host |
 | `LOG_REQUESTS` | `1` | Log de una línea por cada resolución |
-| `ENABLE_*` | `1` | Activa/desactiva cada proveedor (`ENABLE_CUEVANA3`, `ENABLE_FANPELIS`, `ENABLE_PELISFORTE`, `ENABLE_CINECALIDAD`, `ENABLE_PELISJUANITA`, `ENABLE_LAMOVIE`, …) |
-| `*_BASE_URL` / `*_API_URL` | dominios oficiales | Sobrescribe el dominio de cada proveedor si cambia (`FANPELIS_BASE_URL`, `PELISFORTE_BASE_URL`, `CINECALIDAD_BASE_URL`, `LAMOVIE_BASE_URL`, …) |
+| `ENABLE_*` | `1` | Activa/desactiva cada proveedor (`ENABLE_CUEVANA3`, `ENABLE_FANPELIS`, `ENABLE_CINECALIDAD`, `ENABLE_PELISJUANITA`, `ENABLE_LAMOVIE`, …) |
+| `*_BASE_URL` / `*_API_URL` | dominios oficiales | Sobrescribe el dominio de cada proveedor si cambia (`FANPELIS_BASE_URL`, `CINECALIDAD_BASE_URL`, `LAMOVIE_BASE_URL`, …) |
 
 ## Desarrollo local y pruebas
 

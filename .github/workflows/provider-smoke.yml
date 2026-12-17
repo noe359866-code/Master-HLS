@@ -25,7 +25,6 @@ on:
       - 'src/providers/ganovideo.js'
       - 'src/providers/lamovie.js'
       - 'src/providers/pelis182.js'
-      - 'src/providers/pelisforte.js'
       - 'src/providers/pelisjuanita.js'
       - 'src/providers/spinflix.js'
       - 'src/providers/spanish-catalogs.js'

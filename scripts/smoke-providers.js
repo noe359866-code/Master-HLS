@@ -12,7 +12,6 @@ import { resolveFlixLatamStreams } from '../src/providers/flixlatam.js';
 import { resolveGanoVideoStreams } from '../src/providers/ganovideo.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
 import { resolvePelis182Streams } from '../src/providers/pelis182.js';
-import { resolvePelisForteStreams } from '../src/providers/pelisforte.js';
 import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
 import { resolveSpinFlixStreams } from '../src/providers/spinflix.js';
 import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
@@ -41,7 +40,6 @@ const PROVIDERS = [
   ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams, [...movieSamples, ...seriesSamples]],
   ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams, [...movieSamples, ...seriesSamples]],
   ['FanPelis', 'enableFanPelis', resolveFanPelisStreams, [...movieSamples, ...seriesSamples]],
-  ['PelisForte', 'enablePelisForte', resolvePelisForteStreams, [...movieSamples, ...seriesSamples]],
   ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams, [...movieSamples, ...seriesSamples]],
   ['Youplex', 'enableYouplex', resolveYouplexStreams, [...movieSamples, ...seriesSamples]],
   ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams, movieSamples],

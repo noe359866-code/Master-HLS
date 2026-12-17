@@ -72,7 +72,6 @@ export function getBaseConfig(env = process.env) {
     enableSpinFlix: envBool(env.ENABLE_SPINFLIX, false),
     enableCuevana3: envBool(env.ENABLE_CUEVANA3, false),
     enableFanPelis: envBool(env.ENABLE_FANPELIS, false),
-    enablePelisForte: envBool(env.ENABLE_PELISFORTE, false),
     // FlixLatam had no verified HLS in the latest live probe; keep opt-in.
     enableFlixLatam: envBool(env.ENABLE_FLIXLATAM, false),
     // Resolvers without a verified stream in the latest live run stay opt-in.
@@ -99,7 +98,6 @@ export function getBaseConfig(env = process.env) {
     cuevana3ApiUrl: normalizeOrigin(env.CUEVANA3_API_URL, 'https://cuevanas3.pro/wp-api/v1'),
     fanpelisBaseUrl: normalizeOrigin(env.FANPELIS_BASE_URL, 'https://fanpelis.to'),
     fanpelisApiUrl: normalizeOrigin(env.FANPELIS_API_URL, ''),
-    pelisforteBaseUrl: normalizeOrigin(env.PELISFORTE_BASE_URL, 'https://www2.pelisforte.se'),
     flixlatamBaseUrl: normalizeOrigin(env.FLIXLATAM_BASE_URL, 'https://flixlatam.com'),
     youplexBaseUrl: normalizeOrigin(env.YOUPLEX_BASE_URL, 'https://www.youplex.site'),
     youplexApiUrl: normalizeOrigin(env.YOUPLEX_API_URL, 'https://api.youplex.site'),

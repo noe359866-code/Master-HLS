@@ -6,7 +6,7 @@ import { classifyMediaUrl } from './stream.js';
 
 /* ------------------------------------------------------------------ *
  * Shared helpers for the WordPress / custom-CMS providers (FanPelis,
- * PelisForte, …): pull player embeds out of a detail/player page and
+ * providers such as Spanish catalogs: pull player embeds out of a detail/player page and
  * resolve them to direct HLS/MP4.
  * ------------------------------------------------------------------ */
 

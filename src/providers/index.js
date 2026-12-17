@@ -19,7 +19,6 @@ import { resolveCuevana3Streams } from './cuevana3.js';
 import { resolveFanPelisStreams } from './fanpelis.js';
 import { resolveFlixLatamStreams } from './flixlatam.js';
 import { resolvePelis182Streams } from './pelis182.js';
-import { resolvePelisForteStreams } from './pelisforte.js';
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
 import { resolveLaMovieStreams } from './lamovie.js';
 import { resolveCineCalidadStreams } from './spanish-catalogs.js';
@@ -228,7 +227,6 @@ const PROVIDER_RESOLVERS = [
   ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams],
   ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],
   ['FanPelis', 'enableFanPelis', resolveFanPelisStreams],
-  ['PelisForte', 'enablePelisForte', resolvePelisForteStreams],
   ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
   ['Youplex', 'enableYouplex', resolveYouplexStreams],
   ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],

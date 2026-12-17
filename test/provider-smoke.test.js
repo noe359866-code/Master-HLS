@@ -10,7 +10,7 @@ const request = `${origin}/?s=fixture`;
 
 test('general live diagnostics explicitly include all providers, including disabled ones', () => {
   const disabled = selectSmokeProviders({ general: true, config: {} });
-  assert.equal(disabled.length, 18);
+  assert.equal(disabled.length, 17);
   assert.ok(disabled.some(([name]) => name === 'AnimeFLV'));
   assert.ok(disabled.some(([name]) => name === 'VideoApp'));
   assert.deepEqual(selectSmokeProviders({ config: {} }), []);

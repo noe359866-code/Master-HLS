@@ -134,7 +134,6 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
     enablePelisJuanita: false,
     enableLaMovie: false,
     enableVideoApp: false,
-    enablePelisForte: false,
     enableFlixLatam: false,
     logRequests: false,
   };
@@ -149,7 +148,6 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.equal(health.version, version);
   assert.equal(health.providers.fanpelis, false);
-  assert.equal(health.providers.pelisforte, false);
   assert.ok(health.limits);
   assert.equal(health.limits.maxStreams, 15);
   assert.equal(health.limits.maxStreamsPerProvider, 5);
@@ -174,7 +172,7 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
   const defaults = getBaseConfig({});
   const enabledByDefault = ['enablePelis182', 'enableAnimeAV1'];
   const optInWithoutVerifiedLiveHls = [
-    'enableSpinFlix', 'enableCuevana3', 'enableFanPelis', 'enablePelisForte',
+    'enableSpinFlix', 'enableCuevana3', 'enableFanPelis',
     'enableFlixLatam', 'enableYouplex', 'enableCineCalidad', 'enablePelisJuanita',
     'enableLaMovie', 'enableVideoApp', 'enableVideoAPI', 'enableVidRift',
     'enableFlixHQ', 'enableGanoVideo', 'enableDramaFun', 'enableAnimeFLV',
@@ -188,10 +186,8 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
   assert.equal(getBaseConfig({ ENABLE_YOUPLEX: '0' }).enableYouplex, false);
   assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
-  assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '0' }).enablePelisForte, false);
   assert.equal(getBaseConfig({ ENABLE_FLIXLATAM: '0' }).enableFlixLatam, false);
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
-  assert.equal(defaults.pelisforteBaseUrl, 'https://www2.pelisforte.se');
   assert.equal(defaults.flixlatamBaseUrl, 'https://flixlatam.com');
   assert.equal(defaults.youplexBaseUrl, 'https://www.youplex.site');
   assert.equal(defaults.youplexApiUrl, 'https://api.youplex.site');
@@ -208,7 +204,7 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   // Provider names must NOT leak into the user-facing manifest description.
   for (const name of [
-    'FanPelis', 'PelisForte', 'FlixLatam', 'Youplex', 'Cuevana3', 'CineCalidad',
+    'FanPelis', 'FlixLatam', 'Youplex', 'Cuevana3', 'CineCalidad',
     'PelisJuanita', 'LaMovie', 'VideoApp', 'VideoAPI', 'VidRift', 'FlixHQ',
     'GanoVideo', 'DramaFun', 'AnimeFLV', 'AnimeAV1',
   ]) {
@@ -219,9 +215,8 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
   assert.deepEqual(health.internalMetadataSources, ['nuvio', 'cinemeta']);
   assert.ok(!Object.hasOwn(health, 'catalogSource'));
   assert.ok(!Object.hasOwn(health, 'catalogCount'));
-  assert.equal(Object.keys(health.providers).length, 18);
+  assert.equal(Object.keys(health.providers).length, 17);
   assert.equal(health.providers.animeflv, false);
-  assert.equal(health.providers.pelisforte, false);
   assert.equal(health.providers.flixlatam, false);
   assert.equal(health.providers.animeav1, true);
   assert.deepEqual(health.clientApps.map((app) => app.id), ['stremio', 'nuvio', 'wuplay', 'otras']);
@@ -231,7 +226,7 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
   for (const provider of ['pelis182', 'animeav1']) {
     assert.equal(health.providers[provider], true, `${provider} should be enabled by default`);
   }
-  for (const provider of ['animeflv', 'pelisforte', 'flixlatam', 'cinecalidad', 'lamovie', 'videoapp',
+  for (const provider of ['animeflv', 'flixlatam', 'cinecalidad', 'lamovie', 'videoapp',
     'videoapi', 'pelisjuanita', 'youplex', 'spinflix', 'cuevana3', 'fanpelis', 'vidrift', 'flixhq',
     'ganovideo', 'dramafun']) {
     assert.equal(health.providers[provider], false, `${provider} should be disabled by default`);
