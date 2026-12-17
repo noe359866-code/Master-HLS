@@ -82,7 +82,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
     Math.round(TIMEOUT_MIN_MS / 1000),
     Math.min(
       Math.round(TIMEOUT_MAX_MS / 1000),
-      Math.floor((playbackDefaults.providerTimeoutMs ?? 25_000) / 1000),
+      Math.floor((playbackDefaults.providerTimeoutMs ?? 30_000) / 1000),
     ),
   );
   const initialJson = jsonForScript({ ...(initial || {}), tmdb: undefined });
