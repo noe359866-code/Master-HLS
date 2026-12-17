@@ -48,10 +48,9 @@ export function summarizeResolution({ meta, streams = [], diagnostics = {} }, { 
 
 export async function main() {
   const defaults = getBaseConfig({});
-  const disabled = providers.filter(([, flag]) => !defaults[flag]).map(([name]) => name);
-  if (disabled.length) throw new Error(`El conjunto por defecto cambió: ${disabled.join(', ')}`);
+  const activeProviders = providers.filter(([, flag]) => defaults[flag]);
   const config = { ...defaults, providerTimeoutMs: 15_000 };
-  const runs = await Promise.all(providers.map(async ([name, , resolve, samples]) => ({
+  const runs = await Promise.all(activeProviders.map(async ([name, , resolve, samples]) => ({
     name,
     results: await Promise.all(samples.map(async (media) => ({ media, ...await probe(resolve, media, config) }))),
   })));

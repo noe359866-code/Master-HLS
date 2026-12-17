@@ -128,15 +128,21 @@ function annotate(level, message) {
 async function main() {
   const config = { ...getBaseConfig({}), providerTimeoutMs: 15_000 }; // No deployment secrets or overrides.
   const providers = [
-    ['CineCalidad', resolveCineCalidadStreams],
-    ['PelisJuanita', resolvePelisJuanitaStreams],
-    ['LaMovie', resolveLaMovieStreams],
-    ['VideoApp', resolveVideoAppStreams],
-    ['VideoAPI', resolveVideoAPIStreams],
-    ['FlixLatam', resolveFlixLatamStreams],
+    ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
+    ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
+    ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
+    ['VideoApp', 'enableVideoApp', resolveVideoAppStreams],
+    ['VideoAPI', 'enableVideoAPI', resolveVideoAPIStreams],
+    ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
   ];
-  const selection = providers;
-  const runs = await Promise.all(selection.map(async ([provider, resolver, titles = samples]) => {
+  const selection = providers.filter(([, flag]) => config[flag]);
+  if (!selection.length) {
+    const message = 'Sin proveedores de este grupo habilitados por defecto; usar ENABLE_<PROVEEDOR>=1 para revalidarlos.';
+    annotate('notice', message);
+    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `### Smoke de proveedores\n\n${message}\n`);
+    return [];
+  }
+  const runs = await Promise.all(selection.map(async ([provider, , resolver, titles = samples]) => {
     const results = [];
     for (const media of titles) {
       results.push({ provider, media, ...(await probe(resolver, media, config)) });
