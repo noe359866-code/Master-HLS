@@ -11,6 +11,7 @@ on:
       - 'scripts/compare-lamovie.js'
       - 'scripts/trace-lamovie-browser.js'
       - 'scripts/trace-pelisjuanita.js'
+      - 'scripts/probe-independent-providers.js'
       - 'src/config.js'
       - 'src/public-addons.js'
       - 'src/tmdb.js'
@@ -76,6 +77,13 @@ jobs:
         run: |
           export CHROME_PATH="$(command -v google-chrome)"
           node scripts/trace-pelisjuanita.js
+      - name: Sondear candidatos de otro proyecto con Chromium
+        if: github.event_name == 'push' || inputs.inspect_frontends
+        continue-on-error: true
+        run: |
+          export CHROME_PATH="$(command -v google-chrome)"
+          npm install --prefix "$RUNNER_TEMP/provider-browser" --no-package-lock --no-save playwright-core@1.59.1
+          node scripts/probe-independent-providers.js
       - name: Verificar otros proveedores sin credenciales
         if: success() || failure()
         run: node scripts/smoke-providers.js --general
