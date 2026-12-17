@@ -13,13 +13,17 @@ import {
   toStremioStream,
   verifyCandidatesParallel,
 } from '../utils/stream.js';
+import { resolveMovyStreams } from './movy.js';
+import { resolveSevenMoviesStreams } from './sevenmovies.js';
+import { resolveFlystreamStreams } from './flystream.js';
+import { resolveAnimeLatamStreams } from './animelatam.js';
 import { resolveAnimeAV1Streams } from './animeav1.js';
 import { resolveAnimeFLVStreams } from './animeflv.js';
 import { resolveCuevana3Streams } from './cuevana3.js';
 import { resolveFanPelisStreams } from './fanpelis.js';
 import { resolveFlixLatamStreams } from './flixlatam.js';
+import { resolveLatanimeStreams } from './latanime.js';
 import { resolvePelis182Streams } from './pelis182.js';
-import { resolvePelisForteStreams } from './pelisforte.js';
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
 import { resolveLaMovieStreams } from './lamovie.js';
 import { resolveCineCalidadStreams } from './spanish-catalogs.js';
@@ -27,7 +31,6 @@ import { resolveSpinFlixStreams } from './spinflix.js';
 import { resolveVideoAppStreams } from './videoapp.js';
 import { resolveVideoAPIStreams } from './videoapi.js';
 import { resolveVidRiftStreams } from './vidrift.js';
-import { resolveFlixHQStreams } from './flixhq.js';
 import { resolveGanoVideoStreams } from './ganovideo.js';
 import { resolveDramaFunStreams } from './dramafun.js';
 import { resolveYouplexStreams } from './youplex.js';
@@ -37,9 +40,8 @@ const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000
 /**
  * Allowlist decision for one extracted candidate: playable format (HLS/MP4/DASH)
  * and, when `strictHosts` is enabled, a host on the media allowlist (see
- * `utils/allowlist.js`). Rotating CDN hosts used by SpinFlix, Cuevana3,
- * Pelis182 and third-party extractors pass format checks without
- * requiring every dynamic CDN domain to be pre-registered.
+ * `utils/allowlist.js`). Movy's rotating CDN hosts pass format checks in the
+ * default mode without requiring every dynamic hostname to be pre-registered.
  */
 export function allowlistCandidate(candidate, { rules = buildMediaHostRules(), strictHosts = true } = {}) {
   const fmt = classifyMediaUrl(candidate?.url, candidate?.format);
@@ -132,8 +134,8 @@ function safeProviderError(error, config) {
 function runProvider(name, resolver, meta, config) {
   const parent = getRequestContext();
   const ms = Math.max(1, Math.min(
-    config.providerTimeoutMs || 18_000,
-    config.perProviderTimeoutMs || 7000,
+    config.providerTimeoutMs || 30_000,
+    config.perProviderTimeoutMs || 24_000,
     remainingBudgetMs(),
   ));
   const startedAt = Date.now();
@@ -224,12 +226,16 @@ export function clearStreamCache() {
 }
 
 const PROVIDER_RESOLVERS = [
+  ['Movy', 'enableMovy', resolveMovyStreams],
+  ['7Movies', 'enableSevenMovies', resolveSevenMoviesStreams],
+  ['FlyStream', 'enableFlyStream', resolveFlystreamStreams],
+  ['AnimeLatam', 'enableAnimeLatam', resolveAnimeLatamStreams],
+  ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
+  ['Latanime', 'enableLatanime', resolveLatanimeStreams],
   ['Pelis182', 'enablePelis182', resolvePelis182Streams],
   ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams],
   ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],
   ['FanPelis', 'enableFanPelis', resolveFanPelisStreams],
-  ['PelisForte', 'enablePelisForte', resolvePelisForteStreams],
-  ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
   ['Youplex', 'enableYouplex', resolveYouplexStreams],
   ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
@@ -237,7 +243,6 @@ const PROVIDER_RESOLVERS = [
   ['VideoApp', 'enableVideoApp', resolveVideoAppStreams],
   ['VideoAPI', 'enableVideoAPI', resolveVideoAPIStreams],
   ['VidRift', 'enableVidRift', resolveVidRiftStreams],
-  ['FlixHQ', 'enableFlixHQ', resolveFlixHQStreams],
   ['GanoVideo', 'enableGanoVideo', resolveGanoVideoStreams],
   ['DramaFun', 'enableDramaFun', resolveDramaFunStreams],
   ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams],
@@ -249,7 +254,7 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
   // The entire response, including TMDB, providers, verification AND a cache
   // recheck, has one deadline. A hanging stage cannot hold the HTTP response.
   try {
-    return await withBudget(config.providerTimeoutMs || 18_000, () =>
+    return await withBudget(config.providerTimeoutMs || 30_000, () =>
       resolveAllStreamsWithinBudget(target, config, { bypassCache, startedAt }), { enforce: true });
   } catch (error) {
     if (!(error instanceof BudgetExceededError)) throw error;
@@ -281,7 +286,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
   // the same process. Keep those results isolated without storing credentials
   // or signed provider URLs as plaintext cache keys.
   const sources = Object.entries(config)
-    .filter(([name]) => /(?:BaseUrl|ApiUrl)$/.test(name) || name === 'youplexScraperSecret')
+    .filter(([name]) => /(?:BaseUrl|ApiUrl|Api|EncryptUrl)$/.test(name) || name === 'youplexScraperSecret')
     .sort(([a], [b]) => a.localeCompare(b));
   const cacheKey = JSON.stringify({
     raw: target.rawId,
@@ -354,7 +359,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
   if (!cached) {
     // Reserve most of the request for providers and verification. Nested
     // budgets inherit the outer deadline; they cannot extend the client time.
-    const totalMs = config.providerTimeoutMs || 18_000;
+    const totalMs = config.providerTimeoutMs || 30_000;
     const metaMs = Math.max(1, Math.min(3500, Math.floor(totalMs * 0.20), remainingBudgetMs() - 150));
     let metadataError = null;
     const meta = await withBudget(metaMs, () => resolveMediaMetadata(target, config.tmdbApiKey, config.tmdbApiBase, config),
@@ -370,7 +375,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     });
 
     const remaining = remainingBudgetMs();
-    const verifyReserve = verifyRequired ? Math.min(4000, Math.floor(remaining * 0.25)) : 0;
+    const verifyReserve = verifyRequired ? Math.min(2500, Math.floor(remaining * 0.15)) : 0;
     const providerMs = Math.max(1, remaining - verifyReserve - 150);
     const settled = await withBudget(providerMs, () => Promise.all(
       enabledProviders.map(([name, , resolver]) => runProvider(name, resolver, meta, config)),
@@ -485,8 +490,10 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
       if (finalCandidates.length > 0) {
         // With verification switched off there is no safe recheck on a cache
         // hit. Limit unverified signed links to a brief window as well.
-        const ttl = meta.metadataIncomplete || !verifyRequired
-          ? Math.min(maxTtl, PARTIAL_METADATA_TTL_MS) : maxTtl;
+        const ttl = finalCandidates.some((candidate) => candidate.provider === 'FlyStream')
+          ? Math.min(maxTtl, 30_000)
+          : meta.metadataIncomplete || !verifyRequired
+            ? Math.min(maxTtl, PARTIAL_METADATA_TTL_MS) : maxTtl;
         streamCache.set(cacheKey, cached, ttl);
       } else if (!meta.metadataIncomplete && Array.isArray(meta.titles) && meta.titles.length > 0) {
         streamCache.set(cacheKey, cached, Math.min(maxTtl, PARTIAL_METADATA_TTL_MS));

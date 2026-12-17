@@ -1,18 +1,48 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
-import { describePage, probe } from '../scripts/smoke-providers.js';
+import { coverageStatus, describePage, probe, selectSmokeProviders } from '../scripts/smoke-providers.js';
 import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
 import { clearVerifyCache } from '../src/utils/stream.js';
 
 const origin = 'https://provider.example';
 const request = `${origin}/?s=fixture`;
 
+test('live diagnostics include the three investigated sources, enabled by default', () => {
+  const providers = selectSmokeProviders({ general: true, config: {} });
+  assert.deepEqual(providers.map(([name]) => name), ['Movy', '7Movies', 'FlyStream']);
+  assert.deepEqual(selectSmokeProviders({ config: {} }), []);
+  assert.deepEqual(selectSmokeProviders().map(([name]) => name), ['Movy', '7Movies', 'FlyStream']);
+  assert.deepEqual(selectSmokeProviders({ config: { enableFlyStream: false, enableMovy: true } }).map(([name]) => name), ['Movy']);
+});
+
+test('coverage labels count verified HLS and MP4 for movies and series', () => {
+  const movieAndSeries = (movie, series) => [
+    { provider: 'Movy', media: { type: 'movie' }, ...movie },
+    { provider: 'Movy', media: { type: 'series' }, ...series },
+  ];
+  assert.equal(coverageStatus(movieAndSeries({ hls: 1 }, { verified: 0 })), 'cobertura parcial');
+  assert.equal(coverageStatus(movieAndSeries({ verified: 0 }, { verified: 0 })), 'sin streams verificados');
+  assert.equal(coverageStatus(movieAndSeries({ verified: 1 }, { verified: 1 })), 'streams verificados');
+});
+
 test('a structural HTTP diagnosis does not treat a challenge page as a successful search', () => {
   const response = { ok: true, status: 200, url: request, text: '<title>Just a moment...</title><form id="challenge-form"></form>' };
   assert.equal(describePage(response, request).kind, 'acceso-restringido');
   assert.equal(describePage({ ok: false, status: 403 }, request).kind, 'acceso-restringido');
   assert.equal(describePage({ ok: false, status: 0, error: 'HTTP timeout' }, request).kind, 'timeout');
+});
+
+test('page diagnosis captures only same-origin search form method/action, never query secrets', () => {
+  const response = {
+    ok: true, status: 200, url: request,
+    text: '<form action="/search?token=secret" method="get"><input name="q"></form>' +
+      '<form action="https://evil.example/steal" method="post"><input name="search"></form>',
+  };
+  const info = describePage(response, request);
+  assert.deepEqual(info.fields, ['q', 'search']);
+  assert.deepEqual(info.formRoutes, ['get:/search']);
+  assert.doesNotMatch(JSON.stringify(info), /secret|evil\.example|steal/);
 });
 
 test('the live probe tests the actual HLS response, not just search or extraction', async (t) => {

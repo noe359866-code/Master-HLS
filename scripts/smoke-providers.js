@@ -2,20 +2,46 @@ import { appendFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import * as cheerio from 'cheerio';
 import { getBaseConfig } from '../src/config.js';
-import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
-import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
-import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
-import { resolveVideoAppStreams } from '../src/providers/videoapp.js';
-import { resolveVideoAPIStreams } from '../src/providers/videoapi.js';
-import { resolveFlixLatamStreams } from '../src/providers/flixlatam.js';
+import { resolveMovyStreams } from '../src/providers/movy.js';
+import { resolveSevenMoviesStreams } from '../src/providers/sevenmovies.js';
+import { resolveFlystreamStreams } from '../src/providers/flystream.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
+import { fetchText } from '../src/utils/http.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
 
-const samples = [
+const movieSamples = [
   { type: 'movie', title: 'Interstellar', titles: ['Interestelar'], year: 2014, tmdbId: 157336, imdbId: 'tt0816692' },
   { type: 'movie', title: 'Inception', titles: ['El origen'], year: 2010, tmdbId: 27205, imdbId: 'tt1375666' },
+];
+const seriesSamples = [
   { type: 'series', title: 'Breaking Bad', year: 2008, tmdbId: 1396, imdbId: 'tt0903747', season: 1, episode: 1 },
 ];
+
+
+// Smoke each adapter even when it is intentionally disabled in production.
+// A search page or iframe is not sufficient: probe() verifies the final HLS.
+const PROVIDERS = [
+  ['Movy', 'enableMovy', resolveMovyStreams, [...movieSamples, ...seriesSamples]],
+  ['7Movies', 'enableSevenMovies', resolveSevenMoviesStreams, [...movieSamples, ...seriesSamples]],
+  ['FlyStream', 'enableFlyStream', resolveFlystreamStreams, [...movieSamples, ...seriesSamples]],
+];
+
+export function selectSmokeProviders({ general = false, config = getBaseConfig({}) } = {}) {
+  return general ? PROVIDERS : PROVIDERS.filter(([, flag]) => config[flag]);
+}
+
+function expectedTypesFor() {
+  return ['movie', 'series'];
+}
+
+/** Distinguish an entirely empty sample from a provider that works for one type. */
+export function coverageStatus(run) {
+  const provider = run[0]?.provider;
+  const expected = expectedTypesFor(provider);
+  const covered = expected.filter((type) => run.some((item) => item.media.type === type && (item.verified > 0 || item.hls > 0)));
+  if (covered.length === expected.length) return 'streams verificados';
+  return covered.length ? 'cobertura parcial' : 'sin streams verificados';
+}
 
 function transportError(response) {
   const message = response.error || '';
@@ -50,9 +76,16 @@ export function describePage(response, requestedUrl) {
   });
   const fields = [...new Set($('form input[name]').map((_, el) => $(el).attr('name')).get())]
     .filter((name) => /^(s|q|search|query|keyword|keywords|buscar|term)$/i.test(name)).slice(0, 4);
+  const formRoutes = [...new Set($('form').toArray().map((el) => {
+    let action;
+    try { action = new URL($(el).attr('action') || url.pathname, url); } catch { return ''; }
+    if (action.origin !== url.origin) return '';
+    const method = String($(el).attr('method') || 'get').toLowerCase();
+    return `${method}:${action.pathname}`;
+  }).filter(Boolean))].slice(0, 3);
   return {
     ...info, title, kind: restricted ? 'acceso-restringido' : parking ? 'dominio-aparcado' : 'html',
-    internal: internal.size, detailLinks, fields,
+    internal: internal.size, detailLinks, fields, formRoutes,
     prefixes: [...prefixes].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([prefix, n]) => `${prefix}:${n}`),
     players: $('iframe, video, [data-embed], [data-player], [data-iframe]').length,
   };
@@ -106,8 +139,26 @@ export async function probe(resolve, media, config) {
       onIncomplete: () => { verificationTimedOut = true; },
     }));
     const hls = verified.filter((candidate) => candidate.format === 'hls').length;
+    if (!verified.length && candidates.length) {
+      await withBudget(6000, () => Promise.all(candidates.slice(0, 3).map(async (candidate) => {
+        const response = await fetchText(candidate.url, {
+          headers: { ...(candidate.headers || {}), Range: 'bytes=0-2047' },
+          timeoutMs: 3500,
+          retries: 0,
+          maxBytes: 2048,
+        });
+        let host = 'host-desconocido';
+        try { host = new URL(response.url || candidate.url).host; } catch { /* omit malformed */ }
+        const contentType = String(response.contentType || '').toLowerCase();
+        const kind = /mpegurl|vnd\.apple\.mpegurl/.test(contentType) ? 'hls'
+          : /video\/mp4/.test(contentType) ? 'mp4'
+            : /text\/html|json/.test(contentType) ? 'bloqueo-html-json'
+              : response.ok ? 'respuesta-sin-tipo-media' : response.status ? 'http-error' : 'sin-respuesta';
+        trace.push({ stage: 'verificacion-final', host, status: response.status || 0, kind, format: candidate.format });
+      }))).catch(() => {});
+    }
     const reason = hls ? 'hls-verificado'
-      : verified.length ? 'sin-hls-verificado'
+      : verified.length ? 'mp4-verificado'
         : verificationTimedOut ? 'timeout-verificacion' : 'enlaces-no-verificados';
     return makeResult(reason, candidates.length, verified.length, hls);
   } catch {
@@ -118,7 +169,7 @@ export async function probe(resolve, media, config) {
 export function compact(entry) {
   if (!entry.host) return entry.stage;
   const shape = entry.kind === 'html'
-    ? ` internos=${entry.internal} fichas=${entry.detailLinks} player=${entry.players} formas=${entry.fields.join(',') || '-'} rutas=${entry.prefixes.join(',') || '-'} titulo=${entry.title || '-'}`
+    ? ` internos=${entry.internal} fichas=${entry.detailLinks} player=${entry.players} formas=${entry.fields.join(',') || '-'}@${entry.formRoutes?.join(',') || '-'} rutas=${entry.prefixes.join(',') || '-'} titulo=${entry.title || '-'}`
     : entry.kind === 'json' ? ` entradas=${entry.entries ?? 'esquema-no-reconocido'}` : '';
   return `${entry.stage} ${entry.host} ${entry.status || '-'} ${entry.kind}${entry.redirected ? ' redirigido' : ''}${entry.matched ? ' coincide' : ''}${shape}`;
 }
@@ -129,53 +180,77 @@ function annotate(level, message) {
 }
 
 async function main() {
-  const config = { ...getBaseConfig({}), providerTimeoutMs: 15_000 }; // No deployment secrets or overrides.
-  const providers = [
-    ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
-    ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
-    ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
-    ['VideoApp', 'enableVideoApp', resolveVideoAppStreams],
-    ['VideoAPI', 'enableVideoAPI', resolveVideoAPIStreams],
-    ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
-  ];
-  const selection = providers.filter(([, flag]) => config[flag]);
+  const config = { ...getBaseConfig({}), providerTimeoutMs: 30_000 }; // No deployment secrets or overrides.
+  const general = process.argv.includes('--general');
+  const selection = selectSmokeProviders({ general, config });
   if (!selection.length) {
-    const message = 'Sin proveedores de este grupo habilitados por defecto; usar ENABLE_<PROVEEDOR>=1 para revalidarlos.';
+    const message = 'No hay proveedores del grupo habilitados; el modo normal solo valida flags activos. Usa --general para diagnosticar todos.';
     annotate('notice', message);
     if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `### Smoke de proveedores\n\n${message}\n`);
     return [];
   }
-  const runs = await Promise.all(selection.map(async ([provider, , resolver, titles = samples]) => {
+  const runs = await Promise.all(selection.map(async ([provider, , resolver, titles]) => {
     const results = [];
     for (const media of titles) {
       results.push({ provider, media, ...(await probe(resolver, media, config)) });
     }
     return results;
   }));
-  const summary = ['### Prueba de proveedores — película y episodio', '',
-    '| Proveedor | Muestra | Resultado | Candidatos | Streams verificados | HLS |', '| --- | --- | --- | ---: | ---: | ---: |'];
-  // GitHub Actions only retains ten annotations per step. Emit one per
-  // provider, not one per sample, so the last providers remain diagnosable.
+  const generalDetails = [];
+  const summary = [general
+    ? '### Diagnóstico en vivo de todos los proveedores (incluidos los desactivados)'
+    : '### Prueba de proveedores habilitados', '',
+    '| Proveedor | Muestra | Resultado | Candidatos | Streams verificados | HLS | Evidencia (host/etapa) |',
+    '| --- | --- | --- | ---: | ---: | ---: | --- |'];
+  // Persist bounded structural traces for every provider. General mode batches
+  // diagnostics into a few annotations to stay below GitHub's per-step limit.
   for (const run of runs) {
     const provider = run[0].provider;
     const details = [];
     for (const { media, reason, found, verified, hls, trace } of run) {
       const label = media.type === 'series' ? `${media.title} S${media.season}E${media.episode}` : `${media.title} (${media.year})`;
-      details.push(`${label}: ${reason}, ${found} candidatos, ${verified} streams verificados (${hls} HLS). ${trace.map(compact).join(' ~ ')}`);
-      summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} | ${hls} |`);
+      const evidence = trace.map(compact).join(' ~ ') || '-';
+      details.push(`${label}: ${reason}, ${found} candidatos, ${verified} streams verificados (${hls} HLS). ${evidence}`);
+      summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} | ${hls} | ${evidence.replaceAll('|', '\\|')} |`);
     }
-    annotate(run.some(({ hls }) => hls > 0) ? 'notice' : 'warning', `${provider}: ${details.join(' | ')}`);
+    const detail = `${provider}: ${details.join(' | ')}`;
+    const coverage = coverageStatus(run);
+    if (general) generalDetails.push({ provider, detail, coverage });
+    else annotate(coverage === 'streams verificados' ? 'notice' : 'warning', `${coverage}: ${detail}`);
   }
-  // Require a media verification for each content type supported by the provider.
-  const failed = runs.filter((run) => {
-    const expectedTypes = ({ CineCalidad: ['movie'] })[run[0].provider] || ['movie', 'series'];
-    return !expectedTypes.every((type) => run.some((item) => item.media.type === type && item.hls > 0));
-  });
+  // Fully qualify only when each content type sampled for that provider works.
+  const failed = runs.filter((run) => coverageStatus(run) !== 'streams verificados');
   if (failed.length) {
-    const line = `Sin HLS verificado en la cobertura esperada: ${failed.map((run) => run[0].provider).join(', ')}.`;
+    const line = `No se verificaron streams para todas las muestras: ${failed.map((run) => `${run[0].provider}=${coverageStatus(run)}`).join(', ')}.`;
     summary.push('', line);
-    annotate('error', line);
-    process.exitCode = 1;
+    if (general) {
+      // Optional providers are intentionally not production-enabled until they
+      // produce verified media; their failure is diagnostic, not CI breakage.
+      annotate('warning', line);
+    } else {
+      annotate('error', line);
+      process.exitCode = 1;
+    }
+  }
+  const requiredProvider = process.argv.find((arg) => arg.startsWith('--require-provider='))
+    ?.slice('--require-provider='.length);
+  if (requiredProvider) {
+    const matching = runs.find((run) => run[0]?.provider.toLowerCase() === requiredProvider.toLowerCase());
+    if (!matching?.some(({ verified }) => verified > 0)) {
+      annotate('error', `El proveedor obligatorio ${requiredProvider} no entregó ningún stream verificado en las muestras.`);
+      process.exitCode = 1;
+    }
+  }
+  if (general) {
+    for (let index = 0; index < generalDetails.length; index += 3) {
+      const batch = generalDetails.slice(index, index + 3);
+      const body = batch.map(({ provider, detail, coverage }) =>
+        `${provider} [${coverage}]: ${detail}`,
+      ).join(' || ');
+      annotate(batch.some(({ coverage }) => coverage !== 'streams verificados') ? 'warning' : 'notice',
+        `Diagnóstico general ${index + 1}-${index + batch.length}/${generalDetails.length}: ${body}`);
+    }
+    summary.push('', 'Este diagnóstico no habilita proveedores automáticamente. Solo se conserva como activo el resolver que supere la verificación de medios.');
   }
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${summary.join('\n')}\n`);
 }

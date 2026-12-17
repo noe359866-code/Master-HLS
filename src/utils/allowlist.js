@@ -24,6 +24,34 @@
  */
 
 export const MEDIA_HOST_RULES = [
+  /* --------------------------------- Movy --------------------------------- */
+  {
+    id: 'movy',
+    hosts: [
+      { host: 'movy.sx', roles: ['catalog', 'player', 'api'], subdomains: true },
+      { host: 'moon.goldenkite.top', roles: ['video'] },
+      { host: 'olivewave.top', roles: ['video'], subdomains: true },
+      { host: 'mildtrail.top', roles: ['video'], subdomains: true },
+    ],
+  },
+  /* ----------------------------- 7Movies / VidLink ----------------------- */
+  {
+    id: 'sevenmovies',
+    hosts: [
+      { host: '7movies.ac', roles: ['catalog', 'player', 'api'], subdomains: true },
+      { host: 'vidlink.pro', roles: ['player', 'api'], subdomains: true },
+      { host: 'enc-dec.app', roles: ['api'], subdomains: true },
+      { host: 'hakunaymatata.com', roles: ['video'], subdomains: true },
+    ],
+  },
+  /* ------------------------------- FlyStream ----------------------------- */
+  {
+    id: 'flystream',
+    hosts: [
+      { host: 'flystream.net', roles: ['catalog', 'player', 'api', 'video'], subdomains: true },
+    ],
+  },
+
   /* ------------------------------- VideoAPI ------------------------------ */
   {
     id: 'videoapi',
@@ -49,19 +77,6 @@ export const MEDIA_HOST_RULES = [
       // Orion / Evion / Vexon / BigBang / self-host failover relays.
       { host: 'orion-cdn.net', roles: ['video'], subdomains: true },
       { host: 'orionstream.net', roles: ['video'], subdomains: true },
-    ],
-  },
-
-  /* -------------------------------- FlixHQ ------------------------------- */
-  {
-    id: 'flixhq',
-    hosts: [
-      { host: 'flixhqz.com', roles: ['catalog', 'player', 'api'], subdomains: true },
-      { host: 'flixhq.to', roles: ['catalog', 'player', 'api'], subdomains: true },
-      { host: 'flixhq.ru', roles: ['catalog', 'player', 'api'], subdomains: true },
-      { host: 'flixhq.click', roles: ['catalog', 'player', 'api'], subdomains: true },
-      // Video thumbnails/covers (not used for playback, listed for clarity).
-      { host: 'img.icdn.my.id', roles: ['catalog'], subdomains: true },
     ],
   },
 
@@ -224,8 +239,7 @@ export function buildMediaHostRules(config = {}) {
 
 /**
  * Pick the first URL from `urls` whose host is allowlisted with one of `roles`.
- * Used to probe mirror variants of the same route (e.g. FlixHQ's `/ajax/…`
- * paths) only on origins the operator trusts.
+ * Used to probe mirror variants only on origins the operator trusts.
  */
 export function firstAllowlistedUrl(urls, roles = [], options = {}) {
   for (const raw of Array.isArray(urls) ? urls : []) {

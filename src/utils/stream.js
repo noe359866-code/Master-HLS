@@ -121,6 +121,9 @@ export function normalizeLanguage(rawLang = '') {
   if (!s || /^(?:no\s+identificado|unknown|und|n\/[da]|sin\s+idioma)$/i.test(s)) {
     return { code: 'UNK', label: '🎧 Audio N/D' };
   }
+  if (/\b(?:audio original|original audio|idioma original|vo original)\b/i.test(s)) {
+    return { code: 'ORG', label: '🎙 Audio original' };
+  }
   if (/\b(?:dual|multi(?:audio|lenguaje)?)\b/.test(s) || (/latino/.test(s) && /ingl[eé]s|english/.test(s))) {
     return { code: 'DUAL', label: '🌐 Dual' };
   }
@@ -315,7 +318,7 @@ export function detectDashAudioLanguage(xml = '') {
 function resolveVerifiedLanguage(currentLang, detectedLanguage) {
   if (!detectedLanguage) return currentLang;
   const currentCode = normalizeLanguage(currentLang).code;
-  if (currentCode === 'UNK') return detectedLanguage;
+  if (currentCode === 'UNK' || currentCode === 'ORG') return detectedLanguage;
   if (detectedLanguage === 'DUAL') return 'DUAL';
   if (detectedLanguage === 'ENG' && currentCode !== 'ENG' && currentCode !== 'SUB') {
     return 'ENG';
@@ -808,6 +811,8 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
         'User-Agent': userAgent,
         ...(referer ? { Referer: referer } : {}),
         ...(origin ? { Origin: origin } : {}),
+        ...(candidate.provider === 'FlyStream' && candidate.headers?.Cookie
+          ? { Cookie: candidate.headers.Cookie } : {}),
       },
     };
   }

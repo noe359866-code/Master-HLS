@@ -66,24 +66,13 @@ function getPublicBaseUrl(req, config) {
 
 export function buildManifest(config, baseUrl = '') {
   const activeProviders = [
-    config.enablePelis182 ? 'Pelis182' : null,
-    config.enableSpinFlix ? 'SpinFlix' : null,
-    config.enableCuevana3 ? 'Cuevana3' : null,
-    config.enableFanPelis ? 'FanPelis' : null,
-    config.enablePelisForte ? 'PelisForte' : null,
-    config.enableFlixLatam ? 'FlixLatam' : null,
-    config.enableYouplex ? 'Youplex' : null,
-    config.enableCineCalidad ? 'CineCalidad' : null,
-    config.enablePelisJuanita ? 'PelisJuanita' : null,
-    config.enableLaMovie ? 'LaMovie' : null,
-    config.enableVideoApp ? 'VideoApp' : null,
-    config.enableVideoAPI ? 'VideoAPI' : null,
-    config.enableVidRift ? 'VidRift' : null,
-    config.enableFlixHQ ? 'FlixHQ' : null,
-    config.enableGanoVideo ? 'GanoVideo' : null,
-    config.enableDramaFun ? 'DramaFun' : null,
-    config.enableAnimeFLV ? 'AnimeFLV' : null,
-    config.enableAnimeAV1 ? 'AnimeAV1' : null,
+    config.enableMovy && 'Movy',
+    config.enableSevenMovies && '7Movies',
+    config.enableFlyStream && 'FlyStream',
+    config.enableAnimeLatam && 'AnimeLatam',
+    config.enableAnimeFLV && 'AnimeFLV',
+    config.enableFlixLatam && 'FlixLatam',
+    config.enableLatanime && 'Latanime',
   ].filter(Boolean);
 
   // Nuvio and Cinemeta only help resolve IMDb/TMDB IDs to titles internally.
@@ -363,24 +352,9 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       streamOnly: true,
       directStreamsOnly: true,
       providers: {
-        pelis182: baseConfig.enablePelis182,
-        spinflix: baseConfig.enableSpinFlix,
-        cuevana3: baseConfig.enableCuevana3,
-        fanpelis: baseConfig.enableFanPelis,
-        pelisforte: baseConfig.enablePelisForte,
-        flixlatam: baseConfig.enableFlixLatam,
-        youplex: baseConfig.enableYouplex,
-        cinecalidad: baseConfig.enableCineCalidad,
-        pelisjuanita: baseConfig.enablePelisJuanita,
-        lamovie: baseConfig.enableLaMovie,
-        videoapp: baseConfig.enableVideoApp,
-        videoapi: baseConfig.enableVideoAPI,
-        vidrift: baseConfig.enableVidRift,
-        flixhq: baseConfig.enableFlixHQ,
-        ganovideo: baseConfig.enableGanoVideo,
-        dramafun: baseConfig.enableDramaFun,
-        animeflv: baseConfig.enableAnimeFLV,
-        animeav1: baseConfig.enableAnimeAV1,
+        movy: baseConfig.enableMovy,
+        sevenMovies: baseConfig.enableSevenMovies,
+        flyStream: baseConfig.enableFlyStream,
       },
       limits: {
         maxStreams: baseConfig.maxStreams,
@@ -442,7 +416,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         playbackDefaults: {
           maxStreams: baseConfig.maxStreams ?? 15,
           maxStreamsPerProvider: baseConfig.maxStreamsPerProvider ?? 5,
-          providerTimeoutMs: baseConfig.providerTimeoutMs ?? 18_000,
+          providerTimeoutMs: baseConfig.providerTimeoutMs ?? 30_000,
         },
         metadataDefaults: {
           lang: baseConfig.metadataLanguage || 'es-MX',

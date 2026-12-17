@@ -406,6 +406,7 @@ test('normalizeLanguage never labels unknown or English streams as Latino', () =
   assert.deepEqual(normalizeLanguage('LAT'), { code: 'LAT', label: '🇲🇽 Latino' });
   assert.deepEqual(normalizeLanguage('CAST'), { code: 'CAST', label: '🇪🇸 Castellano' });
   assert.deepEqual(normalizeLanguage('DUAL'), { code: 'DUAL', label: '🌐 Dual' });
+  assert.deepEqual(normalizeLanguage('Audio original'), { code: 'ORG', label: '🎙 Audio original' });
   // Word boundaries prevent substrings like "template" from triggering LAT.
   assert.equal(normalizeLanguage('template').code, 'TEMPLATE');
 });

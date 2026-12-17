@@ -67,7 +67,7 @@ test('classifyContentType separates playable media from HTML/JSON answers', () =
 /* -------------------------------- allowlist ------------------------------- */
 
 test('the provider allowlist declares catalog, player, API and video hosts', () => {
-  for (const id of ['videoapi', 'vidrift', 'flixhq', 'ganovideo', 'dramafun']) {
+  for (const id of ['videoapi', 'vidrift', 'ganovideo', 'dramafun']) {
     const catalog = allowedHostsFor(id, ['catalog']);
     assert.ok(catalog.length > 0, `${id} must expose at least one catalog host`);
   }
@@ -76,7 +76,6 @@ test('the provider allowlist declares catalog, player, API and video hosts', () 
   assert.equal(findHostRule('https://embed.vidrift.net/embed/movie/1')?.rule, 'vidrift');
   assert.equal(findHostRule('https://cdn.vidrift.net/relay/a/master.m3u8')?.rule, 'vidrift');
   assert.equal(findHostRule('https://videoapi.la/e/tv/1399/1/1')?.rule, 'videoapi');
-  assert.equal(findHostRule('https://flixhqz.com/ajax/movie/episodes/1')?.rule, 'flixhq');
   assert.equal(findHostRule('https://unknown-host.example/a/master.m3u8'), null);
 });
 
@@ -111,8 +110,8 @@ test('MEDIA_HOST_ALLOWLIST extends the allowlist but never removes official rule
 test('firstAllowlistedUrl only returns trusted origins', () => {
   const rules = buildMediaHostRules({});
   assert.equal(
-    firstAllowlistedUrl(['https://evil.example/ajax/1', 'https://flixhqz.com/ajax/1'], ['catalog'], { rules }),
-    'https://flixhqz.com/ajax/1',
+    firstAllowlistedUrl(['https://evil.example/ajax/1', 'https://ganovideo.com/ajax/1'], ['catalog'], { rules }),
+    'https://ganovideo.com/ajax/1',
   );
   assert.equal(firstAllowlistedUrl(['https://evil.example/ajax/1'], ['catalog'], { rules }), '');
 });
@@ -230,7 +229,7 @@ test('/health reports the media formats and the official allowlist', async (t) =
   const health = await (await fetch(`${base}/health`)).json();
   assert.deepEqual(health.mediaFormats, ['hls', 'mp4', 'dash->hls|mp4']);
   const ids = health.mediaAllowlist.map((rule) => rule.id);
-  for (const id of ['videoapi', 'vidrift', 'flixhq', 'ganovideo', 'dramafun']) {
+  for (const id of ['videoapi', 'vidrift', 'ganovideo', 'dramafun']) {
     assert.ok(ids.includes(id), `allowlist must expose ${id}`);
   }
   const vidrift = health.mediaAllowlist.find((rule) => rule.id === 'vidrift');

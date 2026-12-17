@@ -48,8 +48,8 @@ export function getBaseConfig(env = process.env) {
     requestsPerMinute: envInt(env.REQUESTS_PER_MINUTE, 60, 1),
     maxActiveResolutions: envInt(env.MAX_ACTIVE_RESOLUTIONS, 8, 1),
     trustProxyHops: envInt(env.TRUST_PROXY_HOPS, 0, 0),
-    providerTimeoutMs: envInt(env.PROVIDER_TIMEOUT_MS, 18_000, 2000),
-    perProviderTimeoutMs: envInt(env.PER_PROVIDER_TIMEOUT_MS, 7000, 1000),
+    providerTimeoutMs: envInt(env.PROVIDER_TIMEOUT_MS, 30_000, 2000),
+    perProviderTimeoutMs: envInt(env.PER_PROVIDER_TIMEOUT_MS, 24_000, 1000),
     streamCacheTtlMs: envInt(env.STREAM_CACHE_TTL_MS, 30 * 60 * 1000, 1000),
     // Final stream list caps (Stremio UX: avoid 40 near-duplicate entries).
     maxStreams: envInt(env.MAX_STREAMS, 15, 1),
@@ -66,41 +66,44 @@ export function getBaseConfig(env = process.env) {
     // MEDIA_HOST_ALLOWLIST. Disabled by default so rotating CDNs used by
     // SpinFlix, Cuevana3, Pelis182 and embed extractors work.
     strictMediaHostAllowlist: envBool(env.STRICT_MEDIA_HOST_ALLOWLIST, false),
-    enablePelis182: envBool(env.ENABLE_PELIS182, true),
-    // Disabled by default after the latest live probe yielded no verified stream.
-    // Keep their adapters available for targeted requalification via ENABLE_*.
-    enableSpinFlix: envBool(env.ENABLE_SPINFLIX, false),
-    enableCuevana3: envBool(env.ENABLE_CUEVANA3, false),
-    enableFanPelis: envBool(env.ENABLE_FANPELIS, false),
-    enablePelisForte: envBool(env.ENABLE_PELISFORTE, false),
-    // FlixLatam had no verified HLS in the latest live probe; keep opt-in.
-    enableFlixLatam: envBool(env.ENABLE_FLIXLATAM, false),
-    // Resolvers without a verified stream in the latest live run stay opt-in.
-    // Their code remains available for requalification with ENABLE_<PROVIDER>=1.
-    enableYouplex: envBool(env.ENABLE_YOUPLEX, false),
-    enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, false),
-    enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, false),
-    enableLaMovie: envBool(env.ENABLE_LAMOVIE, false),
-    enableVideoApp: envBool(env.ENABLE_VIDEOAPP, false),
-    // VideoAPI (videoapi.la) serves a public TMDB-keyed player (`/e/movie/{tmdb}`,
-    // `/e/tv/{tmdb}/{temporada}/{episodio}`). It is the same player contract as
-    // VideoApp (it even hands out `videoapp.zip` embeds): it only resolves the
-    // stream for a TMDB id, nothing else.
-    enableVideoAPI: envBool(env.ENABLE_VIDEOAPI, false),
-    enableVidRift: envBool(env.ENABLE_VIDRIFT, false),
-    enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, false),
-    enableDramaFun: envBool(env.ENABLE_DRAMAFUN, false),
-    enableFlixHQ: envBool(env.ENABLE_FLIXHQ, false),
-    enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, false),
-    enableAnimeAV1: envBool(env.ENABLE_ANIMEAV1, true),
+    // The provider session cookie is exposed in FlyStream's stream row so the
+    // player's HLS requests can clear the site challenge. Operators on public
+    // shared hosts should explicitly set ENABLE_FLYSTREAM=0.
+    enableMovy: envBool(env.ENABLE_MOVY, true),
+    enableSevenMovies: envBool(env.ENABLE_7MOVIES, true),
+    enableFlyStream: envBool(env.ENABLE_FLYSTREAM, true),
+    enableAnimeLatam: envBool(env.ENABLE_ANIMELATAM, true),
+    enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, true),
+    enableFlixLatam: envBool(env.ENABLE_FLIXLATAM, true),
+    enableLatanime: envBool(env.ENABLE_LATANIME, true),
+    enablePelis182: false,
+    enableSpinFlix: false,
+    enableCuevana3: false,
+    enableFanPelis: false,
+    enableYouplex: false,
+    enableCineCalidad: false,
+    enablePelisJuanita: false,
+    enableLaMovie: false,
+    enableVideoApp: false,
+    enableVideoAPI: false,
+    enableVidRift: false,
+    enableGanoVideo: false,
+    enableDramaFun: false,
+    enableAnimeAV1: false,
+    movyBaseUrl: normalizeOrigin(env.MOVY_BASE_URL, 'https://www.movy.sx'),
+    sevenMoviesBaseUrl: normalizeOrigin(env.SEVENMOVIES_BASE_URL, 'https://7movies.ac'),
+    sevenMoviesEncryptUrl: String(env.SEVENMOVIES_ENCRYPT_URL || 'https://enc-dec.app/api/enc-vidlink').trim(),
+    sevenMoviesVidlinkApi: String(env.SEVENMOVIES_VIDLINK_API || 'https://vidlink.pro/api/b').trim(),
+    flystreamBaseUrl: normalizeOrigin(env.FLYSTREAM_BASE_URL, 'https://flystream.net'),
+    animeLatamBaseUrl: normalizeOrigin(env.ANIMELATAM_BASE_URL, 'https://anine-latam.vercel.app'),
     pelis182BaseUrl: normalizeOrigin(env.PELIS182_BASE_URL, 'https://pelis182.net'),
     spinflixApiUrl: normalizeOrigin(env.SPINFLIX_API_URL, 'https://lamoviebot.tvymas.workers.dev'),
     cuevana3BaseUrl: normalizeOrigin(env.CUEVANA3_BASE_URL, 'https://cuevanas3.pro'),
     cuevana3ApiUrl: normalizeOrigin(env.CUEVANA3_API_URL, 'https://cuevanas3.pro/wp-api/v1'),
     fanpelisBaseUrl: normalizeOrigin(env.FANPELIS_BASE_URL, 'https://fanpelis.to'),
     fanpelisApiUrl: normalizeOrigin(env.FANPELIS_API_URL, ''),
-    pelisforteBaseUrl: normalizeOrigin(env.PELISFORTE_BASE_URL, 'https://www2.pelisforte.se'),
     flixlatamBaseUrl: normalizeOrigin(env.FLIXLATAM_BASE_URL, 'https://flixlatam.com'),
+    latanimeBaseUrl: normalizeOrigin(env.LATANIME_BASE_URL, 'https://latanime.org'),
     youplexBaseUrl: normalizeOrigin(env.YOUPLEX_BASE_URL, 'https://www.youplex.site'),
     youplexApiUrl: normalizeOrigin(env.YOUPLEX_API_URL, 'https://api.youplex.site'),
     youplexScraperSecret: String(env.YOUPLEX_SCRAPER_SECRET || '').trim(),
@@ -114,7 +117,6 @@ export function getBaseConfig(env = process.env) {
     vidriftBaseUrl: normalizeOrigin(env.VIDRIFT_BASE_URL, 'https://embed.vidrift.net'),
     ganovideoBaseUrl: normalizeOrigin(env.GANOVIDEO_BASE_URL, 'https://ganovideo.com'),
     dramafunBaseUrl: normalizeOrigin(env.DRAMAFUN_BASE_URL, 'https://dah.dramafuntv.com'),
-    flixhqBaseUrl: normalizeOrigin(env.FLIXHQ_BASE_URL, 'https://flixhqz.com'),
     lamovieBaseUrl: normalizeOrigin(env.LAMOVIE_BASE_URL, 'https://lamovie.org'),
     lamovieApiUrl: normalizeOrigin(env.LAMOVIE_API_URL, ''),
   };

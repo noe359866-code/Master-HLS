@@ -1,5 +1,7 @@
 FROM node:22-alpine
 
+RUN apk add --no-cache chromium nss freetype harfbuzz ca-certificates ttf-freefont
+
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -11,6 +13,7 @@ COPY LICENSE README.md ./
 
 ENV NODE_ENV=production
 ENV PORT=7000
+ENV MOVY_CHROMIUM_EXECUTABLE=/usr/bin/chromium-browser
 
 EXPOSE 7000
 

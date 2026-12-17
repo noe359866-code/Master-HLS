@@ -134,7 +134,6 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
     enablePelisJuanita: false,
     enableLaMovie: false,
     enableVideoApp: false,
-    enablePelisForte: false,
     enableFlixLatam: false,
     logRequests: false,
   };
@@ -148,12 +147,11 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   const { version } = await (await fetch(`${base}/manifest.json`)).json();
   assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.equal(health.version, version);
-  assert.equal(health.providers.fanpelis, false);
-  assert.equal(health.providers.pelisforte, false);
+  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: true });
   assert.ok(health.limits);
   assert.equal(health.limits.maxStreams, 15);
   assert.equal(health.limits.maxStreamsPerProvider, 5);
-  assert.equal(health.limits.perProviderTimeoutMs, 7000);
+  assert.equal(health.limits.perProviderTimeoutMs, 24_000);
   assert.ok(health.metrics);
   assert.ok(health.http);
   assert.equal(typeof health.http.requests, 'number');
@@ -170,28 +168,33 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig enables only live-qualified providers by default and keeps source limits', async (t) => {
+test('Movy, 7Movies, FlyStream, AnimeLatam, AnimeFLV, FlixLatam and Latanime are enabled by default', async (t) => {
   const defaults = getBaseConfig({});
-  const enabledByDefault = ['enablePelis182', 'enableAnimeAV1'];
-  const optInWithoutVerifiedLiveHls = [
-    'enableSpinFlix', 'enableCuevana3', 'enableFanPelis', 'enablePelisForte',
-    'enableFlixLatam', 'enableYouplex', 'enableCineCalidad', 'enablePelisJuanita',
+  assert.equal(defaults.enableMovy, true);
+  assert.equal(defaults.enableSevenMovies, true);
+  assert.equal(defaults.enableFlyStream, true);
+  assert.equal(defaults.enableAnimeLatam, true);
+  assert.equal(defaults.enableAnimeFLV, true);
+  assert.equal(defaults.enableFlixLatam, true);
+  assert.equal(defaults.enableLatanime, true);
+  assert.equal(getBaseConfig({ ENABLE_7MOVIES: '0' }).enableSevenMovies, false);
+  assert.equal(getBaseConfig({ ENABLE_FLYSTREAM: '0' }).enableFlyStream, false);
+  const retiredFlags = [
+    'enablePelis182', 'enableSpinFlix', 'enableCuevana3', 'enableFanPelis',
+    'enableYouplex', 'enableCineCalidad', 'enablePelisJuanita',
     'enableLaMovie', 'enableVideoApp', 'enableVideoAPI', 'enableVidRift',
-    'enableFlixHQ', 'enableGanoVideo', 'enableDramaFun', 'enableAnimeFLV',
+    'enableGanoVideo', 'enableDramaFun', 'enableAnimeAV1',
   ];
-  for (const flag of enabledByDefault) assert.equal(defaults[flag], true, `${flag} should default to true`);
-  for (const flag of optInWithoutVerifiedLiveHls) assert.equal(defaults[flag], false, `${flag} should default to false`);
+  for (const flag of retiredFlags) assert.equal(defaults[flag], false, `${flag} must remain retired`);
   assert.equal(defaults.maxStreams, 15, 'the addon caps the total result list');
   assert.equal(defaults.maxStreamsPerProvider, 5, 'each provider is capped independently');
-  assert.equal(defaults.perProviderTimeoutMs, 7000, 'each provider has its own timeout cap');
+  assert.equal(defaults.perProviderTimeoutMs, 24_000, 'Movy needs a bounded browser-backed timeout');
   assert.equal(getBaseConfig({ PER_PROVIDER_TIMEOUT_MS: '4200' }).perProviderTimeoutMs, 4200);
   assert.equal(getBaseConfig({ ENABLE_YOUPLEX: '0' }).enableYouplex, false);
   assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
   assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
-  assert.equal(getBaseConfig({ ENABLE_PELISFORTE: '0' }).enablePelisForte, false);
   assert.equal(getBaseConfig({ ENABLE_FLIXLATAM: '0' }).enableFlixLatam, false);
   assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
-  assert.equal(defaults.pelisforteBaseUrl, 'https://www2.pelisforte.se');
   assert.equal(defaults.flixlatamBaseUrl, 'https://flixlatam.com');
   assert.equal(defaults.youplexBaseUrl, 'https://www.youplex.site');
   assert.equal(defaults.youplexApiUrl, 'https://api.youplex.site');
@@ -208,8 +211,8 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   // Provider names must NOT leak into the user-facing manifest description.
   for (const name of [
-    'FanPelis', 'PelisForte', 'FlixLatam', 'Youplex', 'Cuevana3', 'CineCalidad',
-    'PelisJuanita', 'LaMovie', 'VideoApp', 'VideoAPI', 'VidRift', 'FlixHQ',
+    'FanPelis', 'FlixLatam', 'Youplex', 'Cuevana3', 'CineCalidad',
+    'PelisJuanita', 'LaMovie', 'VideoApp', 'VideoAPI', 'VidRift',
     'GanoVideo', 'DramaFun', 'AnimeFLV', 'AnimeAV1',
   ]) {
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
@@ -219,28 +222,16 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
   assert.deepEqual(health.internalMetadataSources, ['nuvio', 'cinemeta']);
   assert.ok(!Object.hasOwn(health, 'catalogSource'));
   assert.ok(!Object.hasOwn(health, 'catalogCount'));
-  assert.equal(Object.keys(health.providers).length, 18);
-  assert.equal(health.providers.animeflv, false);
-  assert.equal(health.providers.pelisforte, false);
-  assert.equal(health.providers.flixlatam, false);
-  assert.equal(health.providers.animeav1, true);
+  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: true });
   assert.deepEqual(health.clientApps.map((app) => app.id), ['stremio', 'nuvio', 'wuplay', 'otras']);
-  assert.equal(health.clientApps[0].timeoutMs, 18000);
+  assert.equal(health.clientApps[0].timeoutMs, 30_000);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
-  for (const provider of ['pelis182', 'animeav1']) {
-    assert.equal(health.providers[provider], true, `${provider} should be enabled by default`);
-  }
-  for (const provider of ['animeflv', 'pelisforte', 'flixlatam', 'cinecalidad', 'lamovie', 'videoapp',
-    'videoapi', 'pelisjuanita', 'youplex', 'spinflix', 'cuevana3', 'fanpelis', 'vidrift', 'flixhq',
-    'ganovideo', 'dramafun']) {
-    assert.equal(health.providers[provider], false, `${provider} should be disabled by default`);
-  }
+  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: true }, 'retired providers are not exposed by health');
   assert.equal(getBaseConfig({ ENABLE_VIDEOAPI: '0' }).enableVideoAPI, false);
   assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
   assert.equal(defaults.videoapiBaseUrl, 'https://videoapi.la');
   assert.equal(defaults.vidriftBaseUrl, 'https://embed.vidrift.net');
-  assert.equal(defaults.flixhqBaseUrl, 'https://flixhqz.com');
   assert.equal(defaults.ganovideoBaseUrl, 'https://ganovideo.com');
   assert.equal(defaults.dramafunBaseUrl, 'https://dah.dramafuntv.com');
   assert.equal(defaults.animeflvBaseUrl, 'https://www4.animeflv.net');
