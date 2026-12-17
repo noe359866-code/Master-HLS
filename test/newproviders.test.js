@@ -20,7 +20,7 @@ function json(res, data, status = 200) {
 
 test('7Movies maps only direct playable VidLink URLs and carries the source headers', () => {
   const streams = mapSevenMoviesResponse({ stream: { qualities: {
-    1080: { url: 'https://cdn.example.org/movie-1080p.m3u8' },
+    1080: { url: 'https://cdn.example.org/movie-1080p.m3u8', headers: { Referer: 'https://media.example.org/watch', Cookie: 'not-forwarded' } },
     720: { url: 'javascript:alert(1)' },
   } } }, { title: 'Sample' });
   assert.equal(streams.length, 1);
@@ -28,6 +28,9 @@ test('7Movies maps only direct playable VidLink URLs and carries the source head
   assert.equal(streams[0].format, 'hls');
   assert.equal(streams[0].quality, '1080p');
   assert.equal(streams[0].headers.Origin, 'https://vidlink.pro');
+  assert.equal(streams[0].headers['User-Agent'], 'okhttp/4.12.0');
+  assert.equal(streams[0].headers.Referer, 'https://media.example.org/watch');
+  assert.equal(Object.hasOwn(streams[0].headers, 'Cookie'), false);
 });
 
 test('7Movies resolves a TMDB movie through the encrypt and VidLink API endpoints', async (t) => {
