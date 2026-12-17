@@ -168,18 +168,22 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('Movy, 7Movies and FlyStream are enabled by default; FlyStream can be opted out', async (t) => {
+test('Movy, 7Movies, FlyStream, AnimeLatam, AnimeFLV, FlixLatam and Latanime are enabled by default', async (t) => {
   const defaults = getBaseConfig({});
   assert.equal(defaults.enableMovy, true);
   assert.equal(defaults.enableSevenMovies, true);
   assert.equal(defaults.enableFlyStream, true);
+  assert.equal(defaults.enableAnimeLatam, true);
+  assert.equal(defaults.enableAnimeFLV, true);
+  assert.equal(defaults.enableFlixLatam, true);
+  assert.equal(defaults.enableLatanime, true);
   assert.equal(getBaseConfig({ ENABLE_7MOVIES: '0' }).enableSevenMovies, false);
   assert.equal(getBaseConfig({ ENABLE_FLYSTREAM: '0' }).enableFlyStream, false);
   const retiredFlags = [
     'enablePelis182', 'enableSpinFlix', 'enableCuevana3', 'enableFanPelis',
-    'enableFlixLatam', 'enableYouplex', 'enableCineCalidad', 'enablePelisJuanita',
+    'enableYouplex', 'enableCineCalidad', 'enablePelisJuanita',
     'enableLaMovie', 'enableVideoApp', 'enableVideoAPI', 'enableVidRift',
-    'enableGanoVideo', 'enableDramaFun', 'enableAnimeFLV', 'enableAnimeAV1',
+    'enableGanoVideo', 'enableDramaFun', 'enableAnimeAV1',
   ];
   for (const flag of retiredFlags) assert.equal(defaults[flag], false, `${flag} must remain retired`);
   assert.equal(defaults.maxStreams, 15, 'the addon caps the total result list');

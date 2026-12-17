@@ -69,6 +69,10 @@ export function buildManifest(config, baseUrl = '') {
     config.enableMovy && 'Movy',
     config.enableSevenMovies && '7Movies',
     config.enableFlyStream && 'FlyStream',
+    config.enableAnimeLatam && 'AnimeLatam',
+    config.enableAnimeFLV && 'AnimeFLV',
+    config.enableFlixLatam && 'FlixLatam',
+    config.enableLatanime && 'Latanime',
   ].filter(Boolean);
 
   // Nuvio and Cinemeta only help resolve IMDb/TMDB IDs to titles internally.

@@ -11,11 +11,16 @@ Addon de Stremio **solo para resolver streams** de películas, series y anime: e
 
 ## Proveedores de vídeo
 
-El addon integra **Movy, 7Movies y FlyStream** como fuentes activas por defecto. FlyStream entrega al reproductor la cookie temporal de su challenge junto con la fila del stream para que pueda abrir el HLS. Por ese motivo, si el servicio es público o compartido, desactívalo con `ENABLE_FLYSTREAM=0`; el valor por defecto `1` cumple el modo solicitado y conviene usarlo solo si aceptas que los clientes que consulten el addon reciban esa sesión.
+El addon mantiene **Movy, 7Movies y FlyStream** como fuentes de audio original, y activa también **AnimeLatam**, **AnimeFLV**, **FlixLatam** y **Latanime** como fuentes de catálogos en español. Latanime resuelve series de temporada 1; AnimeLatam se consulta para títulos de anime. Esto sigue siendo un resolvedor: no publica catálogos ni garantiza que haya una pista concreta disponible. FlyStream entrega al reproductor la cookie temporal de su challenge junto con la fila del stream para que pueda abrir el HLS. Por ese motivo, si el servicio es público o compartido, desactívalo con `ENABLE_FLYSTREAM=0`; el valor por defecto `1` cumple el modo solicitado y conviene usarlo solo si aceptas que los clientes que consulten el addon reciban esa sesión.
 
 - **Movy**: abre el reproductor en Chromium y captura URLs directas HLS/MP4; películas usan `/movie/{tmdbId}?play=true` y episodios `/tv/{tmdbId}/{temporada}/{episodio}?play=true`. Configura `ENABLE_MOVY=0` para apagarlo y `MOVY_BASE_URL` para cambiar el origen.
 - **7Movies**: consulta el servicio de resolución de VidLink con el ID TMDB y, si no hay stream, prueba el endpoint de descargas directas del sitio. Solo se devuelven URLs HLS/MP4 que pasan los filtros/verificación del addon. Configura `ENABLE_7MOVIES=0` para apagarlo.
 - **FlyStream**: usa Chromium para establecer una sesión del navegador y consultar `/api/streams`; acepta únicamente URLs HLS/MP4 del propio dominio y envía la cookie de sesión al reproductor. Está activo por defecto (`ENABLE_FLYSTREAM=1`); `ENABLE_FLYSTREAM=0` lo desactiva. `FLYSTREAM_CHROMIUM_EXECUTABLE` puede indicar el binario (si no, usa `MOVY_CHROMIUM_EXECUTABLE`/`CHROME_PATH`).
+- **AnimeLatam**: consulta su endpoint público de Stremio, envía el ID del título/episodio y reenvía únicamente enlaces directos HTTP(S). Según su proyecto, agrega fuentes de anime identificadas como doblaje latino. Se activa por defecto (`ENABLE_ANIMELATAM=1`); puedes cambiar su base con `ANIMELATAM_BASE_URL`.
+- **AnimeFLV**: usa el adaptador local con atribución/licencia MIT que ya forma parte del proyecto; resuelve el catálogo del sitio en español a HLS/MP4 directos. Se activa por defecto (`ENABLE_ANIMEFLV=1`) y se puede apagar con `ENABLE_ANIMEFLV=0`.
+- **FlixLatam**: adaptación propia e independiente del catálogo/reproductor utilizado por StreamFlix Reborn; se activa por defecto (`ENABLE_FLIXLATAM=1`). El sitio requiere resolver sus reproductores y su disponibilidad puede variar.
+- **Latanime**: adaptación propia e independiente del sitio de anime en español que StreamFlix Reborn incluye; se activa por defecto (`ENABLE_LATANIME=1`) y resuelve episodios de temporada 1. El sitio usa IDs propios, así que solo se busca por títulos/metadatos y la coincidencia puede no existir.
+
 - Las filas de estos tres proveedores se marcan **Audio original** en la interfaz. Si un manifiesto declara una pista de idioma identificable, la verificación puede sustituir esa etiqueta por el idioma detectado; el rótulo de proveedor no garantiza que cada título tenga pista VO disponible.
 - Docker instala Chromium; Render lo instala mediante `apt.txt`. Los resolvers se implementaron independientemente a partir de los contratos de API descritos en [direct-streams-providers](https://github.com/phuanh004/direct-streams-providers); ese repositorio indica MIT en su README, pero no publica un archivo `LICENSE`, y no se copió su código.
 - Las 16 fuentes históricas permanecen retiradas; sus antiguos flags no se leen ni se reactivan.
@@ -135,7 +140,7 @@ El archivo se conserva fuera de la raíz para que Dokku use el buildpack. No lo 
 
 ## Alternativa: despliegue en Render.com
 
-> **Estado actual:** Movy, 7Movies y FlyStream se consultan por defecto; desactiva FlyStream en servicios públicos/compartidos si no quieres entregar su cookie temporal al cliente. Las otras 16 fuentes permanecen retiradas. La respuesta se limita a 15 streams en total y 5 por fuente.
+> **Estado actual:** Movy, 7Movies, FlyStream, AnimeLatam, AnimeFLV, FlixLatam y Latanime se consultan por defecto; desactiva FlyStream en servicios públicos/compartidos si no quieres entregar su cookie temporal al cliente. Las demás fuentes permanecen retiradas. La respuesta se limita a 15 streams en total y 5 por fuente.
 
 ### Opción A: Blueprint (`render.yaml`)
 1. Sube este repositorio a GitHub.

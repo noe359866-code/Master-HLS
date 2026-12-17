@@ -16,11 +16,13 @@ import {
 import { resolveMovyStreams } from './movy.js';
 import { resolveSevenMoviesStreams } from './sevenmovies.js';
 import { resolveFlystreamStreams } from './flystream.js';
+import { resolveAnimeLatamStreams } from './animelatam.js';
 import { resolveAnimeAV1Streams } from './animeav1.js';
 import { resolveAnimeFLVStreams } from './animeflv.js';
 import { resolveCuevana3Streams } from './cuevana3.js';
 import { resolveFanPelisStreams } from './fanpelis.js';
 import { resolveFlixLatamStreams } from './flixlatam.js';
+import { resolveLatanimeStreams } from './latanime.js';
 import { resolvePelis182Streams } from './pelis182.js';
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
 import { resolveLaMovieStreams } from './lamovie.js';
@@ -227,11 +229,13 @@ const PROVIDER_RESOLVERS = [
   ['Movy', 'enableMovy', resolveMovyStreams],
   ['7Movies', 'enableSevenMovies', resolveSevenMoviesStreams],
   ['FlyStream', 'enableFlyStream', resolveFlystreamStreams],
+  ['AnimeLatam', 'enableAnimeLatam', resolveAnimeLatamStreams],
+  ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
+  ['Latanime', 'enableLatanime', resolveLatanimeStreams],
   ['Pelis182', 'enablePelis182', resolvePelis182Streams],
   ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams],
   ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],
   ['FanPelis', 'enableFanPelis', resolveFanPelisStreams],
-  ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
   ['Youplex', 'enableYouplex', resolveYouplexStreams],
   ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],

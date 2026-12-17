@@ -24,20 +24,28 @@ test('Movy accepts only direct HLS/MP4 media and ignores initialization or subti
   assert.equal(candidateFromMovyUrl('https://moon.goldenkite.top/embed.html'), null);
 });
 
-test('Movy, 7Movies and FlyStream are enabled by default and legacy sources stay retired', () => {
+test('core original-language sources and StreamFlix Spanish catalogs are enabled; legacy sources stay retired', () => {
   const config = getBaseConfig({});
   assert.equal(config.enableMovy, true);
   assert.equal(config.enableSevenMovies, true);
   assert.equal(config.enableFlyStream, true);
+  assert.equal(config.enableAnimeLatam, true);
+  assert.equal(config.enableAnimeFLV, true);
+  assert.equal(config.enableFlixLatam, true);
+  assert.equal(config.enableLatanime, true);
   for (const key of Object.keys(config)) {
-    if (key.startsWith('enable') && !['enableMovy', 'enableSevenMovies', 'enableFlyStream'].includes(key)) {
+    if (key.startsWith('enable') && !['enableMovy', 'enableSevenMovies', 'enableFlyStream', 'enableAnimeLatam', 'enableAnimeFLV', 'enableFlixLatam', 'enableLatanime'].includes(key)) {
       assert.equal(config[key], false);
     }
   }
+  assert.equal(getBaseConfig({ ENABLE_ANIMELATAM: '0' }).enableAnimeLatam, false);
+  assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
+  assert.equal(getBaseConfig({ ENABLE_FLIXLATAM: '0' }).enableFlixLatam, false);
+  assert.equal(getBaseConfig({ ENABLE_LATANIME: '0' }).enableLatanime, false);
   assert.equal(getBaseConfig({ ENABLE_PELIS182: '1' }).enablePelis182, false);
   assert.equal(getBaseConfig({ ENABLE_FLYSTREAM: '0' }).enableFlyStream, false);
   const manifest = buildManifest(config);
-  assert.match(manifest.description, /3 fuentes de vídeo/);
-  const off = buildManifest({ ...config, enableMovy: false, enableSevenMovies: false, enableFlyStream: false });
+  assert.match(manifest.description, /7 fuentes de vídeo/);
+  const off = buildManifest({ ...config, enableMovy: false, enableSevenMovies: false, enableFlyStream: false, enableAnimeLatam: false, enableAnimeFLV: false, enableFlixLatam: false, enableLatanime: false });
   assert.match(off.description, /0 fuentes de vídeo/);
 });

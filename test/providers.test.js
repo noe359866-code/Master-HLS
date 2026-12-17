@@ -14,6 +14,8 @@ import {
   resolveCuevana3Streams,
 } from '../src/providers/cuevana3.js';
 import { parseCatalogCards, parseDetailPage, resolvePelis182Streams } from '../src/providers/pelis182.js';
+import { extractLatanimePlayerUrls, parseLatanimeSearch, resolveLatanimeStreams } from '../src/providers/latanime.js';
+import { resolveAnimeLatamStreams } from '../src/providers/animelatam.js';
 import {
   normalizeSpinFlixLang,
   pickSpinFlixCandidates,
@@ -78,6 +80,70 @@ test('parseStremioId handles IMDb, TMDB, and rejects unsupported prefixes', () =
   }
 });
 
+test('AnimeLatam requests the exact IMDb episode and returns direct streams with playback headers only', async (t) => {
+  let seen = '';
+  const server = http.createServer((req, res) => {
+    seen = req.url;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ streams: [
+      { url: 'https://cdn.example/anime.m3u8', name: 'AnimeLatam · Voe · DUB', behaviorHints: { proxyHeaders: { request: { Referer: 'https://player.example/' } } } },
+      { externalUrl: 'https://embed.example/player', name: 'External only' },
+    ] }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const streams = await resolveAnimeLatamStreams({
+    type: 'series', imdbId: 'tt1234567', title: 'Anime Example', season: 2, episode: 4,
+  }, { animeLatamBaseUrl: base });
+  assert.equal(seen, '/stream/series/tt1234567%3A2%3A4.json');
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].provider, 'AnimeLatam');
+  assert.equal(streams[0].language, 'LAT');
+  assert.deepEqual(streams[0].headers, { Referer: 'https://player.example/' });
+  assert.equal(streams[0].url, 'https://cdn.example/anime.m3u8');
+});
+
+test('Latanime matches Spanish anime titles and decodes only valid player URLs', () => {
+  const media = { type: 'series', title: 'Dan Da Dan', titles: ['Dan Da Dan', 'Dandadan'] };
+  const found = parseLatanimeSearch(`
+    <a href="/anime/dan-da-dan"><img alt="Dan Da Dan"></a>
+    <a href="/anime/dan-da-other"><img alt="Other Series"></a>
+  `, 'https://latanime.org/animes?q=Dan', media);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].slug, 'dan-da-dan');
+  const player = Buffer.from('https://video.example/episode.m3u8').toString('base64');
+  assert.deepEqual(extractLatanimePlayerUrls(`<a data-player="${player}">LAT</a><a data-player="bad">x</a>`, 'https://latanime.org/ver/x'), [
+    { url: 'https://video.example/episode.m3u8', host: 'LAT' },
+  ]);
+});
+
+test('Latanime resolves a series episode through its Spanish catalog and player selector', async (t) => {
+  let base = '';
+  const player = Buffer.from('https://cdn.example/dandadan-s1e2.m3u8').toString('base64');
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/animes?q=')) {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(`<a href="${base}/anime/dan-da-dan"><img alt="Dan Da Dan"></a>`);
+      return;
+    }
+    if (req.url === '/ver/dan-da-dan-episodio-2') {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(`<a data-player="${player}">Latino</a>`);
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  base = `http://127.0.0.1:${server.address().port}`;
+  const streams = await resolveLatanimeStreams({ type: 'series', title: 'Dan Da Dan', titles: ['Dan Da Dan'], season: 1, episode: 2 }, { latanimeBaseUrl: base });
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].provider, 'Latanime');
+  assert.equal(streams[0].language, 'LAT');
+  assert.equal(streams[0].url, 'https://cdn.example/dandadan-s1e2.m3u8');
+});
+
 test('Pelis182 catalog and detail parsers handle movies and multi-season series', () => {
   const searchHtml = `
     <section class="catalog-shell">
@@ -119,7 +185,7 @@ test('Pelis182 catalog and detail parsers handle movies and multi-season series'
 });
 
 test('Pelis182 uses the episode label attribute, not the mirror button text or pending entries', () => {
-  // The Kino Pelis182 plugin reads data-episode-label and ignores data-pending="true".
+  // Ignore pending episodes even when the source marks their label and player.
   const detail = parseDetailPage(`
     <article class="watch-page"><p class="watch-kicker">SERIE</p>
       <h1 class="watch-title">Mi Serie - Temporada 2</h1>
