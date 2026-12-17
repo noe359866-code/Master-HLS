@@ -377,6 +377,31 @@ test('resolveFlixHQStreams follows the live q search form, lists servers and res
   assert.ok(requests[0].startsWith('/search/?q='), 'match the current live form before trying legacy ?s= mirrors');
 });
 
+test('FlixHQ falls back to the slug search route used by independent clients', async (t) => {
+  const requests = [];
+  const { base } = await fixture(t, (req, res) => {
+    requests.push(req.url);
+    const url = new URL(req.url, 'http://fixture');
+    if (url.pathname === '/search/') {
+      res.writeHead(200, HTML);
+      res.end('<title>Search</title><form action="/search/" method="get"><input name="q"></form>');
+      return;
+    }
+    if (url.pathname.toLowerCase() === '/search/the-hide') {
+      res.writeHead(200, HTML);
+      res.end('<h3><a href="/movie/the-hide-8037/">The Hide</a></h3>');
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  await resolveFlixHQStreams(
+    { type: 'movie', title: 'The Hide', year: 2008 },
+    { flixhqBaseUrl: base },
+  );
+  assert.ok(requests.some((request) => new URL(request, base).pathname.toLowerCase() === '/search/the-hide'));
+});
+
 test('resolveFlixHQStreams picks the requested season and episode for a series', async (t) => {
   const requested = [];
   const { base } = await fixture(t, (req, res) => {

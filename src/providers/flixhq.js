@@ -228,13 +228,16 @@ export async function resolveFlixHQStreams(media, config = {}, { observe } = {})
 
   for (const origin of flixHQOrigins(baseUrl)) {
     for (const query of queries) {
-      // The current flixhqz.com form is GET /search/ with a `q` field;
-      // older mirrors use `/?q=` or the WordPress-style `/?s=` contract.
+      // The current flixhqz.com form is GET /search/ with a `q` field.
+      // Independent FlixHQ clients also use /search/{slug}; older mirrors use
+      // the root query contracts, so keep those as compatibility fallbacks.
       const encoded = encodeURIComponent(query);
+      const slug = encodeURIComponent(query.trim().replace(/\s+/g, '-'));
       const searchUrls = [
         `${origin}/search/?q=${encoded}`,
-        `${origin}/?q=${encoded}`,
+        `${origin}/search/${slug}`,
         `${origin}/?s=${encoded}`,
+        `${origin}/?q=${encoded}`,
       ];
       for (const searchUrl of searchUrls) {
         const search = await fetchText(searchUrl, {
