@@ -166,6 +166,11 @@ function selectHlsCandidates(streamData, fallbackStreamUrl, blocked) {
 }
 
 export async function resolveSpinFlixStreams(media, config = {}, { observe } = {}) {
+  if (!media || !['movie', 'series'].includes(media.type)) return [];
+  if (media.type === 'series' && (
+    !Number.isSafeInteger(media.season) || media.season < 0 ||
+    !Number.isSafeInteger(media.episode) || media.episode < 1
+  )) return [];
   const apiUrl = String(config.spinflixApiUrl || DEFAULT_API_URL).replace(/\/+$/, '');
   const timeoutMs = config.providerTimeoutMs || 15_000;
   const headers = buildApiHeaders({ Referer: 'https://spinoff.link/' });

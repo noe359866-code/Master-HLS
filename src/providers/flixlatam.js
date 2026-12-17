@@ -623,10 +623,11 @@ async function resolveDetailPageStreams(html, finalPage, meta, timeoutMs) {
 }
 
 export async function resolveFlixLatamStreams(meta, config = {}, { observe } = {}) {
+  if (!meta || !['movie', 'series'].includes(meta.type)) return [];
   const baseUrl = String(config.flixlatamBaseUrl || 'https://flixlatam.com').replace(/\/+$/, '');
   if (
     meta.type === 'series' &&
-    (!Number.isInteger(meta.season) || meta.season < 0 || !Number.isInteger(meta.episode) || meta.episode < 1)
+    (!Number.isSafeInteger(meta.season) || meta.season < 0 || !Number.isSafeInteger(meta.episode) || meta.episode < 1)
   ) {
     return [];
   }

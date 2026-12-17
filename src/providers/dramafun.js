@@ -130,7 +130,10 @@ function scoreSeries(item, media) {
  */
 export function pickDramaFunChapter(chapters, media) {
   if (!Array.isArray(chapters) || chapters.length === 0) return null;
-  if (media.season != null && Number(media.season) > 1) return null;
+  // The catalog numbers episodes sequentially and cannot disambiguate seasons.
+  // Accept absent/S1 metadata only; season 0 and malformed/fractional values
+  // must not be silently treated as season one.
+  if (media.season != null && (!Number.isSafeInteger(media.season) || media.season !== 1)) return null;
   const wanted = Number(media.episode);
   if (!Number.isFinite(wanted) || wanted < 1) return null;
 
@@ -168,7 +171,8 @@ async function findSeriesBySlug(baseUrl, media, { headers, timeoutMs }) {
 export async function resolveDramaFunStreams(media, config = {}, { observe } = {}) {
   if (!media || !['movie', 'series'].includes(media.type)) return [];
   if (media.type === 'movie') return []; // DramaFun only carries series/novelas.
-  if (!Number.isInteger(media.episode) || media.episode < 1) return [];
+  if (!Number.isSafeInteger(media.episode) || media.episode < 1) return [];
+  if (media.season != null && (!Number.isSafeInteger(media.season) || media.season !== 1)) return [];
 
   const baseUrl = String(config.dramafunBaseUrl || DEFAULT_BASE).replace(/\/+$/, '');
   const timeoutMs = Math.min(config.providerTimeoutMs || 15_000, 10_000);

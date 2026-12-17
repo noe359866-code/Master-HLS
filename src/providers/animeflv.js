@@ -389,7 +389,7 @@ export async function resolveAnimeFLVStreams(meta, config = {}) {
   if (isSeries) {
     const { season, episode } = meta;
     // Season 0 (specials) is not part of AnimeFLV's numbered episode list.
-    if (!Number.isInteger(season) || !Number.isInteger(episode) || season < 1 || episode < 1) return [];
+    if (!Number.isSafeInteger(season) || !Number.isSafeInteger(episode) || season < 1 || episode < 1) return [];
   }
 
   const info = buildMetaInfo(meta);

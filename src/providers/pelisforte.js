@@ -55,7 +55,7 @@ function scoreCard(card, meta) {
 
 export async function resolvePelisForteStreams(meta, config = {}) {
   // PelisForte is a movies-only catalog.
-  if (meta.type !== 'movie') return [];
+  if (!meta || meta.type !== 'movie') return [];
 
   const baseUrl = String(config.pelisforteBaseUrl || BASE_URL).replace(/\/+$/, '');
   const timeoutMs = Math.min(config.providerTimeoutMs || 15_000, 12_000);

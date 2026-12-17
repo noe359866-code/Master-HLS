@@ -76,7 +76,8 @@ export async function resolveVideoAppPlayer(
 }
 
 export async function resolveVideoAppStreams(media, config = {}, { observe } = {}) {
-  const id = String(media?.tmdbId ?? '');
+  if (!media || !['movie', 'series'].includes(media.type)) return [];
+  const id = String(media.tmdbId ?? '');
   if (!/^[1-9]\d{0,9}$/.test(id)) return [];
   let path;
   if (media.type === 'movie') {

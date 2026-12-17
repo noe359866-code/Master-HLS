@@ -115,7 +115,10 @@ export function pickGanoVideoEpisode(html, media, baseUrl = DEFAULT_BASE) {
 
 export async function resolveGanoVideoStreams(media, config = {}, { observe } = {}) {
   if (!media || !['movie', 'series'].includes(media.type)) return [];
-  if (media.type === 'series' && (!Number.isInteger(media.season) || !Number.isInteger(media.episode))) return [];
+  if (media.type === 'series' && (
+    !Number.isSafeInteger(media.season) || media.season < 0 ||
+    !Number.isSafeInteger(media.episode) || media.episode < 1
+  )) return [];
 
   const baseUrl = String(config.ganovideoBaseUrl || DEFAULT_BASE).replace(/\/+$/, '');
   const timeoutMs = Math.min(config.providerTimeoutMs || 15_000, 10_000);

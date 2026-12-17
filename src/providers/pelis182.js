@@ -247,7 +247,12 @@ function scoreCardMatch(card, meta) {
   return score;
 }
 
-export async function resolvePelis182Streams(meta, config) {
+export async function resolvePelis182Streams(meta, config = {}) {
+  if (!meta || !['movie', 'series'].includes(meta.type)) return [];
+  if (meta.type === 'series' && (
+    !Number.isSafeInteger(meta.season) || meta.season < 0 ||
+    !Number.isSafeInteger(meta.episode) || meta.episode < 1
+  )) return [];
   const baseUrl = config.pelis182BaseUrl || 'https://pelis182.net';
   const titles = Array.isArray(meta?.titles) ? meta.titles : [];
   if (titles.length === 0) return [];
