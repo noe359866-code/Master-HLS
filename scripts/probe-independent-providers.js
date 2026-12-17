@@ -82,18 +82,47 @@ try {
             call.status = response.status();
             const headers = await response.allHeaders();
             call.type = String(headers['content-type'] || '').split(';')[0].slice(0, 40) || '-';
-            if (/json/i.test(call.type)) {
-              const data = await response.json().catch(() => null);
-              const countRefs = (value, depth = 0) => {
-                if (depth > 6 || value == null) return 0;
-                if (typeof value === 'string') return /^https?:\/\//i.test(value) && /m3u8|mp4|stream|source/i.test(value) ? 1 : 0;
-                if (Array.isArray(value)) return value.reduce((sum, item) => sum + countRefs(item, depth + 1), 0);
-                if (typeof value === 'object') return Object.values(value).reduce((sum, item) => sum + countRefs(item, depth + 1), 0);
-                return 0;
-              };
-              call.mediaRefs = countRefs(data);
-              call.keys = data && typeof data === 'object' && !Array.isArray(data) ? Object.keys(data).slice(0, 8).join(',') || '-' : '-';
+            const body = /json|text\/plain/i.test(call.type)
+              ? await response.text().catch(() => '') : '';
+            const data = (() => { try { return JSON.parse(body); } catch { return null; } })();
+            const mediaHosts = new Set();
+            const schema = new Set();
+            const inspect = (value, prefix = '', depth = 0) => {
+              if (depth > 6 || value == null) return;
+              if (typeof value === 'string') {
+                if (/^https?:\/\//i.test(value)) {
+                  try {
+                    const url = new URL(value);
+                    if (/m3u8|mp4|stream|source/i.test(`${url.pathname} ${url.searchParams.keys().toString()}`)) {
+                      mediaHosts.add(url.hostname);
+                      schema.add(`${prefix || 'value'}:url`);
+                    }
+                  } catch { /* Ignore malformed URLs. */ }
+                } else if (prefix && value.length > 0) schema.add(`${prefix}:${value.length > 200 ? 'long-string' : 'string'}`);
+                return;
+              }
+              if (Array.isArray(value)) { value.slice(0, 10).forEach((item) => inspect(item, `${prefix}[]`, depth + 1)); return; }
+              if (typeof value === 'object') {
+                Object.entries(value).slice(0, 30).forEach(([key, item]) => {
+                  if (/^[a-z0-9_-]{1,40}$/i.test(key)) inspect(item, prefix ? `${prefix}.${key}` : key, depth + 1);
+                });
+              }
+            };
+            inspect(data);
+            if (!data && body) {
+              const urls = body.match(/https?:\/\/[^\s"'<>]+/gi) || [];
+              for (const candidate of urls) {
+                try { mediaHosts.add(new URL(candidate).hostname); } catch { /* Ignore malformed URLs. */ }
+              }
+              call.bodyKind = /^\s*</.test(body) ? 'html' : 'text';
+              call.bodyLength = body.length;
+              if (urls.length) schema.add(`urls:${urls.length}`);
+            } else if (data) {
+              call.bodyKind = Array.isArray(data) ? 'array' : typeof data;
+              call.bodyLength = body.length;
             }
+            call.mediaHosts = [...mediaHosts].slice(0, 8);
+            call.schema = [...schema].slice(0, 20);
           }
         } catch { /* Keep the request entry without parsed body details. */ }
 
@@ -141,6 +170,6 @@ for (const result of results) {
   const verified = result.candidates.filter((candidate) => candidate.verified);
   const formats = [...new Set(result.candidates.map((candidate) => candidate.format))].join(',') || '-';
   const hosts = [...new Set(result.candidates.map((candidate) => candidate.host))].join(',') || '-';
-  const api = result.apiCalls.map((call) => `${call.status} ${call.path} type=${call.type} mediaRefs=${call.mediaRefs}${call.keys ? ` keys=${call.keys}` : ''}`).join(' ~ ') || '-';
+  const api = result.apiCalls.map((call) => `${call.status} ${call.path} type=${call.type}${call.bodyKind ? ` body=${call.bodyKind}/${call.bodyLength}` : ''}${call.mediaHosts?.length ? ` mediaHosts=${call.mediaHosts.join(',')}` : ''}${call.schema?.length ? ` schema=${call.schema.join(',')}` : ''}${call.keys ? ` keys=${call.keys}` : ''}`).join(' ~ ') || '-';
   annotate(`${result.provider} | ${result.sample} | page=${result.pageStatus} | candidates=${result.candidates.length} | verified=${verified.length} (${verified.map((candidate) => candidate.format).join(',') || '-'}) | hosts=${hosts} | api=${api} | title=${result.title}`);
 }
