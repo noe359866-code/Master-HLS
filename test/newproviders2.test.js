@@ -338,7 +338,7 @@ test('resolveFlixHQStreams follows the live q search form, lists servers and res
   const { base } = await fixture(t, (req, res) => {
     requests.push(req.url);
     const url = new URL(req.url, 'http://fixture');
-    if (url.pathname === '/') {
+    if (url.pathname === '/' || url.pathname === '/search/') {
       res.writeHead(200, HTML);
       res.end('<h3><a href="/movie/the-hide-8037/">The Hide</a></h3>');
       return;
@@ -374,7 +374,7 @@ test('resolveFlixHQStreams follows the live q search form, lists servers and res
   assert.equal(streams[0].url, 'https://cdn.example/the-hide/master.m3u8');
   assert.equal(streams[0].provider, 'FlixHQ');
   assert.equal(streams[0].language, 'ENG');
-  assert.ok(requests[0].startsWith('/?q='), 'match the current live form before trying legacy ?s= mirrors');
+  assert.ok(requests[0].startsWith('/search/?q='), 'match the current live form before trying legacy ?s= mirrors');
 });
 
 test('resolveFlixHQStreams picks the requested season and episode for a series', async (t) => {
@@ -382,7 +382,7 @@ test('resolveFlixHQStreams picks the requested season and episode for a series',
   const { base } = await fixture(t, (req, res) => {
     requested.push(req.url);
     const url = new URL(req.url, 'http://fixture');
-    if (url.pathname === '/') {
+    if (url.pathname === '/' || url.pathname === '/search/') {
       res.writeHead(200, HTML);
       res.end('<h3><a href="/tv/breaking-bad-39444/">Breaking Bad</a></h3>');
       return;

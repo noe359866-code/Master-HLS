@@ -228,11 +228,16 @@ export async function resolveFlixHQStreams(media, config = {}, { observe } = {})
 
   for (const origin of flixHQOrigins(baseUrl)) {
     for (const query of queries) {
-      // The current flixhqz.com search form advertises `q`; older mirrors use
-      // the WordPress-style `s`. Try the live form contract first, then retain
-      // compatibility with the legacy mirrors.
-      for (const parameter of ['q', 's']) {
-        const search = await fetchText(`${origin}/?${parameter}=${encodeURIComponent(query)}`, {
+      // The current flixhqz.com form is GET /search/ with a `q` field;
+      // older mirrors use `/?q=` or the WordPress-style `/?s=` contract.
+      const encoded = encodeURIComponent(query);
+      const searchUrls = [
+        `${origin}/search/?q=${encoded}`,
+        `${origin}/?q=${encoded}`,
+        `${origin}/?s=${encoded}`,
+      ];
+      for (const searchUrl of searchUrls) {
+        const search = await fetchText(searchUrl, {
           headers: buildBrowserHeaders({ Referer: `${origin}/` }),
           timeoutMs: Math.min(timeoutMs, 7000),
           retries: 0,
