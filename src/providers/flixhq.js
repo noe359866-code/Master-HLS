@@ -30,6 +30,7 @@ import { classifyMediaUrl } from '../utils/stream.js';
  */
 
 const PROVIDER = 'FlixHQ';
+const PROVIDER_ID = 'flixhq';
 const DEFAULT_BASE = 'https://flixhqz.com';
 const LANGUAGE = 'ENG';
 
@@ -45,7 +46,7 @@ export const AJAX_ROUTES = {
 /** Origins this provider may scrape: configured base + allowlisted mirrors. */
 export function flixHQOrigins(baseUrl = DEFAULT_BASE) {
   const origin = String(baseUrl || DEFAULT_BASE).replace(/\/+$/, '');
-  const mirrors = [origin, DEFAULT_BASE, ...allowedHostsFor(PROVIDER, ['catalog']).map((host) => `https://${host}`)];
+  const mirrors = [origin, DEFAULT_BASE, ...allowedHostsFor(PROVIDER_ID, ['catalog']).map((host) => `https://${host}`)];
   return [...new Set(mirrors.map((value) => value.replace(/\/+$/, '')))].filter(
     (value) => isAllowlistedHost(`${value}/`, ['catalog']) || value === origin,
   );

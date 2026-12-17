@@ -10,6 +10,7 @@ import {
   resolveDramaFunStreams,
 } from '../src/providers/dramafun.js';
 import {
+  flixHQOrigins,
   parseFlixHQCards,
   parseFlixHQServers,
   resolveFlixHQStreams,
@@ -302,6 +303,14 @@ test('GanoVideo rejects invalid media coordinates before making upstream request
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('FlixHQ discovers allowlisted mirror hosts using the provider rule id', () => {
+  const origins = flixHQOrigins();
+  assert.ok(origins.includes('https://flixhqz.com'));
+  assert.ok(origins.includes('https://flixhq.to'));
+  assert.ok(origins.includes('https://flixhq.ru'));
+  assert.ok(origins.includes('https://flixhq.click'));
 });
 
 test('parseFlixHQCards reads movie and TV cards with their ids', () => {
