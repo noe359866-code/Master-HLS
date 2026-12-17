@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
-import { describePage, probe } from '../scripts/smoke-providers.js';
+import { describePage, probe, selectSmokeProviders } from '../scripts/smoke-providers.js';
 import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
 import { clearVerifyCache } from '../src/utils/stream.js';
 
 const origin = 'https://provider.example';
 const request = `${origin}/?s=fixture`;
+
+test('general live diagnostics explicitly include all providers, including disabled ones', () => {
+  const disabled = selectSmokeProviders({ general: true, config: {} });
+  assert.equal(disabled.length, 18);
+  assert.ok(disabled.some(([name]) => name === 'AnimeFLV'));
+  assert.ok(disabled.some(([name]) => name === 'VideoApp'));
+  assert.deepEqual(selectSmokeProviders({ config: {} }), []);
+  assert.deepEqual(selectSmokeProviders().map(([name]) => name).sort(), ['AnimeAV1', 'Pelis182']);
+});
 
 test('a structural HTTP diagnosis does not treat a challenge page as a successful search', () => {
   const response = { ok: true, status: 200, url: request, text: '<title>Just a moment...</title><form id="challenge-form"></form>' };

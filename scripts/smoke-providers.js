@@ -2,20 +2,64 @@ import { appendFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import * as cheerio from 'cheerio';
 import { getBaseConfig } from '../src/config.js';
-import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
-import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
+import { resolveAnimeAV1Streams } from '../src/providers/animeav1.js';
+import { resolveAnimeFLVStreams } from '../src/providers/animeflv.js';
+import { resolveCuevana3Streams } from '../src/providers/cuevana3.js';
+import { resolveDramaFunStreams } from '../src/providers/dramafun.js';
+import { resolveFanPelisStreams } from '../src/providers/fanpelis.js';
+import { resolveFlixHQStreams } from '../src/providers/flixhq.js';
+import { resolveFlixLatamStreams } from '../src/providers/flixlatam.js';
+import { resolveGanoVideoStreams } from '../src/providers/ganovideo.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
+import { resolvePelis182Streams } from '../src/providers/pelis182.js';
+import { resolvePelisForteStreams } from '../src/providers/pelisforte.js';
+import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
+import { resolveSpinFlixStreams } from '../src/providers/spinflix.js';
+import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
 import { resolveVideoAppStreams } from '../src/providers/videoapp.js';
 import { resolveVideoAPIStreams } from '../src/providers/videoapi.js';
-import { resolveFlixLatamStreams } from '../src/providers/flixlatam.js';
+import { resolveVidRiftStreams } from '../src/providers/vidrift.js';
+import { resolveYouplexStreams } from '../src/providers/youplex.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
 
-const samples = [
+const movieSamples = [
   { type: 'movie', title: 'Interstellar', titles: ['Interestelar'], year: 2014, tmdbId: 157336, imdbId: 'tt0816692' },
   { type: 'movie', title: 'Inception', titles: ['El origen'], year: 2010, tmdbId: 27205, imdbId: 'tt1375666' },
+];
+const seriesSamples = [
   { type: 'series', title: 'Breaking Bad', year: 2008, tmdbId: 1396, imdbId: 'tt0903747', season: 1, episode: 1 },
 ];
+const animeSamples = [
+  { type: 'series', title: 'Dan Da Dan', titles: ['Dandadan'], year: 2024, season: 1, episode: 2 },
+];
+
+// Smoke each adapter even when it is intentionally disabled in production.
+// A search page or iframe is not sufficient: probe() verifies the final HLS.
+const PROVIDERS = [
+  ['Pelis182', 'enablePelis182', resolvePelis182Streams, [...movieSamples, ...seriesSamples]],
+  ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams, [...movieSamples, ...seriesSamples]],
+  ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams, [...movieSamples, ...seriesSamples]],
+  ['FanPelis', 'enableFanPelis', resolveFanPelisStreams, [...movieSamples, ...seriesSamples]],
+  ['PelisForte', 'enablePelisForte', resolvePelisForteStreams, [...movieSamples, ...seriesSamples]],
+  ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams, [...movieSamples, ...seriesSamples]],
+  ['Youplex', 'enableYouplex', resolveYouplexStreams, [...movieSamples, ...seriesSamples]],
+  ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams, movieSamples],
+  ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams, [...movieSamples, ...seriesSamples]],
+  ['LaMovie', 'enableLaMovie', resolveLaMovieStreams, [...movieSamples, ...seriesSamples]],
+  ['VideoApp', 'enableVideoApp', resolveVideoAppStreams, [...movieSamples, ...seriesSamples]],
+  ['VideoAPI', 'enableVideoAPI', resolveVideoAPIStreams, [...movieSamples, ...seriesSamples]],
+  ['VidRift', 'enableVidRift', resolveVidRiftStreams, [...movieSamples, ...seriesSamples]],
+  ['FlixHQ', 'enableFlixHQ', resolveFlixHQStreams, [...movieSamples, ...seriesSamples]],
+  ['GanoVideo', 'enableGanoVideo', resolveGanoVideoStreams, [...movieSamples, ...seriesSamples]],
+  ['DramaFun', 'enableDramaFun', resolveDramaFunStreams, [...movieSamples, ...seriesSamples]],
+  ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams, animeSamples],
+  ['AnimeAV1', 'enableAnimeAV1', resolveAnimeAV1Streams, animeSamples],
+];
+
+export function selectSmokeProviders({ general = false, config = getBaseConfig({}) } = {}) {
+  return general ? PROVIDERS : PROVIDERS.filter(([, flag]) => config[flag]);
+}
 
 function transportError(response) {
   const message = response.error || '';
@@ -130,53 +174,64 @@ function annotate(level, message) {
 
 async function main() {
   const config = { ...getBaseConfig({}), providerTimeoutMs: 15_000 }; // No deployment secrets or overrides.
-  const providers = [
-    ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
-    ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
-    ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
-    ['VideoApp', 'enableVideoApp', resolveVideoAppStreams],
-    ['VideoAPI', 'enableVideoAPI', resolveVideoAPIStreams],
-    ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
-  ];
-  const selection = providers.filter(([, flag]) => config[flag]);
+  const general = process.argv.includes('--general');
+  const selection = selectSmokeProviders({ general, config });
   if (!selection.length) {
-    const message = 'Sin proveedores de este grupo habilitados por defecto; usar ENABLE_<PROVEEDOR>=1 para revalidarlos.';
+    const message = 'No hay proveedores del grupo habilitados; el modo normal solo valida flags activos. Usa --general para diagnosticar todos.';
     annotate('notice', message);
     if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `### Smoke de proveedores\n\n${message}\n`);
     return [];
   }
-  const runs = await Promise.all(selection.map(async ([provider, , resolver, titles = samples]) => {
+  const runs = await Promise.all(selection.map(async ([provider, , resolver, titles]) => {
     const results = [];
     for (const media of titles) {
       results.push({ provider, media, ...(await probe(resolver, media, config)) });
     }
     return results;
   }));
-  const summary = ['### Prueba de proveedores — película y episodio', '',
-    '| Proveedor | Muestra | Resultado | Candidatos | Streams verificados | HLS |', '| --- | --- | --- | ---: | ---: | ---: |'];
-  // GitHub Actions only retains ten annotations per step. Emit one per
-  // provider, not one per sample, so the last providers remain diagnosable.
+  const summary = [general
+    ? '### Diagnóstico en vivo de todos los proveedores (incluidos los desactivados)'
+    : '### Prueba de proveedores habilitados', '',
+    '| Proveedor | Muestra | Resultado | Candidatos | Streams verificados | HLS | Evidencia (host/etapa) |',
+    '| --- | --- | --- | ---: | ---: | ---: | --- |'];
+  // Persist the bounded structural trace for every provider in the job summary.
+  // GitHub Actions retains at most ten annotations per step, so general mode
+  // writes per-provider diagnostics to the log/summary instead of annotations.
   for (const run of runs) {
     const provider = run[0].provider;
     const details = [];
     for (const { media, reason, found, verified, hls, trace } of run) {
       const label = media.type === 'series' ? `${media.title} S${media.season}E${media.episode}` : `${media.title} (${media.year})`;
-      details.push(`${label}: ${reason}, ${found} candidatos, ${verified} streams verificados (${hls} HLS). ${trace.map(compact).join(' ~ ')}`);
-      summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} | ${hls} |`);
+      const evidence = trace.map(compact).join(' ~ ') || '-';
+      details.push(`${label}: ${reason}, ${found} candidatos, ${verified} streams verificados (${hls} HLS). ${evidence}`);
+      summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} | ${hls} | ${evidence.replaceAll('|', '\\|')} |`);
     }
-    annotate(run.some(({ hls }) => hls > 0) ? 'notice' : 'warning', `${provider}: ${details.join(' | ')}`);
+    const detail = `${provider}: ${details.join(' | ')}`;
+    if (general) console.log(detail);
+    else annotate(run.some(({ hls }) => hls > 0) ? 'notice' : 'warning', detail);
   }
   // Require a media verification for each content type supported by the provider.
   const failed = runs.filter((run) => {
-    const expectedTypes = ({ CineCalidad: ['movie'] })[run[0].provider] || ['movie', 'series'];
+    const expectedTypes = ({
+      CineCalidad: ['movie'],
+      AnimeFLV: ['series'],
+      AnimeAV1: ['series'],
+    })[run[0].provider] || ['movie', 'series'];
     return !expectedTypes.every((type) => run.some((item) => item.media.type === type && item.hls > 0));
   });
   if (failed.length) {
-    const line = `Sin HLS verificado en la cobertura esperada: ${failed.map((run) => run[0].provider).join(', ')}.`;
+    const line = `Sin HLS verificado en la cobertura de muestra: ${failed.map((run) => run[0].provider).join(', ')}.`;
     summary.push('', line);
-    annotate('error', line);
-    process.exitCode = 1;
+    if (general) {
+      // Optional providers are intentionally not production-enabled until they
+      // produce verified media; their failure is diagnostic, not CI breakage.
+      annotate('warning', line);
+    } else {
+      annotate('error', line);
+      process.exitCode = 1;
+    }
   }
+  if (general) summary.push('', 'Este diagnóstico no habilita proveedores automáticamente. Solo se conserva como activo el resolver que supere la verificación de medios.');
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${summary.join('\n')}\n`);
 }
 
