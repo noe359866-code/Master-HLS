@@ -11,6 +11,7 @@ on:
       - 'scripts/compare-lamovie.js'
       - 'scripts/trace-lamovie-browser.js'
       - 'scripts/trace-pelisjuanita.js'
+      - 'scripts/trace-flixhq-browser.js'
       - 'src/config.js'
       - 'src/public-addons.js'
       - 'src/tmdb.js'
@@ -77,6 +78,12 @@ jobs:
         run: |
           export CHROME_PATH="$(command -v google-chrome)"
           node scripts/trace-pelisjuanita.js
+      - name: Trazar la búsqueda pública de FlixHQ en Chromium
+        if: inputs.inspect_frontends
+        continue-on-error: true
+        run: |
+          export CHROME_PATH="$(command -v google-chrome)"
+          node scripts/trace-flixhq-browser.js
       - name: Verificar otros proveedores sin credenciales
         if: success() || failure()
         run: node scripts/smoke-providers.js --general
