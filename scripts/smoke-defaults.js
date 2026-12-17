@@ -48,29 +48,28 @@ export function summarizeResolution({ meta, streams = [], diagnostics = {} }, { 
 
 export async function main() {
   const defaults = getBaseConfig({});
-  const disabled = providers.filter(([, flag]) => !defaults[flag]).map(([name]) => name);
-  if (disabled.length) throw new Error(`El conjunto por defecto cambió: ${disabled.join(', ')}`);
+  const activeProviders = providers.filter(([, flag]) => defaults[flag]);
   const config = { ...defaults, providerTimeoutMs: 15_000 };
-  const runs = await Promise.all(providers.map(async ([name, , resolve, samples]) => ({
+  const runs = await Promise.all(activeProviders.map(async ([name, , resolve, samples]) => ({
     name,
     results: await Promise.all(samples.map(async (media) => ({ media, ...await probe(resolve, media, config) }))),
   })));
   const lines = ['### Proveedores habilitados por defecto — respuestas de CDN (sin clave)', '',
-    '| Proveedor | Muestra | Resultado | Candidatos | Verificados (máx. 3) |',
-    '| --- | --- | --- | ---: | ---: |'];
+    '| Proveedor | Muestra | Resultado | Candidatos | Streams verificados | HLS |',
+    '| --- | --- | --- | ---: | ---: | ---: |'];
   const failed = [];
   for (const { name, results } of runs) {
-    if (!results.some(({ verified }) => verified > 0)) failed.push(name);
-    const detail = results.map(({ media, reason, found, verified, trace }) => {
+    if (!results.some(({ hls }) => hls > 0)) failed.push(name);
+    const detail = results.map(({ media, reason, found, verified, hls, trace }) => {
       const label = media.type === 'series' ? `${media.title} S${media.season}E${media.episode}` : `${media.title} (${media.year})`;
-      lines.push(`| ${name} | ${label} | ${reason} | ${found} | ${verified} |`);
-      return `${label}: ${reason}, ${found} candidatos, ${verified} verificados. ${trace.map(compact).join(' ~ ')}`;
+      lines.push(`| ${name} | ${label} | ${reason} | ${found} | ${verified} | ${hls} |`);
+      return `${label}: ${reason}, ${found} candidatos, ${verified} streams verificados (${hls} HLS). ${trace.map(compact).join(' ~ ')}`;
     });
     // One annotation per provider (Actions keeps at most 10 per step).
     annotate(failed.includes(name) ? 'warning' : 'notice', `${name}: ${detail.join(' | ')}`);
   }
   if (failed.length) {
-    const reason = `Sin streams verificados en estas muestras: ${failed.join(', ')}.`;
+    const reason = `Sin HLS verificado en estas muestras: ${failed.join(', ')}.`;
     lines.push('', reason);
     annotate('error', reason);
     process.exitCode = 1;

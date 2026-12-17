@@ -67,32 +67,31 @@ export function getBaseConfig(env = process.env) {
     // SpinFlix, Cuevana3, Pelis182 and embed extractors work.
     strictMediaHostAllowlist: envBool(env.STRICT_MEDIA_HOST_ALLOWLIST, false),
     enablePelis182: envBool(env.ENABLE_PELIS182, true),
-    enableSpinFlix: envBool(env.ENABLE_SPINFLIX, true),
-    enableCuevana3: envBool(env.ENABLE_CUEVANA3, true),
-    enableFanPelis: envBool(env.ENABLE_FANPELIS, true),
-    enablePelisForte: envBool(env.ENABLE_PELISFORTE, true),
-    // FlixLatam (flixlatam.com / embed69.org) attempts LAT/CAST/SUB playback
-    // with Anubis PoW + AES-CBC link decryption; live CDN availability varies.
-    enableFlixLatam: envBool(env.ENABLE_FLIXLATAM, true),
-    // Todos los resolvers registrados se consultan por defecto. Cada fuente se
-    // puede apagar con ENABLE_<PROVEEDOR>=0; maxStreamsPerProvider y maxStreams
-    // limitan cuántos resultados llegan a Stremio. La activación no garantiza
-    // que el sitio esté disponible desde la red del despliegue.
-    enableYouplex: envBool(env.ENABLE_YOUPLEX, true),
-    enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, true),
-    enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, true),
-    enableLaMovie: envBool(env.ENABLE_LAMOVIE, true),
-    enableVideoApp: envBool(env.ENABLE_VIDEOAPP, true),
+    // Disabled by default after the latest live probe yielded no verified stream.
+    // Keep their adapters available for targeted requalification via ENABLE_*.
+    enableSpinFlix: envBool(env.ENABLE_SPINFLIX, false),
+    enableCuevana3: envBool(env.ENABLE_CUEVANA3, false),
+    enableFanPelis: envBool(env.ENABLE_FANPELIS, false),
+    enablePelisForte: envBool(env.ENABLE_PELISFORTE, false),
+    // FlixLatam had no verified HLS in the latest live probe; keep opt-in.
+    enableFlixLatam: envBool(env.ENABLE_FLIXLATAM, false),
+    // Resolvers without a verified stream in the latest live run stay opt-in.
+    // Their code remains available for requalification with ENABLE_<PROVIDER>=1.
+    enableYouplex: envBool(env.ENABLE_YOUPLEX, false),
+    enableCineCalidad: envBool(env.ENABLE_CINECALIDAD, false),
+    enablePelisJuanita: envBool(env.ENABLE_PELISJUANITA, false),
+    enableLaMovie: envBool(env.ENABLE_LAMOVIE, false),
+    enableVideoApp: envBool(env.ENABLE_VIDEOAPP, false),
     // VideoAPI (videoapi.la) serves a public TMDB-keyed player (`/e/movie/{tmdb}`,
     // `/e/tv/{tmdb}/{temporada}/{episodio}`). It is the same player contract as
     // VideoApp (it even hands out `videoapp.zip` embeds): it only resolves the
     // stream for a TMDB id, nothing else.
-    enableVideoAPI: envBool(env.ENABLE_VIDEOAPI, true),
-    enableVidRift: envBool(env.ENABLE_VIDRIFT, true),
-    enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, true),
-    enableDramaFun: envBool(env.ENABLE_DRAMAFUN, true),
-    enableFlixHQ: envBool(env.ENABLE_FLIXHQ, true),
-    enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, true),
+    enableVideoAPI: envBool(env.ENABLE_VIDEOAPI, false),
+    enableVidRift: envBool(env.ENABLE_VIDRIFT, false),
+    enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, false),
+    enableDramaFun: envBool(env.ENABLE_DRAMAFUN, false),
+    enableFlixHQ: envBool(env.ENABLE_FLIXHQ, false),
+    enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, false),
     enableAnimeAV1: envBool(env.ENABLE_ANIMEAV1, true),
     pelis182BaseUrl: normalizeOrigin(env.PELIS182_BASE_URL, 'https://pelis182.net'),
     spinflixApiUrl: normalizeOrigin(env.SPINFLIX_API_URL, 'https://lamoviebot.tvymas.workers.dev'),

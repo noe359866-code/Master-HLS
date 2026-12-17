@@ -277,6 +277,33 @@ test('resolveVidRiftStreams falls back to /api/boot and then the token-gated /ap
 
 /* --------------------------------- FlixHQ -------------------------------- */
 
+test('FlixHQ rejects invalid media coordinates before making upstream requests', async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; throw new Error('unexpected network request'); };
+  try {
+    assert.deepEqual(await resolveFlixHQStreams({ type: 'series', title: 'Example', season: -1, episode: 1 }), []);
+    assert.deepEqual(await resolveFlixHQStreams({ type: 'series', title: 'Example', season: 1, episode: 0 }), []);
+    assert.deepEqual(await resolveFlixHQStreams({ type: 'bad-type', title: 'Example' }), []);
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('GanoVideo rejects invalid media coordinates before making upstream requests', async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; throw new Error('unexpected network request'); };
+  try {
+    assert.deepEqual(await resolveGanoVideoStreams({ type: 'series', title: 'Example', season: -1, episode: 1 }), []);
+    assert.deepEqual(await resolveGanoVideoStreams({ type: 'series', title: 'Example', season: 1, episode: 0 }), []);
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('parseFlixHQCards reads movie and TV cards with their ids', () => {
   const html = `
     <a href="https://flixhqz.com/movie/the-hide-8037/" title="The Hide"><img alt="The Hide-HD"></a>
@@ -531,6 +558,14 @@ test('parseDramaFunSeries + parseDramaFunTitle read the novelas index', () => {
     alternates: ['Ciudad Lejana'],
   });
   assert.deepEqual(parseDramaFunTitle('Sin capitulo'), { title: 'Sin capitulo', chapter: null, alternates: [] });
+});
+
+test('DramaFun refuses season numbers it cannot distinguish', () => {
+  const chapters = [{ vid: 'ep1', url: 'https://dramafun.example/watch.php?vid=ep1', label: 'Example Capítulo 1' }];
+  assert.equal(pickDramaFunChapter(chapters, { season: 1, episode: 1 })?.vid, 'ep1');
+  assert.equal(pickDramaFunChapter(chapters, { season: 2, episode: 1 }), null);
+  assert.equal(pickDramaFunChapter(chapters, { season: 0, episode: 1 }), null);
+  assert.equal(pickDramaFunChapter(chapters, { season: 1.5, episode: 1 }), null);
 });
 
 test('parseDramaFunChapters + pickDramaFunChapter land on the requested chapter', () => {

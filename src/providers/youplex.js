@@ -85,10 +85,13 @@ export function decryptYouplexPayload(payload, secret = DEFAULT_SCRAPER_SECRET) 
  * ------------------------------------------------------------------ */
 
 export function youplexScrapeUrl(media, { apiUrl = API_URL, secret = DEFAULT_SCRAPER_SECRET, nowMs = Date.now() } = {}) {
-  const id = String(media?.tmdbId || '').trim();
-  if (!id || !/^\d+$/.test(id)) return null;
+  const id = String(media?.tmdbId ?? '').trim();
+  if (!/^[1-9]\d{0,9}$/.test(id) || !['movie', 'series'].includes(media?.type)) return null;
   const type = media.type === 'series' ? 'tv' : 'movie';
-  if (type === 'tv' && (!Number.isInteger(media.season) || !Number.isInteger(media.episode))) return null;
+  if (type === 'tv' && (
+    !Number.isSafeInteger(media.season) || media.season < 0 ||
+    !Number.isSafeInteger(media.episode) || media.episode < 1
+  )) return null;
 
   const base = String(apiUrl || API_URL).replace(/\/+$/, '');
   const { ts, sig } = signYouplexRequest(type, id, secret, nowMs);

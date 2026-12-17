@@ -331,9 +331,13 @@ async function resolveFanPelisRestApi(meta, config, baseUrl, queries, timeoutMs,
 }
 
 export async function resolveFanPelisStreams(meta, config = {}, { observe } = {}) {
+  if (!meta || !['movie', 'series'].includes(meta.type)) return [];
   const baseUrl = String(config.fanpelisBaseUrl || BASE_URL).replace(/\/+$/, '');
   const timeoutMs = Math.min(config.providerTimeoutMs || 15_000, 12_000);
-  if (meta.type === 'series' && !(Number.isInteger(meta.season) && Number.isInteger(meta.episode))) {
+  if (meta.type === 'series' && (
+    !Number.isSafeInteger(meta.season) || meta.season < 0 ||
+    !Number.isSafeInteger(meta.episode) || meta.episode < 1
+  )) {
     return [];
   }
 

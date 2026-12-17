@@ -749,7 +749,7 @@ export async function resolveWpApiStreams(
   if (!media || !['movie', 'series'].includes(media.type)) return [];
   if (
     media.type === 'series' &&
-    (!Number.isInteger(media.season) || media.season < 1 || !Number.isInteger(media.episode) || media.episode < 1)
+    (!Number.isSafeInteger(media.season) || media.season < 1 || !Number.isSafeInteger(media.episode) || media.episode < 1)
   ) {
     return [];
   }

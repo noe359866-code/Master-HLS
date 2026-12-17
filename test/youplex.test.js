@@ -83,6 +83,10 @@ test('youplexScrapeUrl builds signed movie and TV scrape URLs', () => {
   assert.equal(youplexScrapeUrl({ type: 'movie', title: 'Inception' }), null);
   assert.equal(youplexScrapeUrl({ type: 'movie', tmdbId: 'tt1375666' }), null);
   assert.equal(youplexScrapeUrl({ type: 'series', tmdbId: '1396' }), null);
+  assert.equal(youplexScrapeUrl({ type: 'series', tmdbId: '1396', season: -1, episode: 1 }), null);
+  assert.equal(youplexScrapeUrl({ type: 'series', tmdbId: '1396', season: 1, episode: 0 }), null);
+  assert.equal(youplexScrapeUrl({ type: 'unknown', tmdbId: '1396' }), null);
+  assert.equal(youplexScrapeUrl({ type: 'movie', tmdbId: '99999999999' }), null);
 });
 
 /* ------------------------------ decryption ------------------------------ */

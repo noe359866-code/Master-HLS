@@ -144,7 +144,7 @@ export async function resolveAnimeAV1Streams(meta, config = {}) {
   const baseUrl = String(config.animeav1BaseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
   const isSeries = meta?.type === 'series';
   if (!isSeries && meta?.type !== 'movie') return [];
-  if (isSeries && (!Number.isInteger(meta.season) || !Number.isInteger(meta.episode) || meta.season < 1 || meta.episode < 1)) {
+  if (isSeries && (!Number.isSafeInteger(meta.season) || !Number.isSafeInteger(meta.episode) || meta.season < 1 || meta.episode < 1)) {
     return [];
   }
 

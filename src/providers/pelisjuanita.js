@@ -32,8 +32,8 @@ function matchScore(item, media) {
 
 export async function resolvePelisJuanitaStreams(media, config = {}, { observe } = {}) {
   if (!media || !['movie', 'series'].includes(media.type)) return [];
-  if (media.type === 'series' && (!Number.isInteger(media.season) || media.season < 0 ||
-    !Number.isInteger(media.episode) || media.episode < 1)) return [];
+  if (media.type === 'series' && (!Number.isSafeInteger(media.season) || media.season < 0 ||
+    !Number.isSafeInteger(media.episode) || media.episode < 1)) return [];
   const queries = buildTitleQueries(media, 3).filter((q) => !/^(?:tt\d+|tmdb\s*\d+)$/i.test(q));
   if (!queries.length) return [];
 

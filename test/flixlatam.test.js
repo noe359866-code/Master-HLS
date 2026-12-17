@@ -113,6 +113,14 @@ test('extractFlixLatamEpisodeUrl finds the exact DooPlay season/episode link', (
   assert.equal(extractFlixLatamEpisodeUrl(html, 'https://flixlatam.com/serie/breaking-bad', 2, 1), null);
 });
 
+test('extractFlixLatamPlayerIframes prefers lazy player URLs over placeholder iframe src values', () => {
+  const html = `<div class="pframe"><iframe src="about:blank" data-src="https://embed69.org/f/tt0133093/" loading="lazy"></iframe></div>`;
+  assert.deepEqual(
+    extractFlixLatamPlayerIframes(html, 'https://flixlatam.com/pelicula/matrix'),
+    ['https://embed69.org/f/tt0133093/'],
+  );
+});
+
 test('extractFlixLatamPlayerIframes normalizes pframe players and skips related-title frames', () => {
   const html = `
     <div class="pframe"><iframe src="https://xupalace.org/embed.php?customid=tt1375666"></iframe></div>

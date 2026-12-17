@@ -31,8 +31,9 @@ test('the live probe tests the actual HLS response, not just search or extractio
   const media = { type: 'movie', title: 'Fixture', year: 2024 };
   const config = { cinecalidadBaseUrl: base };
   const first = await probe(resolveCineCalidadStreams, media, config);
-  assert.equal(first.reason, 'verificado');
+  assert.equal(first.reason, 'hls-verificado');
   assert.equal(first.verified, 1);
+  assert.equal(first.hls, 1);
   assert.equal(first.trace[0].matched, true);
   assert.doesNotMatch(JSON.stringify(first), /not-in-summary/);
 

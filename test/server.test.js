@@ -170,18 +170,17 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('getBaseConfig enables all providers by default with per-provider and total stream limits', async (t) => {
+test('getBaseConfig enables only live-qualified providers by default and keeps source limits', async (t) => {
   const defaults = getBaseConfig({});
-  const providerFlags = [
-    'enablePelis182', 'enableSpinFlix', 'enableCuevana3', 'enableFanPelis',
-    'enablePelisForte', 'enableFlixLatam', 'enableYouplex', 'enableCineCalidad',
-    'enablePelisJuanita', 'enableLaMovie', 'enableVideoApp', 'enableVideoAPI',
-    'enableVidRift', 'enableFlixHQ', 'enableGanoVideo', 'enableDramaFun',
-    'enableAnimeFLV', 'enableAnimeAV1',
+  const enabledByDefault = ['enablePelis182', 'enableAnimeAV1'];
+  const optInWithoutVerifiedLiveHls = [
+    'enableSpinFlix', 'enableCuevana3', 'enableFanPelis', 'enablePelisForte',
+    'enableFlixLatam', 'enableYouplex', 'enableCineCalidad', 'enablePelisJuanita',
+    'enableLaMovie', 'enableVideoApp', 'enableVideoAPI', 'enableVidRift',
+    'enableFlixHQ', 'enableGanoVideo', 'enableDramaFun', 'enableAnimeFLV',
   ];
-  for (const flag of providerFlags) {
-    assert.equal(defaults[flag], true, `${flag} should default to true`);
-  }
+  for (const flag of enabledByDefault) assert.equal(defaults[flag], true, `${flag} should default to true`);
+  for (const flag of optInWithoutVerifiedLiveHls) assert.equal(defaults[flag], false, `${flag} should default to false`);
   assert.equal(defaults.maxStreams, 15, 'the addon caps the total result list');
   assert.equal(defaults.maxStreamsPerProvider, 5, 'each provider is capped independently');
   assert.equal(defaults.perProviderTimeoutMs, 7000, 'each provider has its own timeout cap');
@@ -221,20 +220,21 @@ test('getBaseConfig enables all providers by default with per-provider and total
   assert.ok(!Object.hasOwn(health, 'catalogSource'));
   assert.ok(!Object.hasOwn(health, 'catalogCount'));
   assert.equal(Object.keys(health.providers).length, 18);
-  assert.equal(health.providers.animeflv, true);
-  assert.equal(health.providers.pelisforte, true);
-  assert.equal(health.providers.flixlatam, true);
+  assert.equal(health.providers.animeflv, false);
+  assert.equal(health.providers.pelisforte, false);
+  assert.equal(health.providers.flixlatam, false);
   assert.equal(health.providers.animeav1, true);
   assert.deepEqual(health.clientApps.map((app) => app.id), ['stremio', 'nuvio', 'wuplay', 'otras']);
   assert.equal(health.clientApps[0].timeoutMs, 18000);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
-  for (const provider of [
-    'animeflv', 'pelisforte', 'flixlatam', 'animeav1', 'cinecalidad', 'lamovie',
-    'videoapp', 'videoapi', 'vidrift', 'flixhq', 'ganovideo', 'dramafun', 'pelisjuanita',
-    'youplex', 'pelis182', 'spinflix', 'cuevana3', 'fanpelis',
-  ]) {
+  for (const provider of ['pelis182', 'animeav1']) {
     assert.equal(health.providers[provider], true, `${provider} should be enabled by default`);
+  }
+  for (const provider of ['animeflv', 'pelisforte', 'flixlatam', 'cinecalidad', 'lamovie', 'videoapp',
+    'videoapi', 'pelisjuanita', 'youplex', 'spinflix', 'cuevana3', 'fanpelis', 'vidrift', 'flixhq',
+    'ganovideo', 'dramafun']) {
+    assert.equal(health.providers[provider], false, `${provider} should be disabled by default`);
   }
   assert.equal(getBaseConfig({ ENABLE_VIDEOAPI: '0' }).enableVideoAPI, false);
   assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);

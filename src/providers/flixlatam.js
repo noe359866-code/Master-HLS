@@ -168,6 +168,15 @@ const PLAYER_IFRAME_SKIP_RE = /^(?:about:|javascript:|data:|mailto:|#)|(?:youtub
 const EMBED_CONTAINER_RE = /\/vidurl\/|embed69\.(?:org|moe|com|net)|xupalace\.(?:org|com)|embed\.php\?customid=/i;
 const UNSUPPORTED_SERVER_RE = /mega\.nz|mediafire\.com|1fichier|uptobox|\bdownload\b/i;
 
+function iframeSource($, el) {
+  const node = $(el);
+  for (const attr of ['data-src', 'data-lazy-src', 'data-litespeed-src', 'src']) {
+    const value = String(node.attr(attr) || '').trim();
+    if (value && !PLAYER_IFRAME_SKIP_RE.test(value)) return value;
+  }
+  return '';
+}
+
 function inferHostFromUrl(rawUrl) {
   try {
     return new URL(rawUrl).hostname.replace(/^www\./i, '').split('.')[0] || 'Direct';
@@ -209,15 +218,15 @@ export function extractFlixLatamPlayerIframes(html, pageUrl) {
 
   // 1. Primary DooPlay / FlixLatam player frames (`div.pframe iframe`, e.g. Embed69 + Moe tabs)
   $(
-    'div.pframe iframe[src], div.pframe iframe[data-src], .dooplay_player iframe[src], .dooplay_player iframe[data-src], #playcontainer iframe[src], #playcontainer iframe[data-src]',
+    'div.pframe iframe[src], div.pframe iframe[data-src], div.pframe iframe[data-lazy-src], .dooplay_player iframe[src], .dooplay_player iframe[data-src], .dooplay_player iframe[data-lazy-src], #playcontainer iframe[src], #playcontainer iframe[data-src], #playcontainer iframe[data-lazy-src]',
   ).each((_, el) => {
-    pushRaw($(el).attr('src') || $(el).attr('data-src') || '');
+    pushRaw(iframeSource($, el));
   });
 
   // 2. Any other known Embed69 / Xupalace / /vidurl/ iframe outside related-titles blocks
-  $('iframe[src], iframe[data-src]').each((_, el) => {
+  $('iframe[src], iframe[data-src], iframe[data-lazy-src], iframe[data-litespeed-src]').each((_, el) => {
     if ($(el).closest('#single_relacionados, .srelacionados').length > 0) return;
-    const raw = $(el).attr('src') || $(el).attr('data-src') || '';
+    const raw = iframeSource($, el);
     if (!EMBED_CONTAINER_RE.test(raw)) return;
     pushRaw(raw);
   });
@@ -230,8 +239,8 @@ function extractDirectChildIframes(html, iframePageUrl) {
   const out = [];
   const seen = new Set();
 
-  $('iframe[src], iframe[data-src]').each((_, el) => {
-    const raw = String($(el).attr('src') || $(el).attr('data-src') || '').trim();
+  $('iframe[src], iframe[data-src], iframe[data-lazy-src], iframe[data-litespeed-src]').each((_, el) => {
+    const raw = iframeSource($, el);
     if (!raw || PLAYER_IFRAME_SKIP_RE.test(raw)) return;
     const normalized = normalizeFlixLatamPlayerUrl(raw, iframePageUrl);
     if (!normalized || normalized === iframePageUrl || PLAYER_IFRAME_SKIP_RE.test(normalized) || seen.has(normalized)) {
@@ -554,8 +563,8 @@ async function searchFlixLatamSlugUrl(baseUrl, meta, timeoutMs) {
 function findMatchingVidPath(html, media) {
   // 1. Check dedicated player iframes first (including xupalace / embed69 / vidurl)
   const $ = cheerio.load(String(html || ''));
-  for (const el of $('iframe[src], iframe[data-src]').toArray()) {
-    const src = $(el).attr('src') || $(el).attr('data-src') || '';
+  for (const el of $('iframe[src], iframe[data-src], iframe[data-lazy-src], iframe[data-litespeed-src]').toArray()) {
+    const src = iframeSource($, el);
     const vidMatch = src.match(/(\/vidurl\/(tt\d{5,12})(?:-(\d+)x(\d+))?)(?=[/?#\s"'<>]|$)/i);
     if (vidMatch) {
       const [, path, imdbId, season, episode] = vidMatch;
@@ -614,10 +623,11 @@ async function resolveDetailPageStreams(html, finalPage, meta, timeoutMs) {
 }
 
 export async function resolveFlixLatamStreams(meta, config = {}, { observe } = {}) {
+  if (!meta || !['movie', 'series'].includes(meta.type)) return [];
   const baseUrl = String(config.flixlatamBaseUrl || 'https://flixlatam.com').replace(/\/+$/, '');
   if (
     meta.type === 'series' &&
-    (!Number.isInteger(meta.season) || meta.season < 0 || !Number.isInteger(meta.episode) || meta.episode < 1)
+    (!Number.isSafeInteger(meta.season) || meta.season < 0 || !Number.isSafeInteger(meta.episode) || meta.episode < 1)
   ) {
     return [];
   }

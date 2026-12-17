@@ -69,7 +69,7 @@ function describeApi(response, requestedUrl, entries) {
 
 export async function probe(resolve, media, config) {
   const trace = [];
-  const makeResult = (reason, found = 0, verified = 0) => ({ reason, found, verified, trace });
+  const makeResult = (reason, found = 0, verified = 0, hls = 0) => ({ reason, found, verified, hls, trace });
   try {
     const result = await withBudget(16_000, async () => {
       const candidates = await resolve(media, config, {
@@ -96,10 +96,20 @@ export async function probe(resolve, media, config) {
       if (search.some(({ kind }) => ['html', 'json'].includes(kind))) return makeResult('sin-coincidencia-en-busqueda');
       return makeResult('busqueda-sin-respuesta-util');
     }
+    let verificationTimedOut = false;
     const verified = await withBudget(10_000, () => verifyCandidatesParallel(candidates.slice(0, 3), {
-      timeoutMs: 3000, concurrency: 1,
+      // Live CDNs can take more than three seconds to return a signed HLS
+      // manifest. Probe two mirrors concurrently while keeping the total
+      // diagnostic bounded by the enclosing ten-second budget.
+      timeoutMs: 4500,
+      concurrency: 2,
+      onIncomplete: () => { verificationTimedOut = true; },
     }));
-    return makeResult(verified.length ? 'verificado' : 'enlaces-no-verificados', candidates.length, verified.length);
+    const hls = verified.filter((candidate) => candidate.format === 'hls').length;
+    const reason = hls ? 'hls-verificado'
+      : verified.length ? 'sin-hls-verificado'
+        : verificationTimedOut ? 'timeout-verificacion' : 'enlaces-no-verificados';
+    return makeResult(reason, candidates.length, verified.length, hls);
   } catch {
     return makeResult('error-de-diagnostico');
   }
@@ -121,15 +131,21 @@ function annotate(level, message) {
 async function main() {
   const config = { ...getBaseConfig({}), providerTimeoutMs: 15_000 }; // No deployment secrets or overrides.
   const providers = [
-    ['CineCalidad', resolveCineCalidadStreams],
-    ['PelisJuanita', resolvePelisJuanitaStreams],
-    ['LaMovie', resolveLaMovieStreams],
-    ['VideoApp', resolveVideoAppStreams],
-    ['VideoAPI', resolveVideoAPIStreams],
-    ['FlixLatam', resolveFlixLatamStreams],
+    ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
+    ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
+    ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
+    ['VideoApp', 'enableVideoApp', resolveVideoAppStreams],
+    ['VideoAPI', 'enableVideoAPI', resolveVideoAPIStreams],
+    ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
   ];
-  const selection = providers;
-  const runs = await Promise.all(selection.map(async ([provider, resolver, titles = samples]) => {
+  const selection = providers.filter(([, flag]) => config[flag]);
+  if (!selection.length) {
+    const message = 'Sin proveedores de este grupo habilitados por defecto; usar ENABLE_<PROVEEDOR>=1 para revalidarlos.';
+    annotate('notice', message);
+    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `### Smoke de proveedores\n\n${message}\n`);
+    return [];
+  }
+  const runs = await Promise.all(selection.map(async ([provider, , resolver, titles = samples]) => {
     const results = [];
     for (const media of titles) {
       results.push({ provider, media, ...(await probe(resolver, media, config)) });
@@ -137,26 +153,26 @@ async function main() {
     return results;
   }));
   const summary = ['### Prueba de proveedores — película y episodio', '',
-    '| Proveedor | Muestra | Resultado | Candidatos | Verificados (máx. 3) |', '| --- | --- | --- | ---: | ---: |'];
+    '| Proveedor | Muestra | Resultado | Candidatos | Streams verificados | HLS |', '| --- | --- | --- | ---: | ---: | ---: |'];
   // GitHub Actions only retains ten annotations per step. Emit one per
   // provider, not one per sample, so the last providers remain diagnosable.
   for (const run of runs) {
     const provider = run[0].provider;
     const details = [];
-    for (const { media, reason, found, verified, trace } of run) {
+    for (const { media, reason, found, verified, hls, trace } of run) {
       const label = media.type === 'series' ? `${media.title} S${media.season}E${media.episode}` : `${media.title} (${media.year})`;
-      details.push(`${label}: ${reason}, ${found} candidatos, ${verified} verificados. ${trace.map(compact).join(' ~ ')}`);
-      summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} |`);
+      details.push(`${label}: ${reason}, ${found} candidatos, ${verified} streams verificados (${hls} HLS). ${trace.map(compact).join(' ~ ')}`);
+      summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} | ${hls} |`);
     }
-    annotate(run.some(({ verified }) => verified > 0) ? 'notice' : 'warning', `${provider}: ${details.join(' | ')}`);
+    annotate(run.some(({ hls }) => hls > 0) ? 'notice' : 'warning', `${provider}: ${details.join(' | ')}`);
   }
   // Require a media verification for each content type supported by the provider.
   const failed = runs.filter((run) => {
     const expectedTypes = ({ CineCalidad: ['movie'] })[run[0].provider] || ['movie', 'series'];
-    return !expectedTypes.every((type) => run.some((item) => item.media.type === type && item.verified > 0));
+    return !expectedTypes.every((type) => run.some((item) => item.media.type === type && item.hls > 0));
   });
   if (failed.length) {
-    const line = `Sin la cobertura esperada verificada: ${failed.map((run) => run[0].provider).join(', ')}.`;
+    const line = `Sin HLS verificado en la cobertura esperada: ${failed.map((run) => run[0].provider).join(', ')}.`;
     summary.push('', line);
     annotate('error', line);
     process.exitCode = 1;
