@@ -78,15 +78,15 @@ try {
       page.on('response', async (response) => {
         try {
           const contentType = String(response.headers()['content-type'] || '');
-          if (/javascript/i.test(contentType) && playerCode.size < 3) {
+          if (/javascript/i.test(contentType) && playerCode.size < 6) {
             const script = await response.text().catch(() => '');
-            for (const term of ['/miami/sources', 'crush.wasm', 'miami']) {
+            for (const term of ['b35ebba4', 'STREAM_API_URL', 'c=async', 'async c=']) {
               const at = script.indexOf(term);
               if (at < 0) continue;
-              const raw = script.slice(Math.max(0, at - 180), Math.min(script.length, at + 320));
+              const raw = script.slice(Math.max(0, at - 300), Math.min(script.length, at + 700));
               const safe = raw.replace(/https?:\/\/[^\s"'<>]+/gi, '[url]')
                 .replace(/[A-Za-z0-9+/_=-]{16,}/g, '[opaque]')
-                .replace(/\s+/g, ' ').slice(0, 400);
+                .replace(/\s+/g, ' ').slice(0, 850);
               playerCode.add(`${term}: ${safe}`);
             }
           }
