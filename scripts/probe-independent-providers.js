@@ -65,7 +65,11 @@ try {
         if (!['fetch', 'xhr'].includes(request.resourceType()) || apiCalls.size >= 12) return;
         try {
           const url = new URL(request.url());
-          const path = url.pathname.replace(/\/\d+(?=\/|$)/g, '/{id}');
+          const path = url.pathname.split('/').map((segment) => {
+            if (/^\d+$/.test(segment)) return '{id}';
+            if (segment.length >= 24 && /^[A-Za-z0-9_-]+$/.test(segment)) return '{token}';
+            return segment;
+          }).join('/');
           const keys = [...url.searchParams.keys()].filter((key) => /^[a-z0-9_]{1,40}$/i.test(key)).sort().join(',') || '-';
           apiCalls.set(request.url(), { path: `${request.method()} ${path} params=${keys}`, status: 0, type: '-', mediaRefs: 0 });
         } catch { /* Ignore malformed or non-HTTP request URLs. */ }
