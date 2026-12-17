@@ -189,14 +189,14 @@ async function main() {
     }
     return results;
   }));
+  const generalDetails = [];
   const summary = [general
     ? '### Diagnóstico en vivo de todos los proveedores (incluidos los desactivados)'
     : '### Prueba de proveedores habilitados', '',
     '| Proveedor | Muestra | Resultado | Candidatos | Streams verificados | HLS | Evidencia (host/etapa) |',
     '| --- | --- | --- | ---: | ---: | ---: | --- |'];
-  // Persist the bounded structural trace for every provider in the job summary.
-  // GitHub Actions retains at most ten annotations per step, so general mode
-  // writes per-provider diagnostics to the log/summary instead of annotations.
+  // Persist bounded structural traces for every provider. General mode batches
+  // diagnostics into a few annotations to stay below GitHub's per-step limit.
   for (const run of runs) {
     const provider = run[0].provider;
     const details = [];
@@ -207,7 +207,7 @@ async function main() {
       summary.push(`| ${provider} | ${label} | ${reason} | ${found} | ${verified} | ${hls} | ${evidence.replaceAll('|', '\\|')} |`);
     }
     const detail = `${provider}: ${details.join(' | ')}`;
-    if (general) console.log(detail);
+    if (general) generalDetails.push({ provider, detail, hasHls: run.some(({ hls }) => hls > 0) });
     else annotate(run.some(({ hls }) => hls > 0) ? 'notice' : 'warning', detail);
   }
   // Require a media verification for each content type supported by the provider.
@@ -231,7 +231,18 @@ async function main() {
       process.exitCode = 1;
     }
   }
-  if (general) summary.push('', 'Este diagnóstico no habilita proveedores automáticamente. Solo se conserva como activo el resolver que supere la verificación de medios.');
+  if (general) {
+    const failedNames = new Set(failed.map((run) => run[0].provider));
+    for (let index = 0; index < generalDetails.length; index += 6) {
+      const batch = generalDetails.slice(index, index + 6);
+      const body = batch.map(({ provider, detail }) =>
+        `${provider} [${failedNames.has(provider) ? 'sin cobertura HLS' : 'HLS verificado'}]: ${detail}`,
+      ).join(' || ');
+      annotate(batch.some(({ provider }) => failedNames.has(provider)) ? 'warning' : 'notice',
+        `Diagnóstico general ${index + 1}-${index + batch.length}/${generalDetails.length}: ${body}`);
+    }
+    summary.push('', 'Este diagnóstico no habilita proveedores automáticamente. Solo se conserva como activo el resolver que supere la verificación de medios.');
+  }
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${summary.join('\n')}\n`);
 }
 
