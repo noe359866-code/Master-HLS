@@ -8,7 +8,7 @@ import { classifyMediaUrl } from '../utils/stream.js';
  * FlixHQ (flixhqz.com) — movie/TV catalog with pluggable third-party servers.
  *
  * Flow (the classic FlixHQ CMS shape, still used by the current mirror):
- *   1. `?s=<query>` → detail cards `/movie/<slug>-<id>/` and `/tv/<slug>-<id>/`.
+ *   1. `?q=<query>` (legacy mirror fallback `?s=`) → detail cards `/movie/<slug>-<id>/` and `/tv/<slug>-<id>/`.
  *   2. Movie: `/ajax/movie/episodes/<id>` lists the available servers
  *      (`<a data-id="…">Server</a>`); TV: `/ajax/v2/tv/seasons/<id>` →
  *      `/ajax/v2/season/episodes/<season-id>` → `/ajax/v2/episode/servers/<episode-id>`.
@@ -17,7 +17,7 @@ import { classifyMediaUrl } from '../utils/stream.js';
  *   4. The embed is resolved by the shared host extractors (VidCloud, UpCloud,
  *      MegaCloud, MixDrop, StreamTape, …).
  *
- * This addon never lists the site's catalog: `?s=` is used only to locate
+ * This addon never lists the site's catalog: `?q=` / `?s=` are used only to locate
  * the player of a requested title identified internally via Nuvio, Cinemeta
  * or optional TMDB metadata. Mirrors reshuffle the `/ajax/*` routes, so every
  * request goes through
@@ -228,19 +228,25 @@ export async function resolveFlixHQStreams(media, config = {}, { observe } = {})
 
   for (const origin of flixHQOrigins(baseUrl)) {
     for (const query of queries) {
-      const search = await fetchText(`${origin}/?s=${encodeURIComponent(query)}`, {
-        headers: buildBrowserHeaders({ Referer: `${origin}/` }),
-        timeoutMs: Math.min(timeoutMs, 7000),
-        retries: 0,
-      });
-      observe?.({ stage: 'search', requestedUrl: search.url, response: search });
-      if (!search.ok || !search.text) continue;
-      for (const card of parseFlixHQCards(search.text, origin)) {
-        const score = scoreCard(card, media);
-        if (score > bestScore) {
-          bestScore = score;
-          best = card;
+      // The current flixhqz.com search form advertises `q`; older mirrors use
+      // the WordPress-style `s`. Try the live form contract first, then retain
+      // compatibility with the legacy mirrors.
+      for (const parameter of ['q', 's']) {
+        const search = await fetchText(`${origin}/?${parameter}=${encodeURIComponent(query)}`, {
+          headers: buildBrowserHeaders({ Referer: `${origin}/` }),
+          timeoutMs: Math.min(timeoutMs, 7000),
+          retries: 0,
+        });
+        observe?.({ stage: 'search', requestedUrl: search.url, response: search });
+        if (!search.ok || !search.text) continue;
+        for (const card of parseFlixHQCards(search.text, origin)) {
+          const score = scoreCard(card, media);
+          if (score > bestScore) {
+            bestScore = score;
+            best = card;
+          }
         }
+        if (bestScore >= 120) break;
       }
       if (bestScore >= 120) break;
     }

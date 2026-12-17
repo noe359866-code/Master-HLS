@@ -333,8 +333,10 @@ test('parseFlixHQServers keeps server ids and names from an ajax fragment', () =
   ]);
 });
 
-test('resolveFlixHQStreams searches, lists servers and resolves the embed link', async (t) => {
+test('resolveFlixHQStreams follows the live q search form, lists servers and resolves the embed link', async (t) => {
+  const requests = [];
   const { base } = await fixture(t, (req, res) => {
+    requests.push(req.url);
     const url = new URL(req.url, 'http://fixture');
     if (url.pathname === '/') {
       res.writeHead(200, HTML);
@@ -372,6 +374,7 @@ test('resolveFlixHQStreams searches, lists servers and resolves the embed link',
   assert.equal(streams[0].url, 'https://cdn.example/the-hide/master.m3u8');
   assert.equal(streams[0].provider, 'FlixHQ');
   assert.equal(streams[0].language, 'ENG');
+  assert.ok(requests[0].startsWith('/?q='), 'match the current live form before trying legacy ?s= mirrors');
 });
 
 test('resolveFlixHQStreams picks the requested season and episode for a series', async (t) => {
