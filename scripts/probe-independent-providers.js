@@ -117,6 +117,12 @@ try {
               call.bodyKind = /^\s*</.test(body) ? 'html' : 'text';
               call.bodyLength = body.length;
               if (urls.length) schema.add(`urls:${urls.length}`);
+              if (new URL(request.url()).pathname === '/miami/sources') {
+                call.preview = body
+                  .replace(/https?:\/\/[^\s"'<>]+/gi, (raw) => { try { return `${new URL(raw).origin}/{url}`; } catch { return '[url]'; } })
+                  .replace(/[A-Za-z0-9+/_=-]{20,}/g, '[opaque]')
+                  .replace(/\s+/g, ' ').slice(0, 180);
+              }
             } else if (data) {
               call.bodyKind = Array.isArray(data) ? 'array' : typeof data;
               call.bodyLength = body.length;
@@ -170,6 +176,6 @@ for (const result of results) {
   const verified = result.candidates.filter((candidate) => candidate.verified);
   const formats = [...new Set(result.candidates.map((candidate) => candidate.format))].join(',') || '-';
   const hosts = [...new Set(result.candidates.map((candidate) => candidate.host))].join(',') || '-';
-  const api = result.apiCalls.map((call) => `${call.status} ${call.path} type=${call.type}${call.bodyKind ? ` body=${call.bodyKind}/${call.bodyLength}` : ''}${call.mediaHosts?.length ? ` mediaHosts=${call.mediaHosts.join(',')}` : ''}${call.schema?.length ? ` schema=${call.schema.join(',')}` : ''}${call.keys ? ` keys=${call.keys}` : ''}`).join(' ~ ') || '-';
+  const api = result.apiCalls.map((call) => `${call.status} ${call.path} type=${call.type}${call.bodyKind ? ` body=${call.bodyKind}/${call.bodyLength}` : ''}${call.mediaHosts?.length ? ` mediaHosts=${call.mediaHosts.join(',')}` : ''}${call.schema?.length ? ` schema=${call.schema.join(',')}` : ''}${call.keys ? ` keys=${call.keys}` : ''}${call.preview ? ` preview=${call.preview}` : ''}`).join(' ~ ') || '-';
   annotate(`${result.provider} | ${result.sample} | page=${result.pageStatus} | candidates=${result.candidates.length} | verified=${verified.length} (${verified.map((candidate) => candidate.format).join(',') || '-'}) | hosts=${hosts} | api=${api} | title=${result.title}`);
 }
