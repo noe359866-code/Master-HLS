@@ -89,7 +89,6 @@ export function getBaseConfig(env = process.env) {
     enableVidRift: envBool(env.ENABLE_VIDRIFT, false),
     enableGanoVideo: envBool(env.ENABLE_GANOVIDEO, false),
     enableDramaFun: envBool(env.ENABLE_DRAMAFUN, false),
-    enableFlixHQ: envBool(env.ENABLE_FLIXHQ, false),
     enableAnimeFLV: envBool(env.ENABLE_ANIMEFLV, false),
     enableAnimeAV1: envBool(env.ENABLE_ANIMEAV1, true),
     pelis182BaseUrl: normalizeOrigin(env.PELIS182_BASE_URL, 'https://pelis182.net'),
@@ -112,7 +111,6 @@ export function getBaseConfig(env = process.env) {
     vidriftBaseUrl: normalizeOrigin(env.VIDRIFT_BASE_URL, 'https://embed.vidrift.net'),
     ganovideoBaseUrl: normalizeOrigin(env.GANOVIDEO_BASE_URL, 'https://ganovideo.com'),
     dramafunBaseUrl: normalizeOrigin(env.DRAMAFUN_BASE_URL, 'https://dah.dramafuntv.com'),
-    flixhqBaseUrl: normalizeOrigin(env.FLIXHQ_BASE_URL, 'https://flixhqz.com'),
     lamovieBaseUrl: normalizeOrigin(env.LAMOVIE_BASE_URL, 'https://lamovie.org'),
     lamovieApiUrl: normalizeOrigin(env.LAMOVIE_API_URL, ''),
   };

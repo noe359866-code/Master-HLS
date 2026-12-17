@@ -26,7 +26,6 @@ import { resolveSpinFlixStreams } from './spinflix.js';
 import { resolveVideoAppStreams } from './videoapp.js';
 import { resolveVideoAPIStreams } from './videoapi.js';
 import { resolveVidRiftStreams } from './vidrift.js';
-import { resolveFlixHQStreams } from './flixhq.js';
 import { resolveGanoVideoStreams } from './ganovideo.js';
 import { resolveDramaFunStreams } from './dramafun.js';
 import { resolveYouplexStreams } from './youplex.js';
@@ -235,7 +234,6 @@ const PROVIDER_RESOLVERS = [
   ['VideoApp', 'enableVideoApp', resolveVideoAppStreams],
   ['VideoAPI', 'enableVideoAPI', resolveVideoAPIStreams],
   ['VidRift', 'enableVidRift', resolveVidRiftStreams],
-  ['FlixHQ', 'enableFlixHQ', resolveFlixHQStreams],
   ['GanoVideo', 'enableGanoVideo', resolveGanoVideoStreams],
   ['DramaFun', 'enableDramaFun', resolveDramaFunStreams],
   ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams],

@@ -7,7 +7,6 @@ import { resolveAnimeFLVStreams } from '../src/providers/animeflv.js';
 import { resolveCuevana3Streams } from '../src/providers/cuevana3.js';
 import { resolveDramaFunStreams } from '../src/providers/dramafun.js';
 import { resolveFanPelisStreams } from '../src/providers/fanpelis.js';
-import { resolveFlixHQStreams } from '../src/providers/flixhq.js';
 import { resolveFlixLatamStreams } from '../src/providers/flixlatam.js';
 import { resolveGanoVideoStreams } from '../src/providers/ganovideo.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
@@ -48,7 +47,6 @@ const PROVIDERS = [
   ['VideoApp', 'enableVideoApp', resolveVideoAppStreams, [...movieSamples, ...seriesSamples]],
   ['VideoAPI', 'enableVideoAPI', resolveVideoAPIStreams, [...movieSamples, ...seriesSamples]],
   ['VidRift', 'enableVidRift', resolveVidRiftStreams, [...movieSamples, ...seriesSamples]],
-  ['FlixHQ', 'enableFlixHQ', resolveFlixHQStreams, [...movieSamples, ...seriesSamples]],
   ['GanoVideo', 'enableGanoVideo', resolveGanoVideoStreams, [...movieSamples, ...seriesSamples]],
   ['DramaFun', 'enableDramaFun', resolveDramaFunStreams, [...movieSamples, ...seriesSamples]],
   ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams, animeSamples],

@@ -175,7 +175,7 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
     'enableSpinFlix', 'enableCuevana3', 'enableFanPelis',
     'enableFlixLatam', 'enableYouplex', 'enableCineCalidad', 'enablePelisJuanita',
     'enableLaMovie', 'enableVideoApp', 'enableVideoAPI', 'enableVidRift',
-    'enableFlixHQ', 'enableGanoVideo', 'enableDramaFun', 'enableAnimeFLV',
+    'enableGanoVideo', 'enableDramaFun', 'enableAnimeFLV',
   ];
   for (const flag of enabledByDefault) assert.equal(defaults[flag], true, `${flag} should default to true`);
   for (const flag of optInWithoutVerifiedLiveHls) assert.equal(defaults[flag], false, `${flag} should default to false`);
@@ -205,7 +205,7 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
   // Provider names must NOT leak into the user-facing manifest description.
   for (const name of [
     'FanPelis', 'FlixLatam', 'Youplex', 'Cuevana3', 'CineCalidad',
-    'PelisJuanita', 'LaMovie', 'VideoApp', 'VideoAPI', 'VidRift', 'FlixHQ',
+    'PelisJuanita', 'LaMovie', 'VideoApp', 'VideoAPI', 'VidRift',
     'GanoVideo', 'DramaFun', 'AnimeFLV', 'AnimeAV1',
   ]) {
     assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
@@ -215,7 +215,7 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
   assert.deepEqual(health.internalMetadataSources, ['nuvio', 'cinemeta']);
   assert.ok(!Object.hasOwn(health, 'catalogSource'));
   assert.ok(!Object.hasOwn(health, 'catalogCount'));
-  assert.equal(Object.keys(health.providers).length, 17);
+  assert.equal(Object.keys(health.providers).length, 16);
   assert.equal(health.providers.animeflv, false);
   assert.equal(health.providers.flixlatam, false);
   assert.equal(health.providers.animeav1, true);
@@ -227,7 +227,7 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
     assert.equal(health.providers[provider], true, `${provider} should be enabled by default`);
   }
   for (const provider of ['animeflv', 'flixlatam', 'cinecalidad', 'lamovie', 'videoapp',
-    'videoapi', 'pelisjuanita', 'youplex', 'spinflix', 'cuevana3', 'fanpelis', 'vidrift', 'flixhq',
+    'videoapi', 'pelisjuanita', 'youplex', 'spinflix', 'cuevana3', 'fanpelis', 'vidrift',
     'ganovideo', 'dramafun']) {
     assert.equal(health.providers[provider], false, `${provider} should be disabled by default`);
   }
@@ -235,7 +235,6 @@ test('getBaseConfig enables only live-qualified providers by default and keeps s
   assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
   assert.equal(defaults.videoapiBaseUrl, 'https://videoapi.la');
   assert.equal(defaults.vidriftBaseUrl, 'https://embed.vidrift.net');
-  assert.equal(defaults.flixhqBaseUrl, 'https://flixhqz.com');
   assert.equal(defaults.ganovideoBaseUrl, 'https://ganovideo.com');
   assert.equal(defaults.dramafunBaseUrl, 'https://dah.dramafuntv.com');
   assert.equal(defaults.animeflvBaseUrl, 'https://www4.animeflv.net');

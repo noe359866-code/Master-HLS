@@ -52,19 +52,6 @@ export const MEDIA_HOST_RULES = [
     ],
   },
 
-  /* -------------------------------- FlixHQ ------------------------------- */
-  {
-    id: 'flixhq',
-    hosts: [
-      { host: 'flixhqz.com', roles: ['catalog', 'player', 'api'], subdomains: true },
-      { host: 'flixhq.to', roles: ['catalog', 'player', 'api'], subdomains: true },
-      { host: 'flixhq.ru', roles: ['catalog', 'player', 'api'], subdomains: true },
-      { host: 'flixhq.click', roles: ['catalog', 'player', 'api'], subdomains: true },
-      // Video thumbnails/covers (not used for playback, listed for clarity).
-      { host: 'img.icdn.my.id', roles: ['catalog'], subdomains: true },
-    ],
-  },
-
   /* ------------------------------- GanoVideo ----------------------------- */
   {
     id: 'ganovideo',
@@ -224,8 +211,7 @@ export function buildMediaHostRules(config = {}) {
 
 /**
  * Pick the first URL from `urls` whose host is allowlisted with one of `roles`.
- * Used to probe mirror variants of the same route (e.g. FlixHQ's `/ajax/…`
- * paths) only on origins the operator trusts.
+ * Used to probe mirror variants only on origins the operator trusts.
  */
 export function firstAllowlistedUrl(urls, roles = [], options = {}) {
   for (const raw of Array.isArray(urls) ? urls : []) {
