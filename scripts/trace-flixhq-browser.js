@@ -40,7 +40,11 @@ try {
     .map((anchor) => anchor.getAttribute('href') || '')
     .filter((href) => /\/(?:movie|tv)\/[^/]+-\d+\/?/i.test(href)).length);
   const title = (await page.title()).replace(/[^\p{L}\p{N} ._-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
-  console.log(`FlixHQ browser GET /search/ HTTP ${response?.status() || 0} title=${title || '-'} detail-links=${details} requests=${JSON.stringify([...observed.values()])}`);
+  const result = `FlixHQ browser GET /search/ HTTP ${response?.status() || 0} title=${title || '-'} detail-links=${details} requests=${JSON.stringify([...observed.values()])}`;
+  console.log(result);
+  if (process.env.GITHUB_ACTIONS) {
+    console.log(`::notice::${result.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`);
+  }
 } finally {
   await browser.close();
 }
