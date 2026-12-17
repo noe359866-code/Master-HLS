@@ -131,7 +131,7 @@ function runProvider(name, resolver, meta, config) {
   const parent = getRequestContext();
   const ms = Math.max(1, Math.min(
     config.providerTimeoutMs || 30_000,
-    config.perProviderTimeoutMs || 22_000,
+    config.perProviderTimeoutMs || 24_000,
     remainingBudgetMs(),
   ));
   const startedAt = Date.now();
@@ -367,7 +367,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     });
 
     const remaining = remainingBudgetMs();
-    const verifyReserve = verifyRequired ? Math.min(4000, Math.floor(remaining * 0.25)) : 0;
+    const verifyReserve = verifyRequired ? Math.min(2500, Math.floor(remaining * 0.15)) : 0;
     const providerMs = Math.max(1, remaining - verifyReserve - 150);
     const settled = await withBudget(providerMs, () => Promise.all(
       enabledProviders.map(([name, , resolver]) => runProvider(name, resolver, meta, config)),

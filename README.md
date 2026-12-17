@@ -215,7 +215,7 @@ El configurador genera `https://tu-dominio/{config}/manifest.json` sin credencia
 | `VERIFY_STREAMS` | `1` | Verificar que cada URL responde antes de entregarla; `STRICT_MEDIA_HOST_ALLOWLIST=1` fuerza la verificación aunque aquí figure `0` |
 | `VERIFY_TIMEOUT_MS` | `5500` | Timeout por URL durante la verificación |
 | `PROVIDER_TIMEOUT_MS` | `30000` | Presupuesto máximo de **toda** la respuesta (metadatos + Movy + verificación + caché); `/configure` puede acortarlo |
-| `PER_PROVIDER_TIMEOUT_MS` | `22000` | Límite individual del navegador de Movy; nunca puede superar el presupuesto global |
+| `PER_PROVIDER_TIMEOUT_MS` | `24000` | Límite individual del navegador de Movy; nunca puede superar el presupuesto global |
 | `STREAM_CACHE_TTL_MS` | `1800000` | TTL máximo de streams positivos completos y verificados; resultados parciales, no verificados y vacíos válidos duran como máximo 30 s, y los enlaces verificados se revalidan antes de entregarse |
 | `MAX_STREAMS` | `15` | Máximo de streams entregados a Stremio |
 | `MAX_STREAMS_PER_PROVIDER` | `5` | Máximo de streams por proveedor |
