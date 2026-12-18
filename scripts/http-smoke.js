@@ -91,10 +91,11 @@ try {
     assert.equal(artwork.origin, origin);
     assert.equal(artwork.pathname, pathname);
     assert.equal(artwork.searchParams.get('v'), version);
-    const asset = await fetch(artwork, { method: 'HEAD' });
+    const asset = await fetch(artwork);
     assert.equal(asset.status, 200);
     assert.equal(asset.headers.get('content-type'), mime);
     assert.equal(asset.headers.get('access-control-allow-origin'), '*');
+    assert.ok((await asset.arrayBuffer()).byteLength > 0, 'artwork must download, not only stat');
   }
 
   const proxied = await manifestWithHost(origin, beamupHost.split('.')[0]);

@@ -543,10 +543,17 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
     withUserConfig((req, res) => resolutionGuard(req, res, () => handleStream(req, res, false))),
   );
 
-  app.use((error, _req, res, _next) => {
+  app.use((error, req, res, _next) => {
     // express.json errors may include the POST body in their message; never
     // reflect a personal key back in an error response or a shared cache.
     setNoStore(res, 'private, no-store');
+    // Static-asset read failures (EMFILE/EIO on the host) otherwise vanish:
+    // the response is a generic JSON and nothing is logged. GET/HEAD carry
+    // no body and /assets/ cannot contain a private configuration segment,
+    // so this line cannot leak a personal key.
+    if ((req.method === 'GET' || req.method === 'HEAD') && req.path.startsWith('/assets/')) {
+      console.error(`[${new Date().toISOString()}] ${req.method} ${req.path} -> ${error.code || error.name || 'Error'}: ${error.message}`);
+    }
     res.status(error.status >= 400 && error.status < 500 ? error.status : 500)
       .json({ error: 'Invalid request' });
   });

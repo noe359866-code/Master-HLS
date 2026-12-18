@@ -17,9 +17,12 @@ function successfulFetch(url) {
   if (path === '/manifest.json') return Response.json(manifest);
   if (path === '/configure') return new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } });
   if (path.startsWith('/assets/')) {
-    return new Response(null, { headers: {
-      'Content-Type': path.endsWith('.png') ? 'image/png' : 'image/jpeg',
-      'Access-Control-Allow-Origin': '*', 'Content-Length': '100',
+    const png = path.endsWith('.png');
+    // Real magic bytes: the checker downloads the artwork, it no longer stats it.
+    const bytes = Buffer.from(png ? '89504e470d0a1a0a' : 'ffd8ff00', 'hex');
+    return new Response(bytes, { headers: {
+      'Content-Type': png ? 'image/png' : 'image/jpeg',
+      'Access-Control-Allow-Origin': '*', 'Content-Length': String(bytes.length),
     } });
   }
   return Response.json({ error: 'Not found' }, { status: 404 });
@@ -82,8 +85,8 @@ test('Beamup check validates the stream-only addon, HTTPS artwork and absent pub
   assert.equal(result.configureUrl, `${origin}/configure`);
   assert.equal(result.streamOnly, true);
   assert.deepEqual(requests, [
-    'GET /health', 'GET /manifest.json', 'HEAD /assets/logo-small.png',
-    'HEAD /assets/hero.jpg', 'GET /configure', 'GET /catalog/movie/mh-netflix.json',
+    'GET /health', 'GET /manifest.json', 'GET /assets/logo-small.png',
+    'GET /assets/hero.jpg', 'GET /configure', 'GET /catalog/movie/mh-netflix.json',
     'GET /meta/movie/tt0816692.json',
   ]);
 });
