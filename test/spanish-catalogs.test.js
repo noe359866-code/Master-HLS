@@ -5,6 +5,7 @@ import { getBaseConfig } from '../src/config.js';
 import { resolveAllStreams } from '../src/providers/index.js';
 import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
+import { toStremioStream, verifyCandidateStream } from '../src/utils/stream.js';
 import './helpers/hosts.js';
 
 async function fixture(t, page) {
@@ -131,6 +132,82 @@ test('LaMovie uses its own JSON API for movies and the exact requested episode',
   ]);
   assert.deepEqual(requests, [
     '/wp-api/v1/search', '/wp-api/v1/player', '/wp-api/v1/search', '/wp-api/v1/single/episodes/list', '/wp-api/v1/player',
+  ]);
+});
+
+test('LaMovie resolves a MovieZone Vimeos grant and preserves its playback credential', async (t) => {
+  const credential = 'b2'.repeat(32);
+  const requests = [];
+  let base = '';
+  let postedBody = '';
+  let postCookie = '';
+  let manifestCredential = '';
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://fixture.test');
+    requests.push(`${req.method} ${url.pathname}`);
+    const json = (data) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data }));
+    };
+    if (url.pathname === '/wp-api/v1/search') {
+      return json({ posts: [{ _id: 'movie', title: 'Sample Movie', type: 'movies' }] });
+    }
+    if (url.pathname === '/wp-api/v1/player' && url.searchParams.get('postId') === 'movie') {
+      return json({ embeds: [{
+        url: `${base}/vimeos.net/embed-abc`, server: 'vimeos', language: 'Latino',
+      }] });
+    }
+    if (url.pathname === '/vimeos.net/embed-abc' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': 'pg_session=fixture; Path=/; HttpOnly' });
+      return res.end(`<form id="playback" method="post" action="/vimeos.net/embed-abc">
+        <input name="pg_challenge" value="challenge"><input name="pg_credential" value="credential">
+        <input name="pg_retry_ticket" value="retry-1">
+      </form>`);
+    }
+    if (url.pathname === '/vimeos.net/embed-abc' && req.method === 'POST') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      postedBody = Buffer.concat(chunks).toString();
+      postCookie = req.headers.cookie || '';
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      return res.end(`<script>XVSPlaybackGuard.create(${JSON.stringify({
+        url: `${base}/hls/master.m3u8?sig=film`, credential,
+      })});</script>`);
+    }
+    if (url.pathname === '/hls/master.m3u8') {
+      manifestCredential = req.headers['x-xvs-playback'] || '';
+      if (manifestCredential !== credential) return res.writeHead(403).end();
+      res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+      return res.end('#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST\n');
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  base = `http://127.0.0.1:${server.address().port}`;
+
+  const streams = await resolveLaMovieStreams(
+    { type: 'movie', title: 'Sample Movie' },
+    { lamovieBaseUrl: base, providerTimeoutMs: 5000 },
+  );
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].provider, 'LaMovie');
+  assert.equal(streams[0].host, 'Vimeos');
+  assert.equal(streams[0].headers['X-XVS-Playback'], credential);
+  assert.equal(new URLSearchParams(postedBody).get('pg_retry_ticket'), 'retry-1');
+  assert.equal(postCookie, 'pg_session=fixture');
+
+  const verified = await verifyCandidateStream(streams[0], 2000, { bypassCache: true });
+  assert.equal(verified?.verified, true);
+  assert.equal(manifestCredential, credential);
+  const output = toStremioStream(verified);
+  assert.equal(output.behaviorHints.proxyHeaders.request['X-XVS-Playback'], credential);
+  assert.deepEqual(requests, [
+    'GET /wp-api/v1/search',
+    'GET /wp-api/v1/player',
+    'GET /vimeos.net/embed-abc',
+    'POST /vimeos.net/embed-abc',
+    'GET /hls/master.m3u8',
   ]);
 });
 

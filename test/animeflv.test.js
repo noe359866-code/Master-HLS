@@ -204,7 +204,7 @@ test('resolveAnimeFLVStreams resolves SUB and DUB servers of the exact episode',
   assert.equal(dub.host, 'YourUpload');
   assert.equal(dub.headers.Referer, 'https://yourupload.com/');
 
-  // Mega is never requested: it cannot yield a direct HLS/MP4.
+  // Mega is never requested: it cannot yield a direct HLS/MP4/MKV file.
   assert.deepEqual(external, []);
 });
 

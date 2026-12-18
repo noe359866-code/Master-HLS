@@ -142,7 +142,7 @@ export function decodeBase64Payloads(raw, maxPayloads = 40) {
       const b64 = cand.replace(/-/g, '+').replace(/_/g, '/');
       const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=');
       const val = Buffer.from(padded, 'base64').toString('utf8');
-      if (/(?:https?:|\/\/|\.m3u8|\.mp4|sources|file)/i.test(val)) {
+      if (/(?:https?:|\/\/|\.m3u8|\.mp4|\.mkv|sources|file)/i.test(val)) {
         results.push(val);
       }
     } catch {

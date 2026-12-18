@@ -7,6 +7,7 @@ import {
 } from './clientapps.js';
 import { CONFIGURE_CSS } from './configure-ui.js';
 import { CONFIG_LANGS, CONFIG_REGIONS } from './userconfig.js';
+import { AUDIO_FILTER_OPTIONS, normalizeAudioFilter } from './utils/languages.js';
 import { WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
 
 function esc(str) {
@@ -78,6 +79,7 @@ function timeoutControl(maxSeconds) {
 export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults, metadataDefaults = {}, version = '' }) {
   const defaultLang = CONFIG_LANGS.includes(metadataDefaults.lang) ? metadataDefaults.lang : 'es-MX';
   const defaultRegion = CONFIG_REGIONS.includes(metadataDefaults.region) ? metadataDefaults.region : 'US';
+  const defaultAudioLanguage = normalizeAudioFilter(playbackDefaults.audioLanguage, 'all');
   const timeoutMaxSec = Math.max(
     Math.round(TIMEOUT_MIN_MS / 1000),
     Math.min(
@@ -91,6 +93,9 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
   ).join('');
   const regionOptions = CONFIG_REGIONS.map(
     (r) => `<option value="${r}">${esc(REGION_LABELS[r] || r)} (${r})</option>`,
+  ).join('');
+  const audioLanguageOptions = AUDIO_FILTER_OPTIONS.map(
+    ({ value, label }) => `<option value="${esc(value)}">${esc(label)}</option>`,
   ).join('');
 
   return `<!doctype html>
@@ -125,13 +130,20 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         <section class="setup-panel" id="reproduccion" aria-labelledby="playback-title">
           <div class="setup-heading">
             <span class="setup-index" aria-hidden="true">01</span>
-            <div><h2 id="playback-title">Reproducción y resultados</h2><p class="section-copy">Elige cuántos enlaces directos HLS, MP4 y DASH aparecen en Stremio.</p></div>
+            <div><h2 id="playback-title">Reproducción y resultados</h2><p class="section-copy">Elige cuántos enlaces directos HLS, MP4, MKV y DASH aparecen en Stremio.</p></div>
           </div>
           <div class="limits-grid">
             ${limitControl('maxStreams', 'Máximo de resultados', 'Por película o episodio', playbackDefaults.maxStreams)}
             ${limitControl('maxStreamsPerProvider', 'Máximo por fuente', 'Por proveedor de enlaces', playbackDefaults.maxStreamsPerProvider)}
           </div>
           <p class="setup-help">Puedes ver menos enlaces según la disponibilidad.</p>
+          <div class="form-grid" style="margin-top: 14px;">
+            <div>
+              <label class="field" for="audioLanguage">Filtrar streams por audio</label>
+              <select id="audioLanguage">${audioLanguageOptions}</select>
+              <p class="setup-help">Latino, castellano, inglés, dual, turco, ruso y más. Si no hay evidencia del audio, no se le asigna un idioma por suposición.</p>
+            </div>
+          </div>
           <div class="app-block">
             <p class="field">¿En qué app lo vas a usar?</p>
             <div class="app-picker" role="radiogroup" aria-label="App donde usarás Fanpelis">
@@ -184,8 +196,9 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
         <h2 id="install-title">Tu addon de Stremio</h2>
         <p class="section-copy">Solo streams, sin clave personal TMDB. El enlace se actualiza con cada cambio.</p>
         <dl class="setup-summary">
-          <div><dt>${icon('play')} Reproducción</dt><dd>Directos · HLS, MP4 y DASH</dd></div>
+          <div><dt>${icon('play')} Reproducción</dt><dd>Directos · HLS, MP4, MKV y DASH</dd></div>
           <div><dt>${icon('list')} Tope de resultados</dt><dd id="summaryResults">—</dd></div>
+          <div><dt>${icon('list')} Filtro de audio</dt><dd id="summaryAudio">—</dd></div>
           <div><dt>${icon('clock')} App y tiempo</dt><dd id="summaryApp">—</dd></div>
           <div><dt>${icon('link')} Recurso de Stremio</dt><dd>Solo stream</dd></div>
           <div><dt>${icon('list')} Identificación interna</dt><dd>Nuvio + Cinemeta</dd></div>
@@ -211,6 +224,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
     const INITIAL = ${initialJson};
     const DEFAULT_LANG = ${jsonForScript(defaultLang)};
     const DEFAULT_REGION = ${jsonForScript(defaultRegion)};
+    const DEFAULT_AUDIO_LANGUAGE = ${jsonForScript(defaultAudioLanguage)};
     const PLAYBACK = ${jsonForScript(playbackDefaults)};
     const LIMITS = ['maxStreams', 'maxStreamsPerProvider'];
     const APPS = ${jsonForScript(getClientAppPresets())};
@@ -239,6 +253,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
     (function prefill() {
       $('lang').value = INITIAL.lang || DEFAULT_LANG;
       $('region').value = INITIAL.region || DEFAULT_REGION;
+      $('audioLanguage').value = INITIAL.audioLanguage || DEFAULT_AUDIO_LANGUAGE;
       LIMITS.forEach((key) => { $(key).value = String(Math.min(INITIAL[key] ?? PLAYBACK[key], PLAYBACK[key])); });
       const app = APPS.some((entry) => entry.id === INITIAL.app) ? INITIAL.app : DEFAULT_APP;
       document.querySelectorAll('input[name="clientApp"]').forEach((radio) => { radio.checked = radio.value === app; });
@@ -280,6 +295,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
       const cfg = {};
       if ($('lang').value !== DEFAULT_LANG) cfg.lang = $('lang').value;
       if ($('region').value !== DEFAULT_REGION) cfg.region = $('region').value;
+      if ($('audioLanguage').value !== DEFAULT_AUDIO_LANGUAGE) cfg.audioLanguage = $('audioLanguage').value;
       for (const key of LIMITS) {
         const value = resultLimit(key);
         if (value !== PLAYBACK[key]) cfg[key] = value;
@@ -297,6 +313,7 @@ export function renderConfigurePage({ baseUrl, initial = null, playbackDefaults,
       setInstallUrl(hasCfg ? BASE + '/' + b64url(JSON.stringify(cfg)) + '/manifest.json' : BASE + '/manifest.json');
       $('installStatus').textContent = '¿No se abre Stremio? Copia el enlace y pégalo en Addons.';
       $('summaryResults').textContent = resultLimit('maxStreams');
+      $('summaryAudio').textContent = $('audioLanguage').selectedOptions[0]?.textContent || 'Todos los audios';
       const app = appPreset(currentApp());
       const seconds = clampTimeout($('timeout').valueAsNumber);
       $('summaryApp').textContent = app.label + ' · ' + seconds + ' s';

@@ -10,7 +10,7 @@ const API_URL = 'https://api.youplex.site';
 // that backend directly (client-side), signing the request with a shared secret that
 // ships in the public client bundle (lib/scrapers/scraper-security.js) and decrypting
 // the response with the same secret. We replicate that exact browser path here so the
-// addon gets the same direct HLS/MP4 sources the site plays.
+// addon gets the same direct HLS/MP4/MKV sources the site plays.
 //
 // Per the provider's focus, YouPlex is integrated as a 4K / original-audio source:
 // only 4K-labelled sources (and adaptive HLS masters that can carry a 2160p variant)

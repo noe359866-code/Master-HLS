@@ -1,5 +1,5 @@
 import * as cheerio from 'cheerio';
-import { extractMediaUrlsFromText, extractStreamsFromEmbed } from '../extractors/hosts.js';
+import { extractMediaUrlsFromText, extractStreamsFromEmbed, extractSubtitlesFromText } from '../extractors/hosts.js';
 import { fulfilledValues, mapLimit } from './async.js';
 import { getOrigin, resolveUrl } from './http.js';
 import { classifyMediaUrl } from './stream.js';
@@ -7,7 +7,7 @@ import { classifyMediaUrl } from './stream.js';
 /* ------------------------------------------------------------------ *
  * Shared helpers for the WordPress / custom-CMS providers (FanPelis,
  * providers such as Spanish catalogs: pull player embeds out of a detail/player page and
- * resolve them to direct HLS/MP4.
+ * resolve them to direct HLS/MP4/MKV.
  * ------------------------------------------------------------------ */
 
 const AD_HOST_RE =
@@ -130,28 +130,48 @@ export function buildTitleQueries(meta, max = 3) {
 }
 
 /**
- * Resolve a detail/player page to direct streams: grab any inline HLS/MP4
+ * Resolve a detail/player page to direct streams: grab any inline HLS/MP4/MKV
  * plus every embedded player, and run them through the host extractors.
  */
 export async function resolvePageStreams(
   html,
   pageUrl,
-  { provider, language = 'No identificado', referer = '', timeoutMs = 8000, maxEmbeds = 6, scanSameOrigin = true } = {},
+  { provider, language = 'No identificado', referer = '', timeoutMs = 8000, maxEmbeds = 6, scanSameOrigin = true, allowUrl, allowSubtitleUrl = allowUrl } = {},
 ) {
   const origin = getOrigin(pageUrl);
   const streamReferer = referer || pageUrl;
   const out = [];
   const seen = new Set();
+  const allowed = (url, candidate) => {
+    if (!allowUrl) return true;
+    try { return Boolean(allowUrl(url, candidate)); } catch { return false; }
+  };
+  const allowedSubtitle = (url, candidate) => {
+    if (!allowSubtitleUrl) return true;
+    try { return Boolean(allowSubtitleUrl(url, candidate)); } catch { return false; }
+  };
 
   const add = (s) => {
-    if (!s?.url || seen.has(s.url)) return;
-    const fmt = classifyMediaUrl(s.url, s.format);
+    if (!s?.url || seen.has(s.url) || !allowed(s.url, s)
+      || (s.finalUrl && !allowed(s.finalUrl, s))) return;
+    const fmt = classifyMediaUrl(s.finalUrl || s.url, s.format);
     if (!fmt) return;
+    const subtitles = Array.isArray(s.subtitles)
+      ? s.subtitles.filter((subtitle) => allowedSubtitle(subtitle?.url, s))
+      : s.subtitles;
     seen.add(s.url);
-    out.push({ ...s, format: fmt, provider, language: s.language || language });
+    out.push({
+      ...s,
+      format: fmt,
+      provider,
+      language: s.language || language,
+      ...(Array.isArray(s.subtitles) ? { subtitles } : {}),
+    });
   };
 
   // 1. Inline direct media (JWPlayer / Playerjs / <video> / packed JS).
+  const inlineSubtitles = extractSubtitlesFromText(html, pageUrl)
+    .filter((subtitle) => allowedSubtitle(subtitle.url));
   for (const m of extractMediaUrlsFromText(html, pageUrl)) {
     add({
       url: m.url,
@@ -160,18 +180,22 @@ export async function resolvePageStreams(
       language,
       quality: m.quality,
       headers: { Referer: streamReferer, Origin: origin },
-      subtitles: [],
+      subtitles: inlineSubtitles,
     });
   }
 
   // 2. Embedded third-party players (iframes / data attrs / known hosts).
-  const embeds = extractEmbedCandidates(html, pageUrl, { scanSameOrigin }).slice(0, maxEmbeds);
+  const embeds = extractEmbedCandidates(html, pageUrl, { scanSameOrigin })
+    .filter((url) => allowed(url))
+    .slice(0, maxEmbeds);
   if (embeds.length > 0) {
     const groups = await mapLimit(embeds, 4, (embedUrl) =>
       extractStreamsFromEmbed(embedUrl, {
         referer: streamReferer,
         language,
         timeoutMs,
+        allowUrl,
+        allowSubtitleUrl,
       }),
     );
     for (const s of fulfilledValues(groups)) add(s);

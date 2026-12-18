@@ -313,7 +313,7 @@ async function resolveFromPlayerHtml(html, pageUrl, timeoutMs, { skipUrls = new 
     }
   }
 
-  // Fallback: direct .m3u8 / .mp4 if present on player page
+  // Fallback: direct .m3u8 / .mp4 / .mkv if present on player page
   if (servers.length === 0) {
     const direct = extractMediaUrlsFromText(html, pageUrl);
     if (direct.length > 0) {

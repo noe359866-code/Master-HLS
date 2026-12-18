@@ -1,5 +1,5 @@
 /*
- * AnimeAV1 (animeav1.com): resolutor de streams directos HLS/MP4 (sin catálogo).
+ * AnimeAV1 (animeav1.com): resolutor de streams directos HLS/MP4/MKV (sin catálogo).
  *
  * Adaptado de https://github.com/Pigamer37/animeflv-stremio-addon
  * (routes/animeav1.js y lib/streamParsing.js), MIT License — Copyright (c) 2024 Lucas Gómez (KB).

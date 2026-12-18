@@ -50,6 +50,44 @@ test('old locale environment variables remain a fallback for internal lookups', 
   assert.equal(newer.metadataRegion, 'BR');
 });
 
+test('audio preferences are independent, validated and exposed by configure/health', async (t) => {
+  const base = getBaseConfig({ AUDIO_LANGUAGE_FILTER: 'tur', METADATA_LANGUAGE: 'es-ES' });
+  assert.equal(base.audioLanguage, 'tur');
+  const parsed = parseUserConfig(encodeUserConfig({
+    audioLanguage: 'rus', lang: 'en-US', metadataLanguage: 'tr-TR', obsolete: true,
+  }));
+  assert.deepEqual(parsed, { audioLanguage: 'rus', lang: 'en-US' });
+  const merged = mergeConfig(base, parsed);
+  assert.equal(merged.audioLanguage, 'rus');
+  assert.equal(merged.metadataLanguage, 'en-US');
+  assert.deepEqual(parseUserConfig(encodeUserConfig({ audioLanguage: 'not-a-language' })), {});
+  assert.deepEqual(parseUserConfig(encodeUserConfig({ audioLanguage: 'nld' })), { audioLanguage: 'nld' });
+  assert.deepEqual(parseUserConfig(encodeUserConfig({ audioLanguage: 'fas' })), { audioLanguage: 'fas' });
+  assert.equal(mergeConfig(base, parseUserConfig(encodeUserConfig({ lang: 'es-MX' }))).audioLanguage, 'tur');
+
+  const server = createApp({ baseConfig: { ...base, logRequests: false } }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const page = await (await fetch(`${origin}/configure`)).text();
+  assert.match(page, /id="audioLanguage"/);
+  assert.match(page, /const DEFAULT_AUDIO_LANGUAGE = "tur";/);
+  assert.match(page, /value="lat"/);
+  assert.match(page, /value="cast"/);
+  assert.match(page, /value="eng"/);
+  assert.match(page, /value="dual"/);
+  assert.match(page, /value="tur"/);
+  assert.match(page, /value="rus"/);
+  assert.match(page, /value="nld"/);
+  assert.match(page, /value="fas"/);
+  assert.match(page, /value="other">Otros idiomas identificados</);
+  assert.match(page, /value="unknown"/);
+  assert.doesNotThrow(() => new Script(page.match(/<script>([\s\S]+?)<\/script>/)[1]));
+  const health = await (await fetch(`${origin}/health`)).json();
+  assert.equal(health.limits.audioLanguage, 'tur');
+  assert.equal(health.optInProviders.tungTube, false);
+});
+
 test('configurator reflects deployment metadata defaults, not fixed es-MX/US values', async (t) => {
   const config = getBaseConfig({ METADATA_LANGUAGE: 'es-ES', METADATA_REGION: 'MX' });
   const server = createApp({ baseConfig: config }).listen(0, '127.0.0.1');
@@ -116,7 +154,7 @@ test('/configure only offers stream settings; old personal URLs keep their strea
 
   const page = await (await fetch(`${base}/configure`)).text();
   assert.match(page, /Configura tu Fanpelis/);
-  assert.match(page, /Directos · HLS, MP4 y DASH/);
+  assert.match(page, /Directos · HLS, MP4, MKV y DASH/);
   assert.match(page, /class="setup-panel setup-install"/);
   assert.match(page, /id="urlBox"[^>]*readonly/);
   assert.match(page, /id="summaryResults"/);

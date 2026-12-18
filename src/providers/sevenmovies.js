@@ -13,7 +13,7 @@ function normalizeType(type) {
   return type === 'series' ? 'tv' : type === 'movie' ? 'movie' : null;
 }
 
-function safeMediaUrl(raw, base = DEFAULT_ORIGIN) {
+function safeMediaUrl(raw, base = DEFAULT_ORIGIN, declaredType = '') {
   if (typeof raw !== 'string' || !raw.trim() || isBlacklistedUrl(raw)) return null;
   let url;
   try {
@@ -21,8 +21,8 @@ function safeMediaUrl(raw, base = DEFAULT_ORIGIN) {
   } catch {
     return null;
   }
-  const format = classifyMediaUrl(url);
-  if (!format || !['hls', 'mp4'].includes(format) || isBlacklistedUrl(url)) return null;
+  const format = classifyMediaUrl(url, declaredType);
+  if (!format || !['hls', 'mp4', 'mkv'].includes(format) || isBlacklistedUrl(url)) return null;
   return { url, format };
 }
 
@@ -47,8 +47,8 @@ function safePlaybackHeaders(...sources) {
   return headers;
 }
 
-function candidate(raw, media, source, headers = {}) {
-  const safe = safeMediaUrl(raw);
+function candidate(raw, media, source, headers = {}, declaredType = '') {
+  const safe = safeMediaUrl(raw, DEFAULT_ORIGIN, declaredType);
   if (!safe) return null;
   const quality = detectQuality(raw);
   return {
@@ -70,17 +70,21 @@ export function mapSevenMoviesResponse(payload, media = {}) {
   const headers = safePlaybackHeaders({ Referer: referer, Origin: 'https://vidlink.pro' });
   const rows = [];
   const seen = new Set();
-  const add = (raw, qualityHint = '', qualityHeaders = {}) => {
-    const item = candidate(raw, media, 'VidLink', safePlaybackHeaders(headers, stream.headers, qualityHeaders));
+  const add = (raw, qualityHint = '', qualityHeaders = {}, declaredType = '') => {
+    const item = candidate(raw, media, 'VidLink', safePlaybackHeaders(headers, stream.headers, qualityHeaders), declaredType);
     if (!item || seen.has(item.url)) return;
     seen.add(item.url);
     if (qualityHint) item.quality = detectQuality(item.url, qualityHint);
     rows.push(item);
   };
   for (const [label, row] of Object.entries(stream.qualities || {})) {
-    if (row && typeof row.url === 'string') add(row.url, label, row.headers);
+    if (row && typeof row.url === 'string') {
+      add(row.url, label, row.headers, row.format || row.mime || row.contentType || row.type);
+    }
   }
-  if (typeof stream.playlist === 'string') add(stream.playlist);
+  if (typeof stream.playlist === 'string') {
+    add(stream.playlist, '', {}, stream.format || stream.mime || stream.contentType || stream.type);
+  }
   return rows.slice(0, MAX_RESULTS);
 }
 
@@ -121,7 +125,7 @@ async function resolveDownloadFallback(media, type, origin, timeoutMs, signal) {
     const resolved = await readJson(fileUrl.href, baseHeaders, timeoutMs);
     const item = candidate(resolved?.url, media, '7Movies direct', {
       Referer: `${origin}/${type}/${id}/watch`,
-    });
+    }, resolved?.format || resolved?.mime || resolved?.contentType || resolved?.type);
     if (item) out.push(item);
   }
   return out;
