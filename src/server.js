@@ -10,6 +10,7 @@ import { encodeUserConfig, encryptUserConfig, getMediaAllowlist, mergeConfig, pa
 import { enabledProviderNames, getProviderMetrics, resolveAllStreams, safeProviderError } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
 import { createResolutionGuard } from './utils/rate-limit.js';
+import { browserStatus } from './utils/browser.js';
 
 const { version: ADDON_VERSION } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const ASSETS_DIR = fileURLToPath(new URL('../public', import.meta.url));
@@ -304,7 +305,9 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
   // Direct deployments must not let callers evade limits via X-Forwarded-For.
   app.set('trust proxy', baseConfig.trustProxyHops ?? 0);
   const resolutionGuard = createResolutionGuard({
-    perMinute: baseConfig.requestsPerMinute ?? 60,
+    // Behind a shared egress IP every client lands in the same bucket, so the
+    // default must leave headroom for a whole deployment, not one browser tab.
+    perMinute: baseConfig.requestsPerMinute ?? 300,
     maxActive: baseConfig.maxActiveResolutions ?? 8,
   });
   const privateCache = (req, otherwise) => req.userConfig ? 'private, no-store' : otherwise;
@@ -336,6 +339,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
   app.get('/health', (req, res) => {
     // Beamup's Nginx caches 200 responses by default; health/metrics must stay live.
     setNoStore(res);
+    const browser = browserStatus();
     res.json({
       ok: true,
       status: 'healthy',
@@ -346,10 +350,14 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       streamOnly: true,
       directStreamsOnly: true,
       providers: {
-        movy: baseConfig.enableMovy,
+        // Effective runtime state: a browser-backed provider counts as active
+        // only when its Chromium executable exists, otherwise it would error
+        // on every request. `browser` below explains the verdict.
+        movy: Boolean(baseConfig.enableMovy && browser.movy.available),
         sevenMovies: baseConfig.enableSevenMovies,
-        flyStream: baseConfig.enableFlyStream,
+        flyStream: Boolean(baseConfig.enableFlyStream && browser.flyStream.available),
       },
+      browser,
       optInProviders: {
         vixSrc: baseConfig.enableVixSrc,
         rgShows: baseConfig.enableRgShows,

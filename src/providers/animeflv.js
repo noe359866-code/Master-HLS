@@ -37,6 +37,14 @@ const DEFAULT_BASE_URL = 'https://www4.animeflv.net';
 const PROVIDER = 'AnimeFLV';
 const MAX_QUERIES = 4;
 const MAX_CANDIDATES = 2;
+// A non-anime title can burn the whole provider budget on sequential browse
+// queries (4 × up to 9 s) and end in a provider timeout: the response gets
+// slower AND the timeout marks the resolution incomplete, so the stream cache
+// never warms up. Bound the whole search phase — after this deadline the
+// remaining queries are skipped and the resolver returns (cacheable) instead
+// of hanging until the provider timer kills it (uncacheable).
+const SEARCH_BUDGET_MS = 5000;
+const MIN_QUERY_BUDGET_MS = 1000;
 const MAX_SERVERS = 8;
 const SERVER_CONCURRENCY = 3;
 
@@ -312,9 +320,16 @@ async function fetchPage(url, baseUrl, timeoutMs) {
 async function searchAnimeFLV(meta, info, baseUrl, timeoutMs) {
   const found = new Map();
   let order = 0;
+  const deadline = Date.now() + SEARCH_BUDGET_MS;
 
   for (const query of buildQueries(meta, info)) {
-    const html = await fetchPage(`${baseUrl}/browse?q=${encodeURIComponent(query)}`, baseUrl, timeoutMs);
+    const remaining = deadline - Date.now();
+    if (remaining < MIN_QUERY_BUDGET_MS) break;
+    const html = await fetchPage(
+      `${baseUrl}/browse?q=${encodeURIComponent(query)}`,
+      baseUrl,
+      Math.min(timeoutMs, remaining),
+    );
     if (!html) continue;
 
     for (const item of parseAnimeFLVSearch(html)) {

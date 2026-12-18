@@ -3,6 +3,7 @@ import http from 'node:http';
 import test from 'node:test';
 import { getBaseConfig } from '../src/config.js';
 import { createApp } from '../src/server.js';
+import { browserStatus } from '../src/utils/browser.js';
 import './helpers/hosts.js';
 
 test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxying', async (t) => {
@@ -147,7 +148,13 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   const { version } = await (await fetch(`${base}/manifest.json`)).json();
   assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.equal(health.version, version);
-  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: true });
+  const browser = browserStatus();
+  assert.deepEqual(health.providers, {
+    movy: Boolean(baseConfig.enableMovy && browser.movy.available),
+    sevenMovies: true,
+    flyStream: Boolean(baseConfig.enableFlyStream && browser.flyStream.available),
+  });
+  assert.deepEqual(health.browser, browser, 'health exposes the Chromium probe verdict');
   assert.ok(health.limits);
   assert.equal(health.limits.maxStreams, 15);
   assert.equal(health.limits.maxStreamsPerProvider, 5);
@@ -222,12 +229,21 @@ test('Movy, 7Movies, FlyStream, AnimeLatam, AnimeFLV, FlixLatam and Latanime are
   assert.deepEqual(health.internalMetadataSources, ['nuvio', 'cinemeta']);
   assert.ok(!Object.hasOwn(health, 'catalogSource'));
   assert.ok(!Object.hasOwn(health, 'catalogCount'));
-  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: true });
+  const browser = browserStatus();
+  assert.deepEqual(health.providers, {
+    movy: Boolean(defaults.enableMovy && browser.movy.available),
+    sevenMovies: true,
+    flyStream: Boolean(defaults.enableFlyStream && browser.flyStream.available),
+  });
   assert.deepEqual(health.clientApps.map((app) => app.id), ['stremio', 'nuvio', 'wuplay', 'otras']);
   assert.equal(health.clientApps[0].timeoutMs, 30_000);
   assert.ok(!Object.hasOwn(health, 'p2p'));
   assert.ok(!Object.hasOwn(health.providers, 'p2p'));
-  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: true }, 'retired providers are not exposed by health');
+  assert.deepEqual(health.providers, {
+    movy: Boolean(defaults.enableMovy && browser.movy.available),
+    sevenMovies: true,
+    flyStream: Boolean(defaults.enableFlyStream && browser.flyStream.available),
+  }, 'retired providers are not exposed by health');
   assert.equal(getBaseConfig({ ENABLE_VIDEOAPI: '0' }).enableVideoAPI, false);
   assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
   assert.equal(defaults.videoapiBaseUrl, 'https://videoapi.la');
