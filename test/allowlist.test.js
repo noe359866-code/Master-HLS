@@ -30,19 +30,29 @@ const DASH_MIME = { 'Content-Type': 'application/dash+xml' };
 
 /* ------------------------------ media formats ----------------------------- */
 
-test('classifyMediaUrl accepts HLS, MP4 and DASH but only media extensions', () => {
+test('classifyMediaUrl accepts HLS, MP4, MKV and DASH but only media extensions', () => {
   assert.equal(classifyMediaUrl('https://cdn.site/a/master.m3u8?token=1'), 'hls');
   assert.equal(classifyMediaUrl('https://cdn.site/a/movie.mp4'), 'mp4');
+  assert.equal(classifyMediaUrl('https://cdn.site/a/movie.mkv'), 'mkv');
+  assert.equal(classifyMediaUrl('https://cdn.site/a/stream', 'video/x-matroska'), 'mkv');
+  assert.equal(classifyMediaUrl('https://cdn.site/a/stream?format=mkv'), 'mkv');
+  assert.equal(classifyMediaUrl('https://cdn.site/a/mkv/stream'), 'mkv');
   assert.equal(classifyMediaUrl('https://cdn.site/a/manifest.mpd'), 'dash');
   assert.equal(classifyMediaUrl('https://cdn.site/a/stream', 'application/dash+xml'), 'dash');
   assert.equal(classifyMediaUrl('https://cdn.site/a/stream', 'application/x-mpegURL'), 'hls');
+  assert.equal(classifyMediaUrl('https://cdn.site/a/movie.mkv', 'video/mp4'), 'mkv',
+    'the final MKV path wins over a contradictory provider MIME');
+  assert.equal(classifyMediaUrl('https://cdn.site/a/movie.mp4', 'video/x-matroska'), 'mp4',
+    'an MP4 path is not reclassified by a contradictory MIME');
+  assert.equal(classifyMediaUrl('https://cdn.site/a/movie.mp4?format=mkv'), 'mp4');
+  assert.equal(classifyMediaUrl('https://cdn.site/a/movie.mkv?format=hls'), 'mkv');
 
   // Extension allowlist: everything else is rejected even with a media hint.
   for (const url of [
     'https://cdn.site/a/poster.jpg',
     'https://cdn.site/a/thumb.webp',
     'https://cdn.site/a/backup.zip',
-    'https://cdn.site/a/movie.mkv',
+    'https://cdn.site/a/movie.avi',
     'https://cdn.site/a/subs.vtt',
     'https://cdn.site/ajax/servers',
     'https://cdn.site/play/index.html',
@@ -50,6 +60,7 @@ test('classifyMediaUrl accepts HLS, MP4 and DASH but only media extensions', () 
     assert.equal(classifyMediaUrl(url), null, `${url} must not classify as media`);
   }
   assert.match('movie.m3u8', MEDIA_EXTENSION_ALLOWLIST);
+  assert.match('movie.mkv', MEDIA_EXTENSION_ALLOWLIST);
 });
 
 test('classifyContentType separates playable media from HTML/JSON answers', () => {
@@ -57,6 +68,8 @@ test('classifyContentType separates playable media from HTML/JSON answers', () =
   assert.equal(classifyContentType('application/x-mpegURL; charset=utf-8'), 'hls');
   assert.equal(classifyContentType('application/dash+xml'), 'dash');
   assert.equal(classifyContentType('video/mp4'), 'mp4');
+  assert.equal(classifyContentType('video/x-matroska'), 'mkv');
+  assert.equal(classifyContentType('application/x-matroska; charset=binary'), 'mkv');
   assert.equal(classifyContentType('video/webm'), 'video');
   assert.equal(classifyContentType('text/html; charset=utf-8'), 'blocked');
   assert.equal(classifyContentType('application/json'), 'blocked');
@@ -227,7 +240,7 @@ test('/health reports the media formats and the official allowlist', async (t) =
   const base = `http://127.0.0.1:${server.address().port}`;
 
   const health = await (await fetch(`${base}/health`)).json();
-  assert.deepEqual(health.mediaFormats, ['hls', 'mp4', 'dash->hls|mp4']);
+  assert.deepEqual(health.mediaFormats, ['hls', 'mp4', 'mkv', 'dash->hls|mp4']);
   const ids = health.mediaAllowlist.map((rule) => rule.id);
   for (const id of ['videoapi', 'vidrift', 'ganovideo', 'dramafun']) {
     assert.ok(ids.includes(id), `allowlist must expose ${id}`);

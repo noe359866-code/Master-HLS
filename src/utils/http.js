@@ -141,9 +141,13 @@ async function request(
     redirect = 'follow',
     signal = undefined,
     acceptUrl = undefined,
+    allowPrivate = allowPrivateNetwork,
   },
   consume,
 ) {
+  // This is an internal fixture/operator channel, never a URL parameter.
+  // Truthy strings from scraped content must not weaken the SSRF policy.
+  const privateAllowed = allowPrivate === true;
   const ctx = getRequestContext();
   const signals = [...new Set([signal, ctx?.signal].filter(Boolean))];
   const remaining = () => (ctx?.deadlineAt == null ? Infinity : ctx.deadlineAt - Date.now());
@@ -181,7 +185,7 @@ async function request(
           // requested, including a Location pointing at loopback/metadata IPs.
           let safeUrl;
           try {
-            safeUrl = assertOutboundUrl(currentUrl);
+            safeUrl = assertOutboundUrl(currentUrl, { allowPrivate: privateAllowed });
             if (acceptUrl && !acceptUrl(safeUrl)) throw new Error('Rejected redirect target');
           } catch (error) {
             error.policyRejected = true;
@@ -199,7 +203,7 @@ async function request(
               body: currentBody,
               redirect: 'manual',
               signal: controller.signal,
-              ...(allowPrivateNetwork ? {} : { dispatcher: publicOnlyDispatcher }),
+              ...(privateAllowed ? {} : { dispatcher: publicOnlyDispatcher }),
             });
             const location = res.headers?.get('location');
             const isRedirect = [301, 302, 303, 307, 308].includes(res.status);
@@ -209,19 +213,36 @@ async function request(
               // connecting. Do not fetch the next hop if either rejects it.
               nextUrl = new URL(location, safeUrl).href;
               await res.body?.cancel().catch(() => {});
-              if (new URL(nextUrl).origin !== new URL(safeUrl).origin) {
-                // Match fetch's cross-origin behavior; never forward TMDB bearer
-                // tokens or provider cookies to a third-party redirect target.
+              const crossOrigin = new URL(nextUrl).origin !== new URL(safeUrl).origin;
+              const upperMethod = currentMethod.toUpperCase();
+              const becomesGet = (res.status === 303 && !['GET', 'HEAD'].includes(upperMethod))
+                || ([301, 302].includes(res.status) && upperMethod === 'POST');
+              if (crossOrigin && !becomesGet && (!['GET', 'HEAD'].includes(upperMethod) || currentBody != null)) {
+                // A 307/308 (or an unchanged PUT/PATCH) would replay a provider
+                // challenge or personal request body to a third party. Reject the
+                // hop instead of trying to guess which body fields are sensitive.
+                const error = new Error('Cross-origin redirect with a request body rejected');
+                error.policyRejected = true;
+                throw error;
+              }
+              if (crossOrigin) {
+                // Manual redirects do not inherit fetch's credential stripping.
+                // Referer can contain a signed query too, so remove it and Origin.
                 const sanitized = new Headers(currentHeaders);
-                for (const key of ['authorization', 'cookie', 'proxy-authorization']) sanitized.delete(key);
+                for (const key of [
+                  'authorization', 'proxy-authorization', 'cookie', 'cookie2',
+                  'x-xvs-playback', 'x-api-key', 'api-key', 'x-auth-token',
+                  'referer', 'origin',
+                ]) {
+                  sanitized.delete(key);
+                }
                 currentHeaders = sanitized;
               }
-              if ((res.status === 303 && !['GET', 'HEAD'].includes(currentMethod.toUpperCase()))
-                || ([301, 302].includes(res.status) && currentMethod.toUpperCase() === 'POST')) {
+              if (becomesGet) {
                 currentMethod = 'GET';
                 currentBody = undefined;
                 const sanitized = new Headers(currentHeaders);
-                sanitized.delete('content-type');
+                for (const key of ['content-type', 'content-length', 'transfer-encoding']) sanitized.delete(key);
                 currentHeaders = sanitized;
               }
             } else if (isRedirect && redirect === 'error') {
@@ -340,14 +361,16 @@ export async function fetchText(
     redirect = 'follow',
     dedupe = true,
     acceptUrl = undefined,
+    allowPrivate = allowPrivateNetwork,
   } = {},
 ) {
+  const privateAllowed = allowPrivate === true;
   let flights;
   let key;
   try {
     if (dedupe && !acceptUrl && method.toUpperCase() === 'GET' && body == null) {
       flights = currentFlights();
-      key = JSON.stringify([String(url), [...new Headers(headers)], timeoutMs, retries, maxBytes, redirect]);
+      key = JSON.stringify([String(url), [...new Headers(headers)], timeoutMs, retries, maxBytes, redirect, privateAllowed]);
       const pending = flights.get(key);
       if (pending) {
         stats.deduped++;
@@ -355,7 +378,7 @@ export async function fetchText(
       }
     }
 
-    const task = withHttpResponse(url, { method, headers, body, timeoutMs, retries, redirect, acceptUrl }, async (res, effectiveUrl) => {
+    const task = withHttpResponse(url, { method, headers, body, timeoutMs, retries, redirect, acceptUrl, allowPrivate: privateAllowed }, async (res, effectiveUrl) => {
       const result = { ok: res.ok, status: res.status, url: res.url || effectiveUrl || url, text: '' };
       if (!res.ok) return result;
       result.contentType = res.headers.get('content-type') || '';
@@ -384,9 +407,11 @@ export async function fetchJson(
     retries = 1,
     maxBytes = 2_500_000,
     dedupe = true,
+    acceptUrl = undefined,
+    allowPrivate = allowPrivateNetwork,
   } = {},
 ) {
-  const res = await fetchText(url, { method, body, headers, timeoutMs, retries, maxBytes, dedupe });
+  const res = await fetchText(url, { method, body, headers, timeoutMs, retries, maxBytes, dedupe, acceptUrl, allowPrivate });
   if (!res.ok || !res.text) {
     return { ok: false, status: res.status, url: res.url || url, data: null, error: res.error };
   }

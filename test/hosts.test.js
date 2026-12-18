@@ -33,6 +33,30 @@ test('extractSubtitlesFromText handles JWPlayer tracks, Playerjs subtitles and <
   assert.equal(subs.find((s) => s.url.endsWith('es.srt')).lang, 'spa');
 });
 
+test('subtitle hosts use a separate policy instead of the media allowUrl', async (t) => {
+  let base = '';
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(`<video src="${base}/movie.mp4"></video><track kind="captions" src="${base}/subs/es.vtt" srclang="es">`);
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+  base = `http://127.0.0.1:${port}`;
+  const mediaPolicy = (url) => new URL(url).pathname !== '/subs/es.vtt';
+  const subtitlePolicy = (url) => new URL(url).pathname === '/subs/es.vtt';
+
+  const legacy = await extractStreamsFromEmbed(`${base}/player`, { allowUrl: mediaPolicy });
+  assert.equal(legacy.length, 1);
+  assert.deepEqual(legacy[0].subtitles, []);
+
+  const separated = await extractStreamsFromEmbed(`${base}/player`, {
+    allowUrl: mediaPolicy,
+    allowSubtitleUrl: subtitlePolicy,
+  });
+  assert.equal(separated.length, 1);
+  assert.deepEqual(separated[0].subtitles.map((subtitle) => subtitle.url), [`${base}/subs/es.vtt`]);
+});
+
 test('Vimeos extractor no longer throws and attaches subtitles (regression)', async (t) => {
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -98,6 +122,46 @@ test('Vimeos submits its single-use playback form with the GET cookie before ext
   assert.equal(requests[1].headers.origin, base);
   assert.equal(requests[1].headers.referer, 'https://videoapi.la/e/movie/550');
   assert.equal(new URLSearchParams(requests[1].body).get('pg_context'), 'ctx');
+});
+
+test('Vimeos reads XVSPlaybackGuard JSON grants without evaluating player JavaScript', async (t) => {
+  const credential = 'a1'.repeat(32);
+  let base = '';
+  const server = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    const grant = JSON.stringify({
+      url: `${base}/hls/master.m3u8?x=1&y=2`,
+      credential,
+      meta: { note: '} {' },
+    }).replaceAll('&', '&amp;');
+    res.end(`<script>XVSPlaybackGuard.create(${grant});</script>`);
+  });
+  await listen(server);
+  t.after(() => server.close());
+  base = `http://127.0.0.1:${server.address().port}`;
+
+  const streams = await extractStreamsFromEmbed(`${base}/embed-abc.html`, { host: 'vimeos.net' });
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, `${base}/hls/master.m3u8?x=1&y=2`);
+  assert.equal(streams[0].headers['X-XVS-Playback'], credential);
+  assert.equal(streams[0].playbackCredentialOrigin, base);
+  assert.equal(streams[0].headers.Referer, `${base}/`);
+});
+
+test('Vimeos rejects malformed, off-origin and truncated grants instead of leaking or dropping the credential', async (t) => {
+  let base = '';
+  const server = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    const malformed = JSON.stringify({ url: `${base}/hls/master.m3u8`, credential: 'not-a-credential' });
+    const offOrigin = JSON.stringify({ url: 'https://attacker.example/hls/master.m3u8', credential: 'a1'.repeat(32) });
+    const truncated = JSON.stringify({ url: `${base}/hls/truncated.m3u8`, credential: 'a1'.repeat(32) }).slice(0, -1);
+    res.end(`<script>XVSPlaybackGuard.create(${malformed});XVSPlaybackGuard.create(${offOrigin});XVSPlaybackGuard.create(${truncated};</script>`);
+  });
+  await listen(server);
+  t.after(() => server.close());
+  base = `http://127.0.0.1:${server.address().port}`;
+
+  assert.deepEqual(await extractStreamsFromEmbed(`${base}/embed-abc.html`, { host: 'vimeos.net' }), []);
 });
 
 test('Vimeos refuses a cross-origin playback form even if it claims to return HLS', async (t) => {
@@ -414,8 +478,8 @@ test('Filemoon decrypts Byse playback API payload and emits its playable renditi
 test('Okru extractor parses data-options metadata into direct MP4 qualities', async (t) => {
   const metadata = JSON.stringify({
     videos: [
-      { name: 'sd', url: 'https://vd1.mycdn.me/?id=1&expires=111&type=1' },
-      { name: 'full', url: 'https://vd1.mycdn.me/?id=2&expires=222&type=1' },
+      { name: 'sd', url: 'https://vd1.mycdn.me/?id=1&expires=4102444800&type=1' },
+      { name: 'full', url: 'https://vd1.mycdn.me/?id=2&expires=4102444800000&type=1' },
     ],
   });
   const options = JSON.stringify({ flashvars: { metadata } }).replace(/"/g, '&quot;');

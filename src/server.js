@@ -7,7 +7,7 @@ import { getClientAppPresets } from './clientapps.js';
 import { renderConfigurePage } from './configure.js';
 import { WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
 import { encodeUserConfig, encryptUserConfig, getMediaAllowlist, mergeConfig, parseUserConfig } from './userconfig.js';
-import { getProviderMetrics, resolveAllStreams } from './providers/index.js';
+import { enabledProviderNames, getProviderMetrics, resolveAllStreams } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
 import { createResolutionGuard } from './utils/rate-limit.js';
 
@@ -65,19 +65,13 @@ function getPublicBaseUrl(req, config) {
 }
 
 export function buildManifest(config, baseUrl = '') {
-  const activeProviders = [
-    config.enableMovy && 'Movy',
-    config.enableSevenMovies && '7Movies',
-    config.enableFlyStream && 'FlyStream',
-    config.enableAnimeLatam && 'AnimeLatam',
-    config.enableAnimeFLV && 'AnimeFLV',
-    config.enableFlixLatam && 'FlixLatam',
-    config.enableLatanime && 'Latanime',
-  ].filter(Boolean);
+  // Keep the manifest derived from the same registry used for resolution. With
+  // the default config this remains exactly the original seven sources.
+  const activeProviders = enabledProviderNames(config);
 
   // Nuvio and Cinemeta only help resolve IMDb/TMDB IDs to titles internally.
   // Stremio must never see a catalog or meta resource from this addon.
-  const description = `Solo streams directos HLS/MP4/DASH de proveedores independientes, sin clave TMDB obligatoria. Nuvio y Cinemeta identifican títulos internamente; ${activeProviders.length} fuentes de vídeo configuradas.`;
+  const description = `Solo streams directos HLS/MP4/MKV/DASH de proveedores independientes, sin clave TMDB obligatoria. Nuvio y Cinemeta identifican títulos internamente; ${activeProviders.length} fuentes de vídeo configuradas.`;
 
   const origin = baseUrl.replace(/\/+$/, '');
   const artwork = (filename) => `${origin}/assets/${filename}?v=${ADDON_VERSION}`;
@@ -356,17 +350,27 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         sevenMovies: baseConfig.enableSevenMovies,
         flyStream: baseConfig.enableFlyStream,
       },
+      optInProviders: {
+        vixSrc: baseConfig.enableVixSrc,
+        rgShows: baseConfig.enableRgShows,
+        vidZee: baseConfig.enableVidZee,
+        mp4Hydra: baseConfig.enableMP4Hydra,
+        cineHDPlus: baseConfig.enableCineHDPlus,
+        verHdLink: baseConfig.enableVerHdLink,
+        tungTube: baseConfig.enableTungTube,
+      },
       limits: {
         maxStreams: baseConfig.maxStreams,
         maxStreamsPerProvider: baseConfig.maxStreamsPerProvider,
         providerTimeoutMs: baseConfig.providerTimeoutMs,
         perProviderTimeoutMs: baseConfig.perProviderTimeoutMs,
         verifyTimeoutMs: baseConfig.verifyTimeoutMs,
+        audioLanguage: baseConfig.audioLanguage || 'all',
       },
       // Time budget each client app (Stremio, Nuvio, Wuplay, …) gets from /configure.
       clientApps: getClientAppPresets().map(({ id, label, timeoutMs }) => ({ id, label, timeoutMs })),
-      // Only direct media is ever handed out: HLS/MP4 (DASH is downgraded).
-      mediaFormats: ['hls', 'mp4', 'dash->hls|mp4'],
+      // Only direct media is ever handed out: HLS/MP4/MKV (DASH is downgraded).
+      mediaFormats: ['hls', 'mp4', 'mkv', 'dash->hls|mp4'],
       mediaAllowlist: getMediaAllowlist(),
       metrics: getProviderMetrics(),
       http: getHttpStats(),
@@ -417,6 +421,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
           maxStreams: baseConfig.maxStreams ?? 15,
           maxStreamsPerProvider: baseConfig.maxStreamsPerProvider ?? 5,
           providerTimeoutMs: baseConfig.providerTimeoutMs ?? 30_000,
+          audioLanguage: baseConfig.audioLanguage || 'all',
         },
         metadataDefaults: {
           lang: baseConfig.metadataLanguage || 'es-MX',

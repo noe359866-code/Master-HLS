@@ -4,19 +4,35 @@ import test from 'node:test';
 import { extractMediaUrlsFromText, extractStreamsFromEmbed } from '../src/extractors/hosts.js';
 import { classifyMediaUrl } from '../src/utils/stream.js';
 
-test('classifyMediaUrl strictly accepts only HLS and MP4', () => {
+test('classifyMediaUrl accepts direct HLS, MP4 and MKV but rejects other destinations', () => {
   assert.equal(classifyMediaUrl('https://cdn.example.com/hls/master.m3u8?token=abc'), 'hls');
   assert.equal(classifyMediaUrl('https://cdn.example.com/video/movie.mp4?e=123'), 'mp4');
+  assert.equal(classifyMediaUrl('https://cdn.example.com/video/movie.mkv?e=123'), 'mkv');
   assert.equal(classifyMediaUrl('https://cdn.example.com/stream', 'application/x-mpegURL'), 'hls');
+  assert.equal(classifyMediaUrl('https://cdn.example.com/stream', 'video/x-matroska'), 'mkv');
   assert.equal(classifyMediaUrl('https://streamtape.com/get_video?id=abc&stream=1'), 'mp4');
 
-  // Must reject non-HLS/MP4
+  // Must reject non-media destinations and unsupported containers.
   assert.equal(classifyMediaUrl('https://mega.nz/file/abc'), null);
-  assert.equal(classifyMediaUrl('https://cdn.example.com/movie.mkv'), null);
+  assert.equal(classifyMediaUrl('https://cdn.example.com/movie.avi'), null);
   assert.equal(classifyMediaUrl('https://morencius.com/embed/abc.html'), null);
   assert.equal(classifyMediaUrl('https://paulinito.com/player/xyz/'), null);
   assert.equal(classifyMediaUrl('https://cdn.example.com/thumb/thumbnail.vtt'), null);
   assert.equal(classifyMediaUrl('https://cdn.example.com/Big_Buck_Bunny.mp4'), null);
+});
+
+test('extractMediaUrlsFromText discovers structured and quoted MKV sources', () => {
+  const results = extractMediaUrlsFromText(`
+    <script type="application/json">{"sources":[{"file":"/movie.mkv","type":"video/x-matroska"}]}</script>
+    <script>const backup = "https://cdn.example.com/backup.mkv?token=1";</script>
+    <script>const ignored = "https://cdn.example.com/movie.avi";</script>
+  `, 'https://player.example.com/embed/1');
+  assert.equal(results.length, 2);
+  assert.ok(results.every((result) => result.format === 'mkv'));
+  assert.deepEqual(new Set(results.map((result) => result.url)), new Set([
+    'https://player.example.com/movie.mkv',
+    'https://cdn.example.com/backup.mkv?token=1',
+  ]));
 });
 
 test('extractMediaUrlsFromText reads nested JSON sources, relative HLS, escaped URLs and HTML media attributes', () => {

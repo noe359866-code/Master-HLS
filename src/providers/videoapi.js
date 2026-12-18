@@ -48,7 +48,7 @@ export function buildVideoApiUrl(media, baseUrl = DEFAULT_BASE) {
 }
 
 /**
- * Resolve a VideoAPI player URL to direct HLS/MP4. The page is requested at
+ * Resolve a VideoAPI player URL to direct HLS/MP4/MKV. The page is requested at
  * most twice: first with the player URL as referer, then with the bare origin,
  * so a strict host check still matches on the second attempt.
  */

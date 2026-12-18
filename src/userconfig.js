@@ -7,6 +7,7 @@ import {
   verifyBudgetFor,
 } from './clientapps.js';
 import { MEDIA_HOST_RULES } from './utils/allowlist.js';
+import { isAudioFilter, normalizeAudioFilter } from './utils/languages.js';
 
 /**
  * Official media-host allowlist exposed to the configurator and to `/health`,
@@ -77,6 +78,10 @@ export function parseUserConfig(raw, secret = '') {
   }
   if (CONFIG_LANGS.includes(obj.lang)) out.lang = obj.lang;
   if (CONFIG_REGIONS.includes(obj.region)) out.region = obj.region;
+  // Playback audio filter is independent from the metadata search locale.
+  if (typeof obj.audioLanguage === 'string' && obj.audioLanguage.length <= 24 && isAudioFilter(obj.audioLanguage)) {
+    out.audioLanguage = normalizeAudioFilter(obj.audioLanguage);
+  }
   // Ignore the old `types` and `cats` fields: installed URLs stay usable for
   // streams, but those preferences can no longer expose Stremio shelves/fiches.
   // Extra media hosts for the playback allowlist (kept short and validated: a
@@ -85,7 +90,7 @@ export function parseUserConfig(raw, secret = '') {
     const hosts = obj.hosts
       .split(/[\n,]+/)
       .map((part) => part.trim())
-      .filter((part) => /^\.?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::(?:catalog|player|api|video)(?:\|(?:catalog|player|api|video))*)?$/i.test(part));
+      .filter((part) => /^\.?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::(?:catalog|player|api|video|subtitle)(?:\|(?:catalog|player|api|video|subtitle))*)?$/i.test(part));
     if (hosts.length) out.hosts = hosts.join(',');
   }
   // Allowlist preserves legacy installation URLs while ignoring retired settings.
@@ -118,6 +123,7 @@ export function mergeConfig(base, user) {
     tmdbApiKey: user.tmdb || base.tmdbApiKey,
     metadataLanguage: user.lang || base.metadataLanguage,
     metadataRegion: user.region || base.metadataRegion,
+    audioLanguage: normalizeAudioFilter(user.audioLanguage ?? base.audioLanguage, 'all'),
     maxStreams: Math.min(user.maxStreams ?? Infinity, base.maxStreams ?? 15),
     maxStreamsPerProvider: Math.min(user.maxStreamsPerProvider ?? Infinity, base.maxStreamsPerProvider ?? 5),
     // Verification shrinks with the budget so the whole response still fits in

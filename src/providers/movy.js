@@ -32,7 +32,7 @@ export function candidateFromMovyUrl(rawUrl) {
   const path = parsed.pathname.toLowerCase();
   if (/\/(?:init|seg(?:ment)?)[-_]/i.test(path) || /\.(?:m4s|ts|vtt|mpd)(?:$|\/)/i.test(path)) return null;
   const format = classifyMediaUrl(url);
-  if (!format || !['hls', 'mp4'].includes(format)) return null;
+  if (!format || !['hls', 'mp4', 'mkv'].includes(format)) return null;
   return {
     url,
     format,
@@ -79,7 +79,7 @@ function releaseBrowserSlot() {
 /**
  * Movy's player only exposes its media URL after running the site's browser-side
  * source resolver. Keep the browser short-lived, restrict it to public GET/HEAD
- * traffic, and abort media requests as soon as a direct HLS/MP4 URL is observed.
+ * traffic, and abort media requests as soon as a direct HLS/MP4/MKV URL is observed.
  */
 export async function resolveMovyStreams(media, config = {}) {
   const pageUrl = buildMovyUrl(media, config.movyBaseUrl || DEFAULT_BASE);

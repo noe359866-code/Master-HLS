@@ -232,7 +232,7 @@ export function extractFrameUrlsFromHtml(html, pageUrl) {
   if (!out.length) {
     for (const m of String(html || '').matchAll(/["'](https?:\\?\/\\?\/[^"'\\]+)["']/gi)) {
       const raw = m[1].replace(/\\\//g, '/');
-      if (/\/e(mbed)?[-/]|player\.php|\/v\/|mysync\.mov\/stream\/|\.html$|\.m3u8(?:\?|$)|\.mp4(?:\?|$)/i.test(raw)) {
+      if (/\/e(mbed)?[-/]|player\.php|\/v\/|mysync\.mov\/stream\/|\.html$|\.m3u8(?:\?|$)|\.mp4(?:\?|$)|\.mkv(?:\?|$)/i.test(raw)) {
         push(raw);
       }
     }

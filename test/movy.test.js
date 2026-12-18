@@ -11,7 +11,7 @@ test('Movy builds safe TMDB movie and episode playback URLs', () => {
   assert.equal(buildMovyUrl({ type: 'movie', tmdbId: '1/../admin' }), null);
 });
 
-test('Movy accepts only direct HLS/MP4 media and ignores initialization or subtitle files', () => {
+test('Movy accepts direct media and ignores initialization or subtitle files', () => {
   const hls = candidateFromMovyUrl('https://moon.goldenkite.top/vd/abc/index-s1080p-v1-a1.m3u8?s=1');
   assert.equal(hls.format, 'hls');
   assert.equal(hls.provider, 'Movy');

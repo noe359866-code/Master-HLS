@@ -4,9 +4,11 @@ import test from 'node:test';
 import { getBaseConfig, parseStremioId } from '../src/config.js';
 import {
   clearStreamCache,
+  PROVIDER_RESOLVERS,
   getProviderMetrics,
   resetProviderMetrics,
   resolveAllStreams,
+  safeProviderError,
 } from '../src/providers/index.js';
 import { clearVerifyCache } from '../src/utils/stream.js';
 import { resetMediaHosts } from '../src/utils/allowlist.js';
@@ -33,6 +35,18 @@ function onlyVideoApp(base, extra = {}) {
   return config;
 }
 
+test('provider errors redact credentials, signed queries and playback headers', () => {
+  const message = safeProviderError(new Error(
+    'GET https://user:pass@cdn.example/master.m3u8?token=secret&expires=1773654453&s=1700000000&e=3600 '
+    + 'Authorization: Bearer private-token Cookie: session=private; X-XVS-Playback: abc123',
+  ), { tmdbApiKey: 'personal-tmdb-key' });
+  for (const secret of ['user:pass', 'secret', '1773654453', '1700000000', 'private-token', 'session=private', 'abc123']) {
+    assert.equal(message.includes(secret), false, secret);
+  }
+  assert.match(message, /\[redacted\]/);
+  assert.equal(safeProviderError(new Error('personal-tmdb-key'), { tmdbApiKey: 'personal-tmdb-key' }), '[redacted]');
+});
+
 test('resolveAllStreams applies per-provider and total caps and records metrics', async (t) => {
   clearStreamCache();
   clearVerifyCache();
@@ -40,8 +54,8 @@ test('resolveAllStreams applies per-provider and total caps and records metrics'
 
   const server = http.createServer((req, res) => {
     if (req.url === '/e/movie/550') {
-      const videos = Array.from({ length: 6 }, (_, i) =>
-        `<video src="https://cdn.example.com/${i}/master.m3u8"></video>`).join('');
+    const videos = Array.from({ length: 6 }, (_, i) =>
+      `<video src="https://cdn.example.com/${i}/master.m3u8"></video>${i === 0 ? '<track kind="captions" src="https://subs.example/es.vtt" srclang="es">' : ''}`).join('');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`<html><body>${videos}</body></html>`);
       return;
@@ -59,6 +73,8 @@ test('resolveAllStreams applies per-provider and total caps and records metrics'
   const result = await resolveAllStreams(target, config);
 
   assert.equal(result.streams.length, 2);
+  assert.ok(result.streams.some((stream) => stream.subtitles?.[0]?.url === 'https://subs.example/es.vtt'),
+    'subtitle policy must not mistake a VTT file for an invalid media format');
   assert.equal(result.diagnostics.rawCandidates, 6);
   assert.equal(result.diagnostics.providers.VideoApp.found, 6);
 
@@ -71,6 +87,113 @@ test('resolveAllStreams applies per-provider and total caps and records metrics'
   const again = await resolveAllStreams(target, config);
   assert.equal(again.diagnostics.cacheHit, true);
   assert.equal(getProviderMetrics().VideoApp.calls, 1);
+});
+
+test('candidate and Stremio boundaries apply the same subtitle policy for every provider', async (t) => {
+  clearStreamCache();
+  clearVerifyCache();
+  resetMediaHosts();
+  t.after(registerFixtureHosts);
+  const entry = PROVIDER_RESOLVERS.find(([name]) => name === 'VideoApp');
+  const originalResolver = entry[2];
+  entry[2] = async () => [{
+    url: 'https://cdn.example.com/movie.mp4',
+    format: 'mp4',
+    provider: 'VideoApp',
+    language: 'ENG',
+    audioLanguages: ['ENG'],
+    quality: '1080p',
+    subtitles: [
+      { url: 'https://subs.fixture.test/es.vtt', lang: 'spa' },
+      { url: 'https://attacker.example/stolen.vtt', lang: 'eng' },
+    ],
+  }];
+  t.after(() => { entry[2] = originalResolver; clearStreamCache(); });
+
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/movie/550')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: 550, title: 'Fixture', original_title: 'Fixture', release_date: '2024-01-01' }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${port}`;
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (url, options) => String(url) === 'https://cdn.example.com/movie.mp4'
+    ? Promise.resolve(new Response(null, { status: 200, headers: { 'Content-Type': 'video/mp4', 'Content-Length': '24000' } }))
+    : previousFetch(url, options);
+  t.after(() => { globalThis.fetch = previousFetch; });
+
+  const result = await resolveAllStreams(parseStremioId('movie', 'tmdb:550'), onlyVideoApp(base, {
+    tmdbApiKey: 'fixture-key',
+    tmdbApiBase: base,
+    strictMediaHostAllowlist: true,
+    mediaHostAllowlist: 'cdn.example.com:video,subs.fixture.test:subtitle',
+    verifyStreams: true,
+  }));
+  assert.equal(result.streams.length, 1);
+  assert.deepEqual(result.streams[0].subtitles.map((subtitle) => subtitle.url), ['https://subs.fixture.test/es.vtt']);
+  assert.deepEqual(result.candidates[0].subtitles.map((subtitle) => subtitle.url), ['https://subs.fixture.test/es.vtt'],
+    'internal candidates must not bypass the policy applied to serialized streams');
+});
+
+test('audio filtering precedes result caps and is isolated in the stream cache', async (t) => {
+  clearStreamCache();
+  clearVerifyCache();
+  resetProviderMetrics();
+  const entry = PROVIDER_RESOLVERS.find(([name]) => name === 'VideoApp');
+  const originalResolver = entry[2];
+  let calls = 0;
+  entry[2] = async () => {
+    calls += 1;
+    return [
+      { url: 'https://cdn.example.com/english-1.mp4', format: 'mp4', provider: 'VideoApp', language: 'ENG', audioLanguages: ['ENG'], quality: '1080p' },
+      { url: 'https://cdn.example.com/english-2.mp4', format: 'mp4', provider: 'VideoApp', language: 'ENG', audioLanguages: ['ENG'], quality: '1080p' },
+      { url: 'https://cdn.example.com/turkish.mp4', format: 'mp4', provider: 'VideoApp', language: 'TUR', audioLanguages: ['TUR'], quality: '1080p' },
+    ];
+  };
+  t.after(() => { entry[2] = originalResolver; clearStreamCache(); });
+
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/movie/550')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 550,
+        title: 'Fixture',
+        original_title: 'Fixture',
+        release_date: '2024-01-01',
+        external_ids: { imdb_id: 'tt0133093' },
+        translations: { translations: [] },
+      }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${port}`;
+  const target = parseStremioId('movie', 'tmdb:550');
+  const config = onlyVideoApp(base, {
+    tmdbApiKey: 'fixture-key',
+    tmdbApiBase: base,
+    maxStreams: 1,
+    maxStreamsPerProvider: 1,
+    audioLanguage: 'tur',
+  });
+  const turkish = await resolveAllStreams(target, config);
+  assert.equal(turkish.streams.length, 1);
+  assert.match(turkish.streams[0].title, /Turco/);
+  assert.equal(turkish.diagnostics.rawCandidates, 1);
+  assert.equal(calls, 1);
+
+  const english = await resolveAllStreams(target, { ...config, audioLanguage: 'eng' });
+  assert.equal(english.streams.length, 1);
+  assert.match(english.streams[0].title, /Inglés/);
+  assert.equal(english.diagnostics.cacheHit, false);
+  assert.equal(calls, 2, 'a different audio filter must not reuse the Turkish cache entry');
 });
 
 test('same CDN URL with distinct playback headers survives deduplication and verification', async (t) => {

@@ -10,8 +10,10 @@ import {
   detectQuality,
   normalizeLanguage,
   qualityScore,
+  sanitizeSubtitleTracks,
   toStremioStream,
   verifyCandidatesParallel,
+  vimeosPlaybackCredential,
 } from '../utils/stream.js';
 import { resolveMovyStreams } from './movy.js';
 import { resolveSevenMoviesStreams } from './sevenmovies.js';
@@ -34,25 +36,41 @@ import { resolveVidRiftStreams } from './vidrift.js';
 import { resolveGanoVideoStreams } from './ganovideo.js';
 import { resolveDramaFunStreams } from './dramafun.js';
 import { resolveYouplexStreams } from './youplex.js';
+import { resolveRgShowsStreams, resolveVidZeeStreams, resolveVixSrcStreams } from './direct-providers.js';
+import { resolveMP4HydraStreams } from './mp4hydra.js';
+import { resolveCineHDPlusStreams, resolveVerHdLinkStreams } from './spanish-mirrors.js';
+import { SIGNED_URL_SAFETY_MARGIN_MS, isSignedUrlExpired, signedUrlCacheTtlMs, signedUrlExpiryMs } from '../utils/signed-url.js';
+import { filterCandidatesByAudioLanguage, matchesAudioLanguage, normalizeAudioFilter } from '../utils/languages.js';
+import { resolveTungTubeStreams } from './tungtube.js';
 
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
 
 /**
- * Allowlist decision for one extracted candidate: playable format (HLS/MP4/DASH)
+ * Allowlist decision for one extracted candidate: playable format (HLS/MP4/MKV/DASH)
  * and, when `strictHosts` is enabled, a host on the media allowlist (see
  * `utils/allowlist.js`). Movy's rotating CDN hosts pass format checks in the
  * default mode without requiring every dynamic hostname to be pre-registered.
  */
 export function allowlistCandidate(candidate, { rules = buildMediaHostRules(), strictHosts = true } = {}) {
-  const fmt = classifyMediaUrl(candidate?.url, candidate?.format);
+  const urls = [...new Set([candidate?.url, candidate?.finalUrl].filter(Boolean))];
+  if (urls.some((url) => isSignedUrlExpired(url, Date.now(), SIGNED_URL_SAFETY_MARGIN_MS))) {
+    return { ok: false, reason: 'expiracion' };
+  }
+  const targetUrl = candidate?.finalUrl || candidate?.url;
+  const fmt = classifyMediaUrl(targetUrl, candidate?.format || candidate?.declaredType);
   if (!fmt) return { ok: false, reason: 'formato' };
+  let match = null;
   try {
-    assertOutboundUrl(candidate.url);
+    for (const url of urls) {
+      const parsed = new URL(assertOutboundUrl(url));
+      if (parsed.username || parsed.password) return { ok: false, reason: 'host' };
+      const current = findHostRule(url, { rules });
+      if (strictHosts && !current?.roles.includes('video')) return { ok: false, reason: 'host' };
+      if (url === targetUrl) match = current;
+    }
   } catch {
     return { ok: false, reason: 'host' };
   }
-  const match = findHostRule(candidate.url, { rules });
-  if (strictHosts && !match?.roles.includes('video')) return { ok: false, reason: 'host' };
   return {
     ok: true,
     format: fmt,
@@ -118,7 +136,7 @@ function recordProviderMetric(name, { ok, found, error, timedOut, elapsedMs }) {
  * AbortSignal fires, so pending fetches are actually cancelled instead of
  * running as zombies after the response was already sent.
  */
-function safeProviderError(error, config) {
+export function safeProviderError(error, config = {}) {
   let message = String(error?.message || error || 'Unknown error');
   for (const credential of [config.tmdbApiKey, config.youplexScraperSecret, config.configSecret]) {
     if (typeof credential === 'string' && credential.length >= 3) {
@@ -126,7 +144,12 @@ function safeProviderError(error, config) {
       message = message.replaceAll(encodeURIComponent(credential), '[redacted]');
     }
   }
-  message = message.replace(/([?&](?:api_key|token|sig|key)=)[^&\s]+/gi, '$1[redacted]')
+  message = message
+    .replace(/(https?:\/\/)[^/\s@]+@/gi, '$1[redacted]@')
+    .replace(/((?:cookie|cookie2|authorization|proxy-authorization|x-xvs-playback|x-api-key|api-key)\s*[:=]\s*)[^\r\n]*/gi, '$1[redacted]')
+    // Error text is diagnostic, not a replay log. No signed query parameter is
+    // needed to troubleshoot a provider and all of them can carry credentials.
+    .replace(/([?&])[^=\s&]+=[^&\s]*/gi, '$1[redacted]')
     .replace(/Bearer\s+[a-zA-Z0-9._~+/-]+/gi, 'Bearer [redacted]');
   return message.slice(0, 200);
 }
@@ -225,7 +248,7 @@ export function clearStreamCache() {
   streamCache.clear();
 }
 
-const PROVIDER_RESOLVERS = [
+export const PROVIDER_RESOLVERS = [
   ['Movy', 'enableMovy', resolveMovyStreams],
   ['7Movies', 'enableSevenMovies', resolveSevenMoviesStreams],
   ['FlyStream', 'enableFlyStream', resolveFlystreamStreams],
@@ -247,7 +270,19 @@ const PROVIDER_RESOLVERS = [
   ['DramaFun', 'enableDramaFun', resolveDramaFunStreams],
   ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams],
   ['AnimeAV1', 'enableAnimeAV1', resolveAnimeAV1Streams],
+  // Direct HTTP additions are opt-in until their current mirrors are validated.
+  ['VixSrc', 'enableVixSrc', resolveVixSrcStreams],
+  ['RgShows', 'enableRgShows', resolveRgShowsStreams],
+  ['VidZee', 'enableVidZee', resolveVidZeeStreams],
+  ['MP4Hydra', 'enableMP4Hydra', resolveMP4HydraStreams],
+  ['CineHDPlus', 'enableCineHDPlus', resolveCineHDPlusStreams],
+  ['VerHdLink', 'enableVerHdLink', resolveVerHdLinkStreams],
+  ['TungTube', 'enableTungTube', resolveTungTubeStreams],
 ];
+
+export function enabledProviderNames(config = {}) {
+  return PROVIDER_RESOLVERS.filter(([, flag]) => config[flag]).map(([name]) => name);
+}
 
 export async function resolveAllStreams(target, config, { bypassCache = false } = {}) {
   const startedAt = Date.now();
@@ -272,7 +307,13 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
 
 async function resolveAllStreamsWithinBudget(target, config, { bypassCache, startedAt }) {
   const enabledProviders = PROVIDER_RESOLVERS.filter(([, flag]) => config[flag]);
+  // Reject links that are already inside their playback safety margin before
+  // consulting caches, verification, or Stremio's response serializer.
+  const unexpiredCandidates = (candidates) => (Array.isArray(candidates) ? candidates : [])
+    .filter((candidate) => [candidate?.url, candidate?.finalUrl].every((url) =>
+      !url || !isSignedUrlExpired(url, Date.now(), SIGNED_URL_SAFETY_MARGIN_MS)));
   const strictHosts = Boolean(config.strictMediaHostAllowlist);
+  const audioLanguage = normalizeAudioFilter(config.audioLanguage, 'all');
   // With strict hosts, skipping verification would let the playback client's
   // own redirects evade the final-host policy. Strict mode always probes URLs.
   const verifyRequired = Boolean(config.verifyStreams || strictHosts);
@@ -281,6 +322,17 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     { url, format: candidate.format || candidate.declaredType },
     { rules: hostRules, strictHosts },
   ).ok;
+  const allowSubtitleUrl = (url) => {
+    if (isSignedUrlExpired(url, Date.now(), SIGNED_URL_SAFETY_MARGIN_MS)) return false;
+    try {
+      const parsed = new URL(assertOutboundUrl(url));
+      if (parsed.username || parsed.password) return false;
+      const match = findHostRule(url, { rules: hostRules });
+      return !strictHosts || Boolean(match?.roles.some((role) => ['video', 'subtitle'].includes(role)));
+    } catch {
+      return false;
+    }
+  };
   const allowedFinal = (candidate) => allowUrl(candidate.finalUrl || candidate.url, candidate);
   // Providers can point at different origins or use a different scraper key on
   // the same process. Keep those results isolated without storing credentials
@@ -305,10 +357,18 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     ms: config.maxStreams,
     msp: config.maxStreamsPerProvider,
     sh: strictHosts,
+    al: audioLanguage,
     mha: config.mediaHostAllowlist || '',
   });
 
   let cached = !bypassCache ? streamCache.get(cacheKey) : undefined;
+  if (cached?.candidates) {
+    const live = unexpiredCandidates(cached.candidates);
+    if (live.length !== cached.candidates.length) {
+      streamCache.delete(cacheKey);
+      cached = live.length ? { ...cached, candidates: live } : undefined;
+    }
+  }
   let cacheHit = Boolean(cached);
   let cachePruned = false;
   const failedCachedIdentities = new Set();
@@ -386,11 +446,15 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
 
     settled.forEach((res, idx) => {
       const providerName = enabledProviders[idx][0];
-      const rejected = { host: 0, formato: 0 };
-      const validOnly = res.streams.filter((s) => {
+      const rejected = { host: 0, formato: 0, expiracion: 0, idioma: 0 };
+      const validOnly = unexpiredCandidates(res.streams).filter((s) => {
+        if (!matchesAudioLanguage(s, audioLanguage)) {
+          rejected.idioma += 1;
+          return false;
+        }
         const decision = allowlistCandidate(s, { rules: hostRules, strictHosts });
         if (!decision.ok) {
-          rejected[decision.reason] += 1;
+          rejected[decision.reason] = (rejected[decision.reason] || 0) + 1;
           return false;
         }
         s.format = decision.format;
@@ -400,8 +464,10 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
       providerStats[providerName] = {
         ok: res.ok,
         found: validOnly.length,
-        rejectedByAllowlist: rejected.host + rejected.formato,
+        rejectedByAllowlist: rejected.host + rejected.formato + rejected.expiracion,
         ...(rejected.host ? { rejectedHosts: rejected.host } : {}),
+        ...(rejected.expiracion ? { rejectedExpired: rejected.expiracion } : {}),
+        ...(rejected.idioma ? { rejectedByLanguage: rejected.idioma } : {}),
         elapsedMs: res.elapsedMs,
         timedOut: Boolean(res.timedOut),
         error: res.error || null,
@@ -465,10 +531,22 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
       finalCandidates = finalCandidates.filter(allowedFinal);
     }
 
-    finalCandidates = limitCandidates(sortCandidates(finalCandidates), {
+    finalCandidates = limitCandidates(sortCandidates(unexpiredCandidates(finalCandidates)), {
       maxTotal: config.maxStreams ?? 15,
       maxPerProvider: config.maxStreamsPerProvider ?? 5,
     });
+    const knownExpiryTtls = finalCandidates.flatMap((candidate) =>
+      [candidate.url, candidate.finalUrl]
+        .filter((url) => url && signedUrlExpiryMs(url) !== null)
+        .map((url) => signedUrlCacheTtlMs(url, config.streamCacheTtlMs || 30 * 60 * 1000)));
+    const unsignedTtls = finalCandidates
+      .filter((candidate) => [candidate.url, candidate.finalUrl]
+        .every((url) => !url || signedUrlExpiryMs(url) === null))
+      .map((candidate) => Number(candidate.unsignedCacheTtlMs))
+      .filter((ttl) => Number.isFinite(ttl) && ttl > 0);
+    const signedTtl = [...knownExpiryTtls, ...unsignedTtls].length
+      ? Math.min(...knownExpiryTtls, ...unsignedTtls)
+      : Infinity;
 
     cached = {
       meta,
@@ -490,11 +568,17 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
       if (finalCandidates.length > 0) {
         // With verification switched off there is no safe recheck on a cache
         // hit. Limit unverified signed links to a brief window as well.
-        const ttl = finalCandidates.some((candidate) => candidate.provider === 'FlyStream')
+        const hasEphemeralPlayback = finalCandidates.some(
+          (candidate) => candidate.provider === 'FlyStream' || vimeosPlaybackCredential(candidate),
+        );
+        const ttl = hasEphemeralPlayback
           ? Math.min(maxTtl, 30_000)
           : meta.metadataIncomplete || !verifyRequired
             ? Math.min(maxTtl, PARTIAL_METADATA_TTL_MS) : maxTtl;
-        streamCache.set(cacheKey, cached, ttl);
+        const safeTtl = Math.min(ttl, signedTtl);
+        // TtlCache has a one-second floor; do not turn a shorter safe window
+        // into a longer-lived entry than the signed URL permits.
+        if (safeTtl >= 1000) streamCache.set(cacheKey, cached, safeTtl);
       } else if (!meta.metadataIncomplete && Array.isArray(meta.titles) && meta.titles.length > 0) {
         streamCache.set(cacheKey, cached, Math.min(maxTtl, PARTIAL_METADATA_TTL_MS));
       }
@@ -502,12 +586,22 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
   }
 
   const titleLabel = formatTitleLabel(cached.meta);
-  const streams = cached.candidates.map((c) => toStremioStream(c, { titleLabel })).filter(Boolean);
+  // Recheck policy at the serialization boundary too. A cache entry must not
+  // bypass a changed runtime allowlist or deliver an unvalidated finalUrl.
+  const deliverableCandidates = filterCandidatesByAudioLanguage(
+    unexpiredCandidates(cached.candidates), audioLanguage,
+  ).filter(allowedFinal).map((candidate) => (Array.isArray(candidate.subtitles) ? {
+    ...candidate,
+    subtitles: sanitizeSubtitleTracks(candidate, { allowUrl, allowSubtitleUrl }),
+  } : candidate));
+  const streams = deliverableCandidates
+    .map((c) => toStremioStream(c, { titleLabel, allowUrl, allowSubtitleUrl }))
+    .filter(Boolean);
 
   return {
     meta: cached.meta,
     streams,
-    candidates: cached.candidates,
+    candidates: deliverableCandidates,
     diagnostics: {
       elapsedMs: Date.now() - startedAt,
       cacheHit,

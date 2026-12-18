@@ -1,6 +1,6 @@
 /*
  * AnimeFLV (animeflv.net): búsqueda por título → ficha del anime → episodio →
- * resolución de cada servidor a HLS/MP4 directo.
+ * resolución de cada servidor a HLS/MP4/MKV directo.
  *
  * Adaptado de https://github.com/Pigamer37/animeflv-stremio-addon
  * (routes/animeFLV.js y lib/streamParsing.js), que a su vez adapta
@@ -40,7 +40,7 @@ const MAX_CANDIDATES = 2;
 const MAX_SERVERS = 8;
 const SERVER_CONCURRENCY = 3;
 
-// Servers that can never yield a direct HLS/MP4 playable in Stremio.
+// Servers that can never yield a direct HLS/MP4/MKV file playable in Stremio.
 const UNSUPPORTED_SERVER_RE = /^(?:mega|zippyshare|1fichier|mediafire|pdrain|hqq)$/i;
 const UNSUPPORTED_URL_RE = /mega\.nz|mediafire|1fichier|uptobox|drive\.google|zippyshare|pdrain/i;
 

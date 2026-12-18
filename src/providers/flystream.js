@@ -29,7 +29,7 @@ export function buildFlystreamApiUrl(media, baseUrl = DEFAULT_ORIGIN, viewerId =
   return url.href;
 }
 
-function allowedPlaybackUrl(raw, origin) {
+function allowedPlaybackUrl(raw, origin, declaredType = '') {
   if (typeof raw !== 'string' || !raw || isBlacklistedUrl(raw)) return null;
   let url;
   try {
@@ -41,8 +41,8 @@ function allowedPlaybackUrl(raw, origin) {
   } catch {
     return null;
   }
-  const format = classifyMediaUrl(url.href);
-  if (format !== 'hls' && format !== 'mp4') return null;
+  const format = classifyMediaUrl(url.href, declaredType);
+  if (!['hls', 'mp4', 'mkv'].includes(format)) return null;
   return { url: url.href, format };
 }
 
@@ -51,6 +51,8 @@ export function mapFlystreamResponse(payload, media, session = {}, origin = DEFA
   if (!Array.isArray(payload?.streams)) return [];
   const cookie = String(session.cookie || '').slice(0, 16_000);
   if (!cookie) return [];
+  let cookieDomain = '';
+  try { cookieDomain = new URL(origin).hostname.toLowerCase(); } catch { return []; }
   const headers = {
     'User-Agent': String(session.userAgent || DEFAULT_UA).slice(0, 300),
     Referer: `${origin.replace(/\/+$/, '')}/`,
@@ -60,7 +62,11 @@ export function mapFlystreamResponse(payload, media, session = {}, origin = DEFA
   const seen = new Set();
   for (const entry of payload.streams) {
     if (!entry || typeof entry !== 'object') continue;
-    const safe = allowedPlaybackUrl(entry.url, origin);
+    const safe = allowedPlaybackUrl(
+      entry.url,
+      origin,
+      entry.format || entry.mime || entry.contentType || entry.type,
+    );
     if (!safe || seen.has(safe.url)) continue;
     seen.add(safe.url);
     const quality = String(entry.quality || 'Auto').slice(0, 24);
@@ -69,6 +75,7 @@ export function mapFlystreamResponse(payload, media, session = {}, origin = DEFA
     out.push({
       ...safe,
       provider: 'FlyStream',
+      cookieDomain,
       quality: detectQuality(safe.url, quality),
       language: 'Audio original',
       title: `FlyStream${bucket} ${quality}${codec ? ` ${codec}` : ''}`,

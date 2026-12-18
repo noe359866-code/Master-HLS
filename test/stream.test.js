@@ -279,6 +279,75 @@ test('verifyCandidateStream rejects HTML paywalls disguised as video/mp4', async
   assert.equal(verified, null);
 });
 
+test('verifyCandidateStream validates MKV with a bounded EBML Range probe', async (t) => {
+  clearVerifyCache();
+  const requests = [];
+  const prefix = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x93, 0x42, 0x82, 0x88, 1, 2, 3, 4, 5, 6, 7, 8]);
+  const server = http.createServer((req, res) => {
+    requests.push({ method: req.method, url: req.url, range: req.headers.range || '' });
+    if (req.url === '/movie.mkv' || req.url === '/extensionless') {
+      if (req.method === 'HEAD') {
+        res.writeHead(200, { 'Content-Type': 'video/x-matroska', 'Content-Length': '2000000' });
+        res.end();
+        return;
+      }
+      res.writeHead(206, {
+        'Content-Type': 'video/x-matroska',
+        'Content-Length': String(prefix.length),
+        'Content-Range': `bytes 0-${prefix.length - 1}/2000000`,
+      });
+      res.end(prefix);
+      return;
+    }
+    if (req.url === '/fake.mkv') {
+      if (req.method === 'HEAD') {
+        res.writeHead(200, { 'Content-Type': 'video/x-matroska', 'Content-Length': '2000000' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'video/x-matroska' });
+      res.end('<!doctype html><html><body>paywall</body></html>');
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  const port = await listen(server);
+  t.after(() => { server.close(); server.closeAllConnections?.(); });
+  const base = `http://127.0.0.1:${port}`;
+
+  const verified = await verifyCandidateStream({ url: `${base}/movie.mkv`, provider: 'Fixture' }, 3000, { bypassCache: true });
+  assert.ok(verified);
+  assert.equal(verified.format, 'mkv');
+  assert.equal(verified.verified, true);
+  assert.equal(verified.videoSize, 2_000_000);
+  const extensionless = await verifyCandidateStream({ url: `${base}/extensionless`, format: 'mkv', provider: 'Fixture' }, 3000, { bypassCache: true });
+  assert.equal(extensionless.format, 'mkv');
+  assert.equal(await verifyCandidateStream({ url: `${base}/fake.mkv`, provider: 'Fixture' }, 3000, { bypassCache: true }), null,
+    'a Matroska MIME must not make an HTML paywall playable');
+  assert.deepEqual(requests.map(({ method, url }) => `${method} ${url}`), [
+    'HEAD /movie.mkv', 'GET /movie.mkv',
+    'HEAD /extensionless', 'GET /extensionless',
+    'HEAD /fake.mkv', 'GET /fake.mkv',
+  ]);
+  assert.ok(requests.filter(({ method }) => method === 'GET').every(({ range }) => range === 'bytes=0-1023'));
+});
+
+test('toStremioStream delivers direct MKV without torrent fields', () => {
+  const stream = toStremioStream({
+    url: 'https://cdn.example.com/movie.mkv',
+    format: 'mkv',
+    quality: '1080p',
+    language: 'LAT',
+    verified: true,
+  });
+  assert.ok(stream);
+  assert.equal(stream.url, 'https://cdn.example.com/movie.mkv');
+  assert.match(stream.name, /1080p · FHD · MKV/);
+  assert.equal(stream.behaviorHints.bingeGroup, 'fanpelis-lat-mkv');
+  assert.equal(Object.hasOwn(stream, 'infoHash'), false);
+  assert.equal(Object.hasOwn(stream, 'sources'), false);
+});
+
 test('toStremioStream exposes videoSize and size label, keeps direct URL + proxyHeaders', () => {
   const stream = toStremioStream(
     {
@@ -308,6 +377,51 @@ test('toStremioStream exposes videoSize and size label, keeps direct URL + proxy
   assert.equal(stream.behaviorHints.proxyHeaders.request.Referer, 'https://cuevanas3.pro/');
   assert.equal(stream.subtitles.length, 1);
   assert.equal(stream.subtitles[0].lang, 'spa');
+});
+
+test('toStremioStream forwards a playback grant only for a valid Vimeos candidate', () => {
+  const credential = 'c3'.repeat(32);
+  const candidate = {
+    url: 'https://cdn.vimeos.net/movie/master.m3u8',
+    format: 'hls',
+    host: 'Vimeos',
+    headers: { 'X-XVS-Playback': credential },
+  };
+  const stream = toStremioStream(candidate);
+  assert.equal(stream.behaviorHints.notWebReady, true);
+  assert.equal(stream.behaviorHints.proxyHeaders.request['X-XVS-Playback'], credential);
+
+  const otherHost = toStremioStream({ ...candidate, host: 'Other' });
+  assert.equal(otherHost.behaviorHints.proxyHeaders, undefined);
+  const malformed = toStremioStream({
+    ...candidate,
+    headers: { 'X-XVS-Playback': 'not-a-credential' },
+  });
+  assert.equal(malformed.behaviorHints.proxyHeaders, undefined);
+
+  const scoped = { ...candidate, playbackCredentialOrigin: 'https://cdn.vimeos.net' };
+  const redirected = toStremioStream({ ...scoped, finalUrl: 'https://attacker.example/movie/master.m3u8' });
+  assert.equal(redirected.behaviorHints.proxyHeaders, undefined);
+  const lookalike = toStremioStream({ ...scoped, finalUrl: 'https://cdn.vimeos.net.attacker.example/master.m3u8' });
+  assert.equal(lookalike.behaviorHints.proxyHeaders, undefined);
+  const sameOrigin = toStremioStream({ ...scoped, finalUrl: 'https://cdn.vimeos.net/movie/final.m3u8' });
+  assert.equal(sameOrigin.behaviorHints.proxyHeaders.request['X-XVS-Playback'], credential);
+});
+
+test('toStremioStream does not forward a FlyStream cookie to a redirect outside its scope', () => {
+  const candidate = {
+    url: 'https://cdn.flystream.net/movie/master.m3u8',
+    format: 'hls',
+    provider: 'FlyStream',
+    cookieDomain: 'flystream.net',
+    headers: { Cookie: 'session=private' },
+  };
+  const direct = toStremioStream(candidate);
+  assert.equal(direct.behaviorHints.proxyHeaders.request.Cookie, 'session=private');
+  const subdomain = toStremioStream({ ...candidate, finalUrl: 'https://media.flystream.net/final.m3u8' });
+  assert.equal(subdomain.behaviorHints.proxyHeaders.request.Cookie, 'session=private');
+  const redirected = toStremioStream({ ...candidate, finalUrl: 'https://attacker.example/final.m3u8' });
+  assert.equal(redirected.behaviorHints.proxyHeaders, undefined);
 });
 
 test('limitCandidates caps per provider and total while keeping sort order', () => {

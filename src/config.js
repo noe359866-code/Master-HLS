@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { normalizeAudioFilter } from './utils/languages.js';
 
 // Load local .env file if present (Node 22 built-in, safe no-op otherwise)
 try {
@@ -36,6 +37,8 @@ export function getBaseConfig(env = process.env) {
     // Preserve existing deployment settings as fallbacks for internal lookups.
     metadataLanguage: String(env.METADATA_LANGUAGE || env.CATALOG_LANGUAGE || 'es-MX').trim(),
     metadataRegion: String(env.METADATA_REGION || env.CATALOG_REGION || 'US').trim().toUpperCase(),
+    // Optional playback filter; metadata language remains independent.
+    audioLanguage: normalizeAudioFilter(env.AUDIO_LANGUAGE_FILTER, 'all'),
     // Nuvio/Cinemeta only identify titles and IDs during stream resolution.
     // Bases are deployment-only overrides (also used by offline HTTP fixtures).
     nuvioBase: normalizeOrigin(env.NUVIO_BASE_URL, 'https://catalog.nuvio.tv'),
@@ -60,7 +63,7 @@ export function getBaseConfig(env = process.env) {
     httpHostConcurrency: envInt(env.HTTP_HOST_CONCURRENCY, 6, 1),
     logRequests: envBool(env.LOG_REQUESTS, true),
     // Extra media hosts for the playback allowlist (`host[:role|role]`, comma
-    // separated). Only HLS/MP4 (and DASH downgraded to HLS/MP4) ever pass.
+    // separated). Only HLS/MP4/MKV (and DASH downgraded to HLS/MP4) ever pass.
     mediaHostAllowlist: String(env.MEDIA_HOST_ALLOWLIST || '').trim(),
     // When true, drop streams whose final CDN host is not in MEDIA_HOST_RULES /
     // MEDIA_HOST_ALLOWLIST. Disabled by default so rotating CDNs used by
@@ -90,6 +93,14 @@ export function getBaseConfig(env = process.env) {
     enableGanoVideo: false,
     enableDramaFun: false,
     enableAnimeAV1: false,
+    // New direct HTTP sources are deliberately opt-in until live validation.
+    enableVixSrc: envBool(env.ENABLE_VIXSRC, false),
+    enableRgShows: envBool(env.ENABLE_RGSHOWS, false),
+    enableVidZee: envBool(env.ENABLE_VIDZEE, false),
+    enableMP4Hydra: envBool(env.ENABLE_MP4HYDRA, false),
+    enableCineHDPlus: envBool(env.ENABLE_CINEHDPLUS, false),
+    enableVerHdLink: envBool(env.ENABLE_VERHDLINK, false),
+    enableTungTube: envBool(env.ENABLE_TUNG_TUBE, false),
     movyBaseUrl: normalizeOrigin(env.MOVY_BASE_URL, 'https://www.movy.sx'),
     sevenMoviesBaseUrl: normalizeOrigin(env.SEVENMOVIES_BASE_URL, 'https://7movies.ac'),
     sevenMoviesEncryptUrl: String(env.SEVENMOVIES_ENCRYPT_URL || 'https://enc-dec.app/api/enc-vidlink').trim(),
@@ -119,6 +130,15 @@ export function getBaseConfig(env = process.env) {
     dramafunBaseUrl: normalizeOrigin(env.DRAMAFUN_BASE_URL, 'https://dah.dramafuntv.com'),
     lamovieBaseUrl: normalizeOrigin(env.LAMOVIE_BASE_URL, 'https://lamovie.org'),
     lamovieApiUrl: normalizeOrigin(env.LAMOVIE_API_URL, ''),
+    vixsrcBaseUrl: normalizeOrigin(env.VIXSRC_BASE_URL, 'https://vixsrc.to'),
+    rgshowsBaseUrl: normalizeOrigin(env.RGSHOWS_BASE_URL, 'https://api.rgshows.ru'),
+    rgshowsRefererUrl: normalizeOrigin(env.RGSHOWS_REFERER_URL, 'https://www.rgshows.ru'),
+    vidzeeBaseUrl: normalizeOrigin(env.VIDZEE_BASE_URL, 'https://player.vidzee.wtf'),
+    vidzeeRefererUrl: normalizeOrigin(env.VIDZEE_REFERER_URL, 'https://core.vidzee.wtf'),
+    mp4hydraBaseUrl: normalizeOrigin(env.MP4HYDRA_BASE_URL, 'https://mp4hydra.org'),
+    cinehdplusBaseUrl: normalizeOrigin(env.CINEHDPLUS_BASE_URL, 'https://cinehdplus.gratis'),
+    verhdlinkBaseUrl: normalizeOrigin(env.VERHDLINK_BASE_URL, 'https://verhdlink.cam'),
+    tungtubeBaseUrl: normalizeOrigin(env.TUNGTUBE_BASE_URL, 'https://media.tung.download'),
   };
 }
 

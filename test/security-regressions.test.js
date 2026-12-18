@@ -152,6 +152,91 @@ test('verification cache is separated by authorization headers, not only URL', a
   assert.ok(hits >= 2);
 });
 
+test('verification propagates only an explicit boolean private-fixture permission', async (t) => {
+  clearVerifyCache();
+  let hits = 0;
+  const base = await listen(t, (req, res) => {
+    hits += 1;
+    res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': '24000' }).end();
+  });
+  const candidate = { url: `${base}/private-fixture.mp4`, format: 'mp4' };
+  assert.equal(await verifyCandidateStream(candidate, 1000, { allowPrivate: false }), null);
+  assert.equal(hits, 0);
+  assert.equal(await verifyCandidateStream(candidate, 1000, { allowPrivate: 'true' }), null);
+  assert.equal(hits, 0);
+  clearVerifyCache();
+  assert.equal((await verifyCandidateStream(candidate, 1000, { allowPrivate: true }))?.verified, true);
+  assert.equal(hits, 1);
+});
+
+test('verification cache isolates private-network mode even for the same public URL', async (t) => {
+  clearVerifyCache();
+  const previousFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previousFetch; });
+  let hits = 0;
+  globalThis.fetch = async () => {
+    hits += 1;
+    return new Response(null, { status: 200, headers: { 'Content-Type': 'video/mp4', 'Content-Length': '24000' } });
+  };
+  const candidate = { url: 'https://cdn.example/cache-policy.mp4', format: 'mp4' };
+  assert.equal((await verifyCandidateStream(candidate, 1000, { allowPrivate: true, cachePolicy: 'fixture' }))?.verified, true);
+  assert.equal((await verifyCandidateStream(candidate, 1000, { allowPrivate: false, cachePolicy: 'fixture' }))?.verified, true);
+  assert.equal(hits, 2, 'a private-mode verification must not satisfy a restrictive lookup');
+  assert.equal((await verifyCandidateStream(candidate, 1000, { allowPrivate: false, cachePolicy: 'fixture' }))?.verified, true);
+  assert.equal(hits, 2, 'each isolated policy retains its own reusable entry');
+});
+
+test('verification cache separates explicit authorization policies and does not share unscoped callbacks', async (t) => {
+  clearVerifyCache();
+  const previousFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previousFetch; });
+  let hits = 0;
+  globalThis.fetch = async () => {
+    hits += 1;
+    return new Response(null, { status: 200, headers: { 'Content-Type': 'video/mp4', 'Content-Length': '24000' } });
+  };
+  const candidate = { url: 'https://cdn.example/authorized-policy.mp4', format: 'mp4' };
+  const allowA = () => true;
+  const allowB = () => true;
+  assert.equal((await verifyCandidateStream(candidate, 1000, { allowUrl: allowA, cachePolicy: 'tenant-A' }))?.verified, true);
+  assert.equal((await verifyCandidateStream(candidate, 1000, { allowUrl: allowB, cachePolicy: 'tenant-B' }))?.verified, true);
+  assert.equal(hits, 2, 'one authorization context must not reuse another context’s facts');
+  assert.equal((await verifyCandidateStream(candidate, 1000, { allowUrl: allowA, cachePolicy: 'tenant-A' }))?.verified, true);
+  assert.equal(hits, 2);
+
+  clearVerifyCache();
+  assert.equal((await verifyCandidateStream(candidate, 1000, { allowUrl: allowA }))?.verified, true);
+  assert.equal((await verifyCandidateStream(candidate, 1000, { allowUrl: allowB }))?.verified, true);
+  assert.equal(hits, 4, 'an unlabelled callback is not safe as a shared cache namespace');
+});
+
+test('verification blocks an expired final redirect before contact and never caches it as healthy', async (t) => {
+  clearVerifyCache();
+  const now = 1_800_000_000_000;
+  t.mock.method(Date, 'now', () => now);
+  let startHits = 0;
+  let finalHits = 0;
+  let base = '';
+  base = await listen(t, (req, res) => {
+    if (req.url.startsWith('/start.mp4')) {
+      startHits += 1;
+      const expired = Math.floor(now / 1000) - 1;
+      res.writeHead(302, { Location: `${base}/final.mp4?expires=${expired}` }).end();
+      return;
+    }
+    finalHits += 1;
+    res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': '24000' }).end();
+  });
+  const candidate = {
+    url: `${base}/start.mp4?expires=${Math.floor(now / 1000) + 3600}`,
+    format: 'mp4',
+  };
+  assert.equal(await verifyCandidateStream(candidate, 5500, { allowPrivate: true }), null);
+  assert.equal(await verifyCandidateStream(candidate, 5500, { allowPrivate: true }), null);
+  assert.equal(finalHits, 0, 'the expired redirect target must not be contacted');
+  assert.equal(startHits, 2, 'no healthy verification may be reused for the expired final URL');
+});
+
 test('internal metadata cache isolates optional TMDB keys and API origins', async (t) => {
   const hits = [];
   const serve = (origin) => (req, res) => {

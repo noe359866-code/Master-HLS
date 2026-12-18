@@ -3,7 +3,9 @@ import { TtlCache } from './cache.js';
 import { credentialFingerprint } from './cache-key.js';
 import { getRequestContext, remainingBudgetMs } from './context.js';
 import { DEFAULT_USER_AGENT, fetchText, fetchWithTimeout, readBodyCapped, resolveUrl, withHttpResponse } from './http.js';
-import { assertOutboundUrl } from './outbound.js';
+import { allowPrivateNetwork, assertOutboundUrl } from './outbound.js';
+import { SIGNED_URL_SAFETY_MARGIN_MS, isSignedUrlExpired, signedUrlCacheTtlMs, signedUrlExpiryMs } from './signed-url.js';
+import { audioLanguageEvidence, normalizeCandidateLanguage, normalizeLanguageValue } from './languages.js';
 
 const BLACKLIST_PATTERNS = [
   /test-videos\.co\.uk/i,
@@ -38,9 +40,10 @@ export function sanitizeSubtitle(subtitle, fallback = 'spa') {
  * Strictly classify whether a URL is a playable media stream:
  *   - `hls`  → HLS playlist (.m3u8)
  *   - `mp4`  → progressive MP4 (.mp4)
+ *   - `mkv`  → progressive Matroska (.mkv), verified by its EBML signature
  *   - `dash` → MPEG-DASH manifest (.mpd); downgraded to HLS/MP4 during
  *              verification because not every Stremio client plays DASH.
- * Rejects HTML embed pages, Mega links, MKV/AVI, images, and subtitle files,
+ * Rejects HTML embed pages, Mega links, AVI, images, and subtitle files,
  * plus any path whose extension is not on the media allowlist.
  */
 export function classifyMediaUrl(url, declaredType = '') {
@@ -61,9 +64,13 @@ export function classifyMediaUrl(url, declaredType = '') {
 
   const typeHint = String(declaredType || '').toLowerCase();
   const hasHlsHint = /(?:mpegurl|hls|m3u8)/i.test(typeHint);
+  const hasMkvHint = /(?:matroska|\bmkv\b)/i.test(typeHint);
+  const hasMkvQuery = /(?:^|[?&])(?:format|type|output|protocol)=(?:mkv|matroska)\b/i.test(search);
+  const hasMkvPath = /\.mkv(?:$|[/?#&;])/i.test(pathname + search)
+    || /\/mkv(?:\/|$)/i.test(pathname);
 
   // Explicitly reject non-stream extensions
-  if (/\.(?:html?|php|js|css|jpe?g|png|gif|webp|svg|vtt|srt|ass|zip|rar|torrent|mkv|avi|flv|wmv|ts|m4s)$/i.test(pathname)) {
+  if (/\.(?:html?|php|js|css|jpe?g|png|gif|webp|svg|vtt|srt|ass|zip|rar|torrent|avi|flv|wmv|ts|m4s)$/i.test(pathname)) {
     // Exception: streamtape get_video?id=...&stream=1 is MP4 even if no extension, and php endpoints are rejected unless explicitly streamtape
     if (!/streamtape\.[^/]+\/get_video/i.test(trimmed)) {
       return null;
@@ -79,6 +86,10 @@ export function classifyMediaUrl(url, declaredType = '') {
       return null;
     }
   }
+
+  // A concrete MKV path is authoritative even if an upstream API supplied a
+  // contradictory MIME hint. Extensionless Matroska URLs are handled below.
+  if (hasMkvPath) return 'mkv';
 
   if (
     /\.m3u8(?:$|[/?#&;])/i.test(pathname + search) ||
@@ -108,6 +119,11 @@ export function classifyMediaUrl(url, declaredType = '') {
     return 'dash';
   }
 
+  // Keep the existing path precedence for HLS/MP4/DASH, while allowing an
+  // extensionless endpoint to identify itself as Matroska through its MIME.
+  // Concrete MKV paths were already handled above.
+  if (hasMkvHint || hasMkvQuery) return 'mkv';
+
   return null;
 }
 
@@ -117,32 +133,10 @@ export function isMediaContentType(raw) {
 }
 
 export function normalizeLanguage(rawLang = '') {
-  const s = String(rawLang || '').trim().toLowerCase();
-  if (!s || /^(?:no\s+identificado|unknown|und|n\/[da]|sin\s+idioma)$/i.test(s)) {
-    return { code: 'UNK', label: '🎧 Audio N/D' };
-  }
-  if (/\b(?:audio original|original audio|idioma original|vo original)\b/i.test(s)) {
-    return { code: 'ORG', label: '🎙 Audio original' };
-  }
-  if (/\b(?:dual|multi(?:audio|lenguaje)?)\b/.test(s) || (/latino/.test(s) && /ingl[eé]s|english/.test(s))) {
-    return { code: 'DUAL', label: '🌐 Dual' };
-  }
-  if (/\b(?:lat|latino|latam|es-419|es-mx|mx)\b|espa[nñ]ol\s*latino|audio\s*latino/.test(s)) {
-    return { code: 'LAT', label: '🇲🇽 Latino' };
-  }
-  if (/\b(?:esp|cast|cas|es-es|castellano|spain|espa[nñ]a)\b/.test(s)) {
-    return { code: 'CAST', label: '🇪🇸 Castellano' };
-  }
-  if (/\b(?:sub|subtitulad[oa]?|vose)\b/.test(s)) {
-    return { code: 'SUB', label: '📝 Subtitulado' };
-  }
-  if (/\b(?:en|eng|en-us|en-gb|english|ingl[eé]s)\b/.test(s)) {
-    return { code: 'ENG', label: '🇺🇸 Inglés' };
-  }
-  if (/\b(?:vo|jap|japanese|japon[eé]s|kor|korean|coreano|orig|original)\b/.test(s)) {
-    return { code: 'SUB', label: '📝 Subtitulado' };
-  }
-  return { code: s.toUpperCase().slice(0, 8), label: `🎧 ${rawLang.trim()}` };
+  // Keep the established provider-facing aliases (notably ESP -> CAST and
+  // VO/JAP/original -> SUB). New audio metadata uses normalizeLanguageValue
+  // directly and therefore retains distinct canonical codes such as ESP/TUR.
+  return normalizeLanguageValue(rawLang, { legacyAliases: true });
 }
 
 const QUALITY_ALIASES = [
@@ -255,38 +249,18 @@ function parseHlsDuration(text) {
 }
 
 function classifyAudioTrackTags(tags) {
-  let hasLat = false;
-  let hasCast = false;
-  let hasEsp = false;
-  let hasEng = false;
-  let hasOther = false;
-
+  const codes = [];
   for (const raw of tags) {
-    const t = String(raw || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .trim();
-    if (!t || t === 'und') continue;
-    if (/\b(?:es-419|es-mx|lat|latino|latam|latin)\b/.test(t)) {
-      hasLat = true;
-    } else if (/\b(?:es-es|cast|castellano|spain|espana)\b/.test(t)) {
-      hasCast = true;
-    } else if (/^(?:es|spa|spanish|espanol)$/.test(t) || /\b(?:spanish|espanol)\b/.test(t)) {
-      hasEsp = true;
-    } else if (/^(?:en|eng|en-us|en-gb)$/.test(t) || /\b(?:english|ingles)\b/.test(t)) {
-      hasEng = true;
-    } else {
-      hasOther = true;
-    }
+    const evidence = audioLanguageEvidence(raw);
+    for (const code of evidence.codes) if (!codes.includes(code)) codes.push(code);
   }
-
-  const hasSpanish = hasLat || hasCast || hasEsp;
-  if (hasSpanish && hasEng) return 'DUAL';
-  if (hasLat) return 'LAT';
-  if (hasCast) return 'CAST';
-  if (hasEsp) return 'LAT';
-  if (hasEng && !hasOther) return 'ENG';
+  if (codes.length > 2) return 'MULTI';
+  if (codes.length === 2) return 'DUAL';
+  if (codes.length === 1) {
+    // Keep the legacy HLS convention for an unspecified Spanish track; the
+    // provider-specific filter can still distinguish ESP when explicitly known.
+    return codes[0] === 'ESP' ? 'LAT' : codes[0];
+  }
   return '';
 }
 
@@ -319,8 +293,13 @@ function resolveVerifiedLanguage(currentLang, detectedLanguage) {
   if (!detectedLanguage) return currentLang;
   const currentCode = normalizeLanguage(currentLang).code;
   if (currentCode === 'UNK' || currentCode === 'ORG') return detectedLanguage;
-  if (detectedLanguage === 'DUAL') return 'DUAL';
-  if (detectedLanguage === 'ENG' && currentCode !== 'ENG' && currentCode !== 'SUB') {
+  // The legacy correction is limited to Spanish/English labels. An explicit
+  // Turkish/Russian/other provider label must not be overwritten merely because
+  // one HLS rendition declares English audio.
+  if (detectedLanguage === 'DUAL' && ['LAT', 'CAST', 'ESP', 'ENG', 'SUB'].includes(currentCode)) {
+    return 'DUAL';
+  }
+  if (detectedLanguage === 'ENG' && ['LAT', 'CAST', 'ESP', 'SUB'].includes(currentCode)) {
     return 'ENG';
   }
   return currentLang;
@@ -411,6 +390,34 @@ const verifyCache = new TtlCache({ maxEntries: 1000, defaultTtlMs: 5 * 60 * 1000
 const VERIFY_OK_TTL = 5 * 60 * 1000;
 const VERIFY_DEAD_TTL = 45 * 1000;
 
+function verifiedCacheTtl(candidate, finalUrl = '') {
+  const urls = [candidate?.url, finalUrl].filter(Boolean);
+  const hasKnownExpiry = urls.some((url) => signedUrlExpiryMs(url) !== null);
+  const configured = Number(candidate?.cacheTtlMs);
+  const unsigned = Number(candidate?.unsignedCacheTtlMs);
+  const fallback = !hasKnownExpiry && Number.isFinite(unsigned) && unsigned > 0 ? unsigned : VERIFY_OK_TTL;
+  const maximum = Number.isFinite(configured) && configured > 0
+    ? Math.min(VERIFY_OK_TTL, configured, fallback)
+    : Math.min(VERIFY_OK_TTL, fallback);
+  return Math.min(
+    maximum,
+    ...urls.map((url) => signedUrlCacheTtlMs(url, maximum)),
+  );
+}
+
+function cacheVerifiedFacts(cacheKey, candidate, facts) {
+  if (!cacheKey) return false;
+  const urls = [candidate?.url, facts?.finalUrl].filter(Boolean);
+  if (urls.some((url) => isSignedUrlExpired(url, Date.now(), SIGNED_URL_SAFETY_MARGIN_MS))) {
+    verifyCache.delete(cacheKey);
+    return false;
+  }
+  const ttl = verifiedCacheTtl(candidate, facts?.finalUrl);
+  // TtlCache's minimum is one second. Never extend a shorter signed lifetime.
+  if (ttl >= 1000) verifyCache.set(cacheKey, { dead: false, facts }, ttl);
+  return ttl > 0;
+}
+
 export function clearVerifyCache() {
   verifyCache.clear();
 }
@@ -426,17 +433,23 @@ export function candidateIdentity(candidate) {
   try {
     return credentialFingerprint(JSON.stringify([
       candidate.url, [...playbackHeaders(candidate.headers)].sort(([a], [b]) => a.localeCompare(b)),
+      candidate.playbackCredentialOrigin || '', candidate.cookieDomain || '',
     ]));
   } catch {
     return null; // malformed provider headers must not crash the whole resolution
   }
 }
 
-function verifyCacheKey(candidate) {
+function verifyCacheKey(candidate, { allowPrivate = false, cachePolicy = '' } = {}) {
   // A stream authenticated under one set of headers must not validate another
   // user's URL; avoid putting tokens or signed query strings in the Map key.
+  // Private egress and the authorization namespace are part of the identity:
+  // a permissive probe must never satisfy a restrictive context (or vice versa).
   const identity = candidateIdentity(candidate);
-  return identity ? credentialFingerprint(JSON.stringify([identity, candidate.format])) : null;
+  const policy = typeof cachePolicy === 'string' ? cachePolicy.slice(0, 8192) : '';
+  return identity ? credentialFingerprint(JSON.stringify([
+    identity, candidate.format, allowPrivate === true, credentialFingerprint(policy),
+  ])) : null;
 }
 
 function looksLikeHtml(snippet) {
@@ -444,31 +457,87 @@ function looksLikeHtml(snippet) {
   return head.includes('<!doctype html') || head.includes('<html') || head.includes('<head') || head.includes('<script');
 }
 
+/** Read only a small binary prefix; never buffer a progressive video file. */
+async function readBytesCapped(response, maxBytes) {
+  const reader = response.body?.getReader?.();
+  if (!reader) return new Uint8Array();
+  const chunks = [];
+  let length = 0;
+  try {
+    while (length < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value?.byteLength) continue;
+      const chunk = value.subarray(0, maxBytes - length);
+      chunks.push(chunk);
+      length += chunk.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+function hasMkvSignature(bytes) {
+  return bytes?.length >= 4
+    && bytes[0] === 0x1a && bytes[1] === 0x45
+    && bytes[2] === 0xdf && bytes[3] === 0xa3;
+}
+
 /**
- * Verify that an extracted HLS or MP4 URL actually responds with media content.
+ * Verify that an extracted HLS, MP4 or MKV URL actually responds with media content.
  * Returns the candidate enriched with finalUrl / detectedHeight / videoSize.
  */
-export async function verifyCandidateStream(
+async function verifyCandidateStreamInternal(
   candidate,
   timeoutMs = 5500,
-  { bypassCache = false, allowUrl, onIncomplete } = {},
+  { bypassCache = false, allowUrl, onIncomplete, allowPrivate = allowPrivateNetwork, cachePolicy = '' } = {},
 ) {
+  const privateAllowed = allowPrivate === true;
   const kind = classifyMediaUrl(candidate?.url, candidate?.format || candidate?.declaredType);
-  if (!kind || (allowUrl && !allowUrl(candidate.url, candidate))) return null;
+  if (!kind || isSignedUrlExpired(candidate?.url, Date.now(), SIGNED_URL_SAFETY_MARGIN_MS)
+    || (allowUrl && !allowUrl(candidate.url, candidate))) return null;
   // The same policy must hold on every HTTP redirect and on the final URL,
-  // including entries served by the short-lived verification cache.
-  const acceptUrl = allowUrl ? (url) => allowUrl(url, candidate) : undefined;
+  // including entries served by the short-lived verification cache. Expiry is
+  // enforced even when the caller did not supply a separate host callback.
+  const acceptUrl = (url) => {
+    try {
+      assertOutboundUrl(url, { allowPrivate: privateAllowed });
+    } catch {
+      return false;
+    }
+    return !isSignedUrlExpired(url, Date.now(), SIGNED_URL_SAFETY_MARGIN_MS)
+      && (!allowUrl || allowUrl(url, candidate));
+  };
   let cacheKey;
   try {
-    cacheKey = verifyCacheKey(candidate);
+    cacheKey = verifyCacheKey(candidate, { allowPrivate: privateAllowed, cachePolicy });
   } catch {
     return null; // malformed provider headers must not fail the entire request
   }
   if (!cacheKey) return null;
-  if (!bypassCache) {
+  // A closure cannot be serialized safely as a cache namespace: two functions
+  // with identical source can close over different users or host rules. Callers
+  // with a URL callback must supply an explicit policy ID, otherwise verification
+  // still runs but no facts (including negative facts) are shared.
+  const shareCache = !allowUrl || (typeof cachePolicy === 'string' && cachePolicy.trim().length > 0);
+  if (!bypassCache && shareCache) {
     const cached = verifyCache.get(cacheKey);
     if (cached) {
-      if (cached.dead || (acceptUrl && !acceptUrl(cached.facts.finalUrl || candidate.url))) return null;
+      const cachedUrl = cached.facts?.finalUrl || candidate.url;
+      if (isSignedUrlExpired(candidate.url, Date.now(), SIGNED_URL_SAFETY_MARGIN_MS)
+        || isSignedUrlExpired(cachedUrl, Date.now(), SIGNED_URL_SAFETY_MARGIN_MS)) {
+        verifyCache.delete(cacheKey);
+        return null;
+      }
+      if (cached.dead || (acceptUrl && !acceptUrl(cachedUrl))) return null;
       return {
         ...candidate,
         ...cached.facts,
@@ -482,7 +551,7 @@ export async function verifyCandidateStream(
   }
 
   const markDead = () => {
-    verifyCache.set(cacheKey, { dead: true }, VERIFY_DEAD_TTL);
+    if (shareCache) verifyCache.set(cacheKey, { dead: true }, VERIFY_DEAD_TTL);
     return null;
   };
   // A transport timeout or cancellation is not evidence that the stream is
@@ -494,10 +563,15 @@ export async function verifyCandidateStream(
   };
 
   const headers = Object.fromEntries(playbackHeaders(candidate.headers));
+  // Never use a playback grant or session cookie on a different target origin.
+  if (!vimeosPlaybackCredential(candidate, candidate.url)) delete headers['x-xvs-playback'];
+  if (candidate.provider === 'FlyStream' && !flystreamPlaybackCookie(candidate, candidate.url)) {
+    delete headers.cookie;
+  }
 
   try {
     if (kind === 'dash') {
-      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000, acceptUrl });
+      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000, acceptUrl, allowPrivate: privateAllowed });
       if (!res.ok) return res.status === 0 ? markIncomplete() : markDead();
       if (/attachment/i.test(res.contentDisposition)) return markDead();
       if (!/<MPD[\s>]/i.test(res.text)) return markDead();
@@ -515,6 +589,8 @@ export async function verifyCandidateStream(
           bypassCache: true,
           allowUrl,
           onIncomplete,
+          allowPrivate: privateAllowed,
+          cachePolicy,
         });
         if (verified) {
           const detectedLanguage = verified.detectedLanguage || dashLang;
@@ -525,7 +601,7 @@ export async function verifyCandidateStream(
             ...(detectedLanguage ? { detectedLanguage } : {}),
             ...(verified.videoSize ? { videoSize: verified.videoSize, videoSizeEstimated: verified.videoSizeEstimated } : {}),
           };
-          verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
+          cacheVerifiedFacts(shareCache ? cacheKey : null, candidate, facts);
           return {
             ...candidate,
             ...facts,
@@ -545,7 +621,7 @@ export async function verifyCandidateStream(
         dashOnly: true,
         ...(dashLang ? { detectedLanguage: dashLang } : {}),
       };
-      verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
+      cacheVerifiedFacts(shareCache ? cacheKey : null, candidate, facts);
       return {
         ...candidate,
         ...facts,
@@ -556,7 +632,7 @@ export async function verifyCandidateStream(
     }
 
     if (kind === 'hls') {
-      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000, acceptUrl });
+      const res = await fetchText(candidate.url, { headers, timeoutMs, retries: 0, maxBytes: 1_000_000, acceptUrl, allowPrivate: privateAllowed });
       if (!res.ok) return res.status === 0 ? markIncomplete() : markDead();
       if (/attachment/i.test(res.contentDisposition)) return markDead();
       const playlistText = String(res.text || '').replace(/^\uFEFF/, '').trimStart();
@@ -577,7 +653,7 @@ export async function verifyCandidateStream(
         const variantUrl = resolveUrl(playlistUrl, best.uri);
         if (variantUrl && best.bandwidth > 0) {
           const vres = !acceptUrl || acceptUrl(variantUrl)
-            ? await fetchText(variantUrl, { headers, timeoutMs: Math.min(timeoutMs, 4000), retries: 0, maxBytes: 1_000_000, acceptUrl })
+            ? await fetchText(variantUrl, { headers, timeoutMs: Math.min(timeoutMs, 4000), retries: 0, maxBytes: 1_000_000, acceptUrl, allowPrivate: privateAllowed })
             : { ok: false, text: '' };
           if (!vres.ok && vres.status === 0 && typeof onIncomplete === 'function') onIncomplete();
           const variantText = String(vres.text || '').replace(/^\uFEFF/, '').trimStart();
@@ -602,7 +678,7 @@ export async function verifyCandidateStream(
         ...(detectedLanguage ? { detectedLanguage } : {}),
         ...(videoSize > 0 ? { videoSize, videoSizeEstimated: true } : {}),
       };
-      verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
+      cacheVerifiedFacts(shareCache ? cacheKey : null, candidate, facts);
       return {
         ...candidate,
         ...facts,
@@ -612,55 +688,88 @@ export async function verifyCandidateStream(
       };
     }
 
-    // MP4 verification: HEAD first, fallback to Range GET
+    // Progressive MP4/MKV verification: HEAD first, then a bounded Range GET
+    // when needed. MKV always gets a body probe so an HTML/JSON error page
+    // cannot pass merely by declaring a Matroska Content-Type.
     let res = await fetchWithTimeout(candidate.url, {
       method: 'HEAD',
       headers,
       timeoutMs,
       retries: 0,
       acceptUrl,
+      allowPrivate: privateAllowed,
     });
 
     if (res.status === 0) return markIncomplete(); // opaque/transport failure is not proof of a dead URL
-    if ([403, 405, 501].includes(res.status)) {
+    const headRes = res;
+    const shouldProbe = [403, 405, 501].includes(res.status)
+      || (kind === 'mkv' && (res.status === 200 || res.status === 206));
+    let probeBytes = null;
+    let probeUrl = '';
+    if (shouldProbe) {
       const probe = await withHttpResponse(candidate.url, {
         headers: { ...headers, Range: 'bytes=0-1023' },
         timeoutMs,
         retries: 0,
         acceptUrl,
-      }, async (response) => ({
+        allowPrivate: privateAllowed,
+      }, async (response, effectiveUrl) => ({
         response,
-        snippet: response.ok ? await readBodyCapped(response, 512) : '',
+        effectiveUrl,
+        snippet: kind === 'mkv' || !response.ok ? '' : await readBodyCapped(response, 512),
+        bytes: kind === 'mkv' && response.ok ? await readBytesCapped(response, 16) : null,
       }));
-      if (looksLikeHtml(probe.snippet)) return markDead();
+      if (kind !== 'mkv' && looksLikeHtml(probe.snippet)) return markDead();
       res = probe.response;
+      probeBytes = probe.bytes;
+      probeUrl = probe.effectiveUrl || '';
       if (res.status === 0) return markIncomplete();
     }
 
     const okStatus = res.status === 200 || res.status === 206;
     const ct = (res.headers.get('content-type') || '').toLowerCase();
-    const clRaw = res.headers.get('content-length');
+    const clRaw = res.headers.get('content-length') || headRes.headers.get('content-length');
     const contentLength = clRaw ? Number.parseInt(clRaw, 10) : null;
-    const rangeTotal = (res.headers.get('content-range') || '').match(/\/(\d+)\s*$/)?.[1];
+    const rangeTotal = (res.headers.get('content-range') || headRes.headers.get('content-range') || '')
+      .match(/\/(\d+)\s*$/)?.[1];
     let videoSize = rangeTotal ? Number.parseInt(rangeTotal, 10) : null;
     if (!videoSize && res.status === 200 && contentLength > 0) videoSize = contentLength;
+    if (!videoSize && kind === 'mkv' && headRes.status === 200) {
+      const headLength = Number.parseInt(headRes.headers.get('content-length') || '', 10);
+      if (headLength > 0) videoSize = headLength;
+    }
 
-    if (!okStatus || /attachment/i.test(res.headers.get('content-disposition') || '')) return markDead();
+    const hasAttachment = [headRes, res].some((response) =>
+      /attachment/i.test(response.headers.get('content-disposition') || ''));
+    if (!okStatus || hasAttachment) return markDead();
     // Content allowlist: only media types pass (an HTML error page or a JSON
-    // notice served from a media host is not a stream).
+    // notice served from a media host is not a stream). For MKV the EBML
+    // signature is authoritative, so a misconfigured video/* MIME is harmless;
+    // explicit HTML, JSON, HLS and DASH responses remain rejected.
     const contentType = classifyContentType(ct);
-    if (contentType !== 'mp4' && contentType !== 'video') return markDead();
-    if (res.status === 200 && contentLength !== null && contentLength > 0 && contentLength < 10_000) {
+    if (kind === 'mkv') {
+      if (!hasMkvSignature(probeBytes) || ['blocked', 'hls', 'dash'].includes(contentType)) return markDead();
+    } else if (contentType !== 'mp4' && contentType !== 'video') {
+      return markDead();
+    }
+    if (kind !== 'mkv' && res.status === 200 && contentLength !== null && contentLength > 0 && contentLength < 10_000) {
       return markDead();
     }
 
+    const finalUrl = res.url || probeUrl || candidate.url;
+    const finalFormat = classifyMediaUrl(finalUrl, kind);
+    // Never reuse MP4/MKV facts after a redirect changed the container. The
+    // caller can discover the new URL independently and verify it as its own
+    // format instead of receiving a mislabeled or insufficiently checked file.
+    if (!finalFormat || finalFormat !== kind) return markDead();
     const facts = {
-      finalUrl: res.url || candidate.url,
+      finalUrl,
+      format: finalFormat,
       ...(videoSize > 0 ? { videoSize } : {}),
     };
     if (acceptUrl && !acceptUrl(facts.finalUrl)) return null;
-    verifyCache.set(cacheKey, { dead: false, facts }, VERIFY_OK_TTL);
-    return { ...candidate, ...facts, format: 'mp4', verified: true };
+    cacheVerifiedFacts(shareCache ? cacheKey : null, candidate, facts);
+    return { ...candidate, ...facts, format: finalFormat, verified: true };
   } catch {
     // A failed or cancelled request is not proof that the URL is invalid.
     markIncomplete();
@@ -668,9 +777,21 @@ export async function verifyCandidateStream(
   }
 }
 
+/** Validate the effective result as well as every request hop. */
+export async function verifyCandidateStream(candidate, timeoutMs = 5500, options = {}) {
+  const verified = await verifyCandidateStreamInternal(candidate, timeoutMs, options);
+  if (!verified) return null;
+  const targetUrl = verified.finalUrl || verified.url;
+  if ([verified.url, targetUrl].some((url) => url
+    && isSignedUrlExpired(url, Date.now(), SIGNED_URL_SAFETY_MARGIN_MS))) return null;
+  if (!classifyMediaUrl(targetUrl, verified.format || verified.declaredType)
+    || !serializableTargetUrl(verified, options.allowUrl, options.allowPrivate)) return null;
+  return verified;
+}
+
 export async function verifyCandidatesParallel(
   candidates,
-  { timeoutMs = 5500, concurrency = 8, bypassCache = false, allowUrl, onIncomplete } = {},
+  { timeoutMs = 5500, concurrency = 8, bypassCache = false, allowUrl, onIncomplete, allowPrivate = allowPrivateNetwork, cachePolicy = '' } = {},
 ) {
   if (!Array.isArray(candidates) || candidates.length === 0) return [];
   const results = new Array(candidates.length).fill(null);
@@ -686,6 +807,8 @@ export async function verifyCandidatesParallel(
         bypassCache,
         allowUrl,
         onIncomplete: markIncomplete,
+        allowPrivate,
+        cachePolicy,
       });
     }
   }
@@ -738,16 +861,93 @@ function formatSubtitleBadge(subtitles) {
   return langs.length ? `💬 Sub ${langs.slice(0, 3).join('/')}` : '';
 }
 
-export function toStremioStream(candidate, { titleLabel = '' } = {}) {
+function urlOrigin(value) {
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) ? url.origin : '';
+  } catch {
+    return '';
+  }
+}
+
+function urlHostname(value) {
+  try {
+    return new URL(value).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return '';
+  }
+}
+
+/** Only Vimeos may turn its short-lived playback grant into a client header. */
+export function vimeosPlaybackCredential(candidate, targetUrl = candidate?.finalUrl || candidate?.url) {
+  if (String(candidate?.host || '').toLowerCase() !== 'vimeos') return '';
+  const value = candidate?.headers?.['X-XVS-Playback'] ?? candidate?.headers?.['x-xvs-playback'];
+  if (typeof value !== 'string' || !/^[0-9a-f]{64}$/i.test(value)) return '';
+  // Older in-memory candidates have no explicit scope; their original URL is
+  // the only safe fallback. A changed finalUrl must never inherit the grant.
+  const credentialOrigin = String(candidate?.playbackCredentialOrigin || urlOrigin(candidate?.url)).toLowerCase();
+  return credentialOrigin && credentialOrigin === urlOrigin(targetUrl) ? value : '';
+}
+
+/** FlyStream's cookie is limited to the configured provider and its subdomains. */
+function flystreamPlaybackCookie(candidate, targetUrl = candidate?.finalUrl || candidate?.url) {
+  if (candidate?.provider !== 'FlyStream') return '';
+  const value = candidate?.headers?.Cookie ?? candidate?.headers?.cookie;
+  if (typeof value !== 'string' || !value.trim() || value.length > 16_000) return '';
+  const referer = candidate?.headers?.Referer || candidate?.headers?.referer || '';
+  const scope = String(candidate?.cookieDomain || urlHostname(referer)).toLowerCase().replace(/^\./, '');
+  const targetHost = urlHostname(targetUrl);
+  if (!scope || !targetHost || (targetHost !== scope && !targetHost.endsWith(`.${scope}`))) return '';
+  return value;
+}
+
+function serializableTargetUrl(candidate, allowUrl, allowPrivate = allowPrivateNetwork) {
   const targetUrl = candidate?.finalUrl || candidate?.url;
+  if (typeof targetUrl !== 'string' || !targetUrl) return '';
+  const urls = [...new Set([candidate?.url, targetUrl].filter(Boolean))];
+  try {
+    for (const value of urls) {
+      if (typeof value !== 'string') return '';
+      const parsed = new URL(assertOutboundUrl(value, { allowPrivate: allowPrivate === true }));
+      if (parsed.username || parsed.password) return '';
+      if (allowUrl && !allowUrl(value, candidate)) return '';
+    }
+  } catch {
+    return '';
+  }
+  return targetUrl;
+}
+
+export function sanitizeSubtitleTracks(candidate, { allowUrl, allowSubtitleUrl } = {}) {
+  if (!Array.isArray(candidate?.subtitles)) return [];
+  return candidate.subtitles
+    .map((subtitle) => sanitizeSubtitle(subtitle))
+    .filter(Boolean)
+    .filter((subtitle) => !isSignedUrlExpired(subtitle.url, Date.now(), SIGNED_URL_SAFETY_MARGIN_MS))
+    .filter((subtitle) => {
+      const allowed = allowSubtitleUrl || allowUrl;
+      if (!allowed) return true;
+      try { return Boolean(allowed(subtitle.url, candidate)); } catch { return false; }
+    });
+}
+
+export function toStremioStream(candidate, { titleLabel = '', allowUrl, allowSubtitleUrl } = {}) {
+  const targetUrl = serializableTargetUrl(candidate, allowUrl);
+  if (!targetUrl || [candidate?.url, targetUrl].some((url) =>
+    url && isSignedUrlExpired(url, Date.now(), SIGNED_URL_SAFETY_MARGIN_MS))) return null;
   const format = classifyMediaUrl(targetUrl, candidate?.format || candidate?.declaredType);
   if (!format) return null;
   const formatTag = format === 'dash' ? 'DASH' : format.toUpperCase();
   const { quality, measured } = qualityEvidence(candidate);
-  const lang = normalizeLanguage(candidate.language);
+  const lang = normalizeCandidateLanguage(candidate);
+  const languageLabel = typeof candidate.languageLabel === 'string' && candidate.languageLabel.trim()
+    ? candidate.languageLabel.trim()
+    : lang.label;
 
   const referer = candidate.headers?.Referer || candidate.headers?.referer || '';
   const origin = candidate.headers?.Origin || candidate.headers?.origin || '';
+  const playbackCredential = vimeosPlaybackCredential(candidate, targetUrl);
+  const sessionCookie = flystreamPlaybackCookie(candidate, targetUrl);
 
   // Clean, provider-free labels. A resolution we only got from the provider's
   // text (not measured from the playlist) is prefixed "~" so it reads as an
@@ -762,12 +962,8 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
   const uhdSource = quality === '4K' && providerName ? ` · ${providerName}` : '';
   const name = `${qualityBadge(quality)} ${qualityLabel}${tier ? ` · ${tier}` : ''} · ${formatTag}${uhdSource}`;
 
-  const validSubtitles = Array.isArray(candidate.subtitles)
-    ? candidate.subtitles
-        .map((s) => sanitizeSubtitle(s))
-        .filter(Boolean)
-        .map((s, idx) => ({ id: `sub-${idx + 1}`, ...s }))
-    : [];
+  const validSubtitles = sanitizeSubtitleTracks(candidate, { allowUrl, allowSubtitleUrl })
+    .map((subtitle, index) => ({ id: `sub-${index + 1}`, ...subtitle }));
 
   // Weight: exact for MP4 (Content-Length), approximate for HLS (bitrate x
   // duration) — the latter is prefixed "≈" so the user knows it is an estimate.
@@ -777,7 +973,7 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
   const statusBadge = candidate.verified ? '✓ Verificado' : '⚠ No verificado';
   const dashBadge = candidate.dashOnly ? '⚠ DASH' : '';
 
-  const infoParts = [lang.label];
+  const infoParts = [languageLabel];
   if (subBadge) infoParts.push(subBadge);
   if (sizeLabel) infoParts.push(`💾 ${sizePrefix}${sizeLabel}`);
   infoParts.push(statusBadge);
@@ -796,7 +992,7 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
     url: targetUrl,
     behaviorHints: {
       bingeGroup: `fanpelis-${lang.code.toLowerCase()}-${format}`,
-      notWebReady: Boolean(referer || origin),
+      notWebReady: Boolean(referer || origin || playbackCredential || sessionCookie),
     },
   };
 
@@ -805,14 +1001,15 @@ export function toStremioStream(candidate, { titleLabel = '' } = {}) {
   }
 
   const userAgent = candidate.headers?.['User-Agent'] || candidate.headers?.['user-agent'] || DEFAULT_USER_AGENT;
-  if (referer || origin || candidate.headers?.['User-Agent'] || candidate.headers?.['user-agent']) {
+  if (referer || origin || playbackCredential || sessionCookie
+    || candidate.headers?.['User-Agent'] || candidate.headers?.['user-agent']) {
     streamObj.behaviorHints.proxyHeaders = {
       request: {
         'User-Agent': userAgent,
         ...(referer ? { Referer: referer } : {}),
         ...(origin ? { Origin: origin } : {}),
-        ...(candidate.provider === 'FlyStream' && candidate.headers?.Cookie
-          ? { Cookie: candidate.headers.Cookie } : {}),
+        ...(playbackCredential ? { 'X-XVS-Playback': playbackCredential } : {}),
+        ...(sessionCookie ? { Cookie: sessionCookie } : {}),
       },
     };
   }
