@@ -159,7 +159,10 @@ function runProvider(name, resolver, meta, config) {
   const ms = Math.max(1, Math.min(
     config.providerTimeoutMs || 30_000,
     config.perProviderTimeoutMs || 24_000,
-    remainingBudgetMs(),
+    // Settle strictly before the provider-stage deadline: a source landing on
+    // exactly that tick would race the stage cutoff and could discard the
+    // streams that other providers already delivered.
+    Math.max(1, remainingBudgetMs() - 200),
   ));
   const startedAt = Date.now();
 
@@ -288,15 +291,22 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
   const startedAt = Date.now();
   // The entire response, including TMDB, providers, verification AND a cache
   // recheck, has one deadline. A hanging stage cannot hold the HTTP response.
+  const requestedMs = config.providerTimeoutMs || 30_000;
+  // Strict apps (Nuvio, Wuplay) cut the connection at their own deadline: a
+  // response that spends 99% of the budget arrives after the client gave up.
+  // Reserve the tail (10%, at least 250 ms) for network latency and the
+  // client's own processing so "finished on time" still means "arrives in time".
+  const budgetMs = Math.max(1, requestedMs - Math.max(250, Math.round(requestedMs * 0.10)));
   try {
-    return await withBudget(config.providerTimeoutMs || 30_000, () =>
-      resolveAllStreamsWithinBudget(target, config, { bypassCache, startedAt }), { enforce: true });
+    return await withBudget(budgetMs, () =>
+      resolveAllStreamsWithinBudget(target, config, { bypassCache, startedAt, budgetMs }), { enforce: true });
   } catch (error) {
     if (!(error instanceof BudgetExceededError)) throw error;
     return {
       meta: null, streams: [], candidates: [],
       diagnostics: {
         elapsedMs: Date.now() - startedAt,
+        budgetMs,
         cacheHit: false,
         timedOut: true,
         providers: {}, rawCandidates: 0, verifiedCandidates: 0, totalStreams: 0,
@@ -305,7 +315,7 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
   }
 }
 
-async function resolveAllStreamsWithinBudget(target, config, { bypassCache, startedAt }) {
+async function resolveAllStreamsWithinBudget(target, config, { bypassCache, startedAt, budgetMs }) {
   const enabledProviders = PROVIDER_RESOLVERS.filter(([, flag]) => config[flag]);
   // Reject links that are already inside their playback safety margin before
   // consulting caches, verification, or Stremio's response serializer.
@@ -419,7 +429,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
   if (!cached) {
     // Reserve most of the request for providers and verification. Nested
     // budgets inherit the outer deadline; they cannot extend the client time.
-    const totalMs = config.providerTimeoutMs || 30_000;
+    const totalMs = budgetMs ?? config.providerTimeoutMs ?? 30_000;
     const metaMs = Math.max(1, Math.min(3500, Math.floor(totalMs * 0.20), remainingBudgetMs() - 150));
     let metadataError = null;
     const meta = await withBudget(metaMs, () => resolveMediaMetadata(target, config.tmdbApiKey, config.tmdbApiBase, config),
@@ -437,9 +447,25 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     const remaining = remainingBudgetMs();
     const verifyReserve = verifyRequired ? Math.min(2500, Math.floor(remaining * 0.15)) : 0;
     const providerMs = Math.max(1, remaining - verifyReserve - 150);
-    const settled = await withBudget(providerMs, () => Promise.all(
-      enabledProviders.map(([name, , resolver]) => runProvider(name, resolver, meta, config)),
-    ));
+    const providerPromises = enabledProviders.map(([name, , resolver]) =>
+      runProvider(name, resolver, meta, config));
+    let settled;
+    try {
+      settled = await withBudget(providerMs, () => Promise.all(providerPromises));
+    } catch (error) {
+      if (!(error instanceof BudgetExceededError)) throw error;
+      // The stage cutoff arrived with sources still in flight. Every
+      // runProvider settles when the stage signal aborts, so collect those
+      // outcomes and deliver the providers that already answered instead of
+      // discarding the whole response: non-responders are excluded, not fatal.
+      settled = (await Promise.allSettled(providerPromises)).map((entry, index) => entry.value ?? {
+        ok: false,
+        streams: [],
+        error: `Sin respuesta dentro del limite (${providerMs}ms) en ${enabledProviders[index][0]}`,
+        timedOut: true,
+        elapsedMs: providerMs,
+      });
+    }
     const providerStats = {};
     const rawCandidates = [];
     const seenCandidates = new Set();
@@ -604,6 +630,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     candidates: deliverableCandidates,
     diagnostics: {
       elapsedMs: Date.now() - startedAt,
+      ...(budgetMs != null ? { budgetMs } : {}),
       cacheHit,
       cachePruned,
       metadataIncomplete: Boolean(cached.meta?.metadataIncomplete),

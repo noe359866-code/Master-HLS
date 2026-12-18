@@ -7,7 +7,7 @@ import { getClientAppPresets } from './clientapps.js';
 import { renderConfigurePage } from './configure.js';
 import { WEB_CSS, renderDiscordCta, renderFooter, renderNav, renderQualityShowcase } from './webui.js';
 import { encodeUserConfig, encryptUserConfig, getMediaAllowlist, mergeConfig, parseUserConfig } from './userconfig.js';
-import { enabledProviderNames, getProviderMetrics, resolveAllStreams } from './providers/index.js';
+import { enabledProviderNames, getProviderMetrics, resolveAllStreams, safeProviderError } from './providers/index.js';
 import { getHttpStats, setHttpLimits } from './utils/http.js';
 import { createResolutionGuard } from './utils/rate-limit.js';
 
@@ -523,6 +523,10 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       setNoStore(res, privateCache(req, 'no-store'));
       return res.json({ streams: result.streams });
     } catch (err) {
+      // Provider failures are already isolated per source; anything reaching
+      // here is unexpected. Log it redacted so an internal error is visible
+      // in the service logs instead of a silent empty response.
+      console.error(`[stream] ${target.type}/${target.rawId}: ${safeProviderError(err, config)}`);
       if (isDebug) {
         return res.status(500).json({ ok: false, error: 'Internal error', streams: [] });
       }
