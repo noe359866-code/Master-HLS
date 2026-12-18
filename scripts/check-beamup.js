@@ -11,8 +11,8 @@ const { version: ADDON_VERSION } = JSON.parse(readFileSync(new URL('../package.j
 const DEFAULT_TIMEOUT_MS = 12_000; // Above Node's default 10s connect timeout, so its cause is visible.
 const DEFAULT_ATTEMPTS = 18;
 const ARTWORK = [
-  ['logo', '/assets/logo-small.png', 'image/png'],
-  ['background', '/assets/hero.jpg', 'image/jpeg'],
+  ['logo', '/assets/logo-small.png', 'image/png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+  ['background', '/assets/hero.jpg', 'image/jpeg', [0xff, 0xd8, 0xff]],
 ];
 
 function errorCodes(error) {
@@ -132,21 +132,26 @@ export async function checkBeamup(rawOrigin, { fetchImpl = fetch, timeoutMs = DE
     }
   }
 
-  for (const [field, path, mime] of ARTWORK) {
+  for (const [field, path, mime, magic] of ARTWORK) {
     let asset;
     try { asset = new URL(manifest[field]); } catch { /* Fail below. */ }
     if (!asset || asset.origin !== origin || asset.pathname !== path ||
         asset.searchParams.get('v') !== version || asset.hash) {
       throw new Error(`${field}: el manifiesto debe apuntar al recurso HTTPS público de Beamup`);
     }
-    const response = await request(fetchImpl, origin, `${asset.pathname}${asset.search}`, 'HEAD', timeoutMs);
+    // GET, not HEAD: the addon must open and stream the file exactly as
+    // Stremio does. HEAD only stats the path and hides read failures (the
+    // error handler answers 500 when the host cannot read the image).
+    const response = await request(fetchImpl, origin, `${asset.pathname}${asset.search}`, 'GET', timeoutMs);
     if (!String(response.headers.get('content-type') || '').toLowerCase().startsWith(mime) ||
         response.headers.get('access-control-allow-origin') !== '*') {
       throw new Error(`${field}: tipo de imagen o CORS incorrecto`);
     }
-    const length = response.headers.get('content-length');
-    if (length !== null && Number(length) <= 0) throw new Error(`${field}: imagen vacía`);
-    await response.body?.cancel().catch(() => {});
+    const body = Buffer.from(await response.arrayBuffer());
+    if (body.length === 0) throw new Error(`${field}: imagen vacía`);
+    if (!magic.every((byte, index) => body[index] === byte)) {
+      throw new Error(`${field}: el contenido descargado no es ${mime}`);
+    }
   }
 
   const configure = await request(fetchImpl, origin, '/configure', 'GET', timeoutMs);
