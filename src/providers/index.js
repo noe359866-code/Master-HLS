@@ -41,6 +41,7 @@ import { resolveMP4HydraStreams } from './mp4hydra.js';
 import { resolveCineHDPlusStreams, resolveVerHdLinkStreams } from './spanish-mirrors.js';
 import { SIGNED_URL_SAFETY_MARGIN_MS, isSignedUrlExpired, signedUrlCacheTtlMs, signedUrlExpiryMs } from '../utils/signed-url.js';
 import { filterCandidatesByAudioLanguage, matchesAudioLanguage, normalizeAudioFilter } from '../utils/languages.js';
+import { BROWSER_PROVIDER_KEYS, browserStatus } from '../utils/browser.js';
 import { resolveTungTubeStreams } from './tungtube.js';
 
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
@@ -316,7 +317,23 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
 }
 
 async function resolveAllStreamsWithinBudget(target, config, { bypassCache, startedAt, budgetMs }) {
-  const enabledProviders = PROVIDER_RESOLVERS.filter(([, flag]) => config[flag]);
+  // Browser-backed providers launch a local Chromium. When the executable is
+  // missing they fail on every call, their errors mark each resolution as
+  // incomplete, and the stream cache never warms up — so every request
+  // re-resolves from scratch and blows the client's deadline. Skip them
+  // instead of running a launcher that cannot work; the skip is reported in
+  // diagnostics.browserDisabled and /health.browser.
+  const browser = browserStatus();
+  const browserDisabled = [];
+  const enabledProviders = PROVIDER_RESOLVERS.filter(([name, flag]) => {
+    if (!config[flag]) return false;
+    const browserKey = BROWSER_PROVIDER_KEYS[name];
+    if (browserKey && !browser[browserKey].available) {
+      browserDisabled.push(name);
+      return false;
+    }
+    return true;
+  });
   // Reject links that are already inside their playback safety margin before
   // consulting caches, verification, or Stremio's response serializer.
   const unexpiredCandidates = (candidates) => (Array.isArray(candidates) ? candidates : [])
@@ -639,6 +656,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
       rawCandidates: cached.rawCount,
       verifiedCandidates: cached.verifiedCount,
       totalStreams: streams.length,
+      ...(browserDisabled.length ? { browserDisabled } : {}),
     },
   };
 }

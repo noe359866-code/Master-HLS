@@ -1,5 +1,5 @@
 /** Bounded per-client budget plus a process-wide in-flight cap for scrapers. */
-export function createResolutionGuard({ perMinute = 60, maxActive = 8, now = Date.now } = {}) {
+export function createResolutionGuard({ perMinute = 300, maxActive = 8, now = Date.now } = {}) {
   const clients = new Map();
   let active = 0;
   return (req, res, next) => {

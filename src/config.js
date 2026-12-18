@@ -48,7 +48,11 @@ export function getBaseConfig(env = process.env) {
     publicUrl: normalizeOrigin(env.PUBLIC_URL, ''),
     configSecret: String(env.CONFIG_SECRET || ''),
     debugToken: String(env.DEBUG_TOKEN || ''),
-    requestsPerMinute: envInt(env.REQUESTS_PER_MINUTE, 60, 1),
+    // One shared egress IP (Beamup/Render behind a proxy) puts every client in
+    // the same per-IP bucket: the old 60/min default froze the whole instance
+    // behind 429s while browsing. 300 leaves headroom for a shared proxy while
+    // maxActiveResolutions still bounds concurrent work per process.
+    requestsPerMinute: envInt(env.REQUESTS_PER_MINUTE, 300, 1),
     maxActiveResolutions: envInt(env.MAX_ACTIVE_RESOLUTIONS, 8, 1),
     trustProxyHops: envInt(env.TRUST_PROXY_HOPS, 0, 0),
     providerTimeoutMs: envInt(env.PROVIDER_TIMEOUT_MS, 30_000, 2000),
