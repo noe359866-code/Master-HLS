@@ -181,7 +181,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
     Number.isInteger(episode) && !episodeTitle;
   if (titles.length === 0 || (!tmdbId && imdbId) || needsEpisode) {
     const nuvioId = imdbId || (tmdbId ? `tmdb:${tmdbId}` : null);
-    const [localized, original] = await Promise.all([
+    let [localized, original] = await Promise.all([
       nuvioId ? fetchNuvioMeta(type, nuvioId, addonConfig, target) : null,
       imdbId ? fetchCinemetaMeta(type, imdbId, addonConfig, target) : null,
     ]);
@@ -189,6 +189,19 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
     imdbId = imdbId || resolvedImdb;
     const cm = original || (resolvedImdb && remainingBudgetMs() > 600
       ? await fetchCinemetaMeta(type, resolvedImdb, addonConfig, target) : null);
+    // Nuvio's IMDb-id meta lookup intermittently returns an empty `meta` for
+    // titles it does catalogue, while the TMDB-id lookup is reliable. When
+    // the parallel Cinemeta lookup just supplied the TMDB id, retry the
+    // localized lookup by that id instead of losing the Spanish title: with
+    // only Cinemeta's English title, Spanish-titled catalogues (LaMovie)
+    // find nothing via their API and fall back to a slow HTML scrape.
+    const cmTmdbId = cm?.moviedb_id && /^\d{1,12}$/.test(String(cm.moviedb_id))
+      ? String(cm.moviedb_id) : null;
+    if (!localized && cmTmdbId && nuvioId?.startsWith('tt') && remainingBudgetMs() > 900) {
+      localized = await fetchNuvioMeta(type, `tmdb:${cmTmdbId}`, addonConfig, target, {
+        timeoutMs: Math.min(2500, Math.max(700, remainingBudgetMs() - 250)),
+      });
+    }
     // Even a genuine 404 could become available later (e.g. newly indexed in
     // Nuvio). Cache the usable partial response briefly, never for six hours.
     if ((nuvioId && !localized) || (imdbId && !cm)) metadataIncomplete = true;

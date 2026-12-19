@@ -80,14 +80,14 @@ function compactMeta(source, type, target) {
 }
 
 /** Only validated IDs are ever requested; config bases are server-owned. */
-export async function fetchNuvioMeta(type, id, config = {}, target) {
+export async function fetchNuvioMeta(type, id, config = {}, target, { timeoutMs = 3000 } = {}) {
   if (!['movie', 'series'].includes(type) || !validPublicId(id)) return null;
   const base = nuvioConfiguredBase(config);
   const key = `nuvio:${base}:${type}:${id}:${type === 'series' ? episodeKey(target) : ''}`;
   const cached = metadataCache.get(key);
   if (cached) return cached;
   const result = await fetchJson(`${base}/meta/${type}/${encodeURIComponent(id)}.json`, {
-    timeoutMs: 3000, retries: 0, maxBytes: 2_500_000,
+    timeoutMs, retries: 0, maxBytes: 2_500_000,
   });
   const meta = result.ok ? result.data?.meta : null;
   if (!meta || meta.type !== type || !validPublicId(meta.id)) return null;

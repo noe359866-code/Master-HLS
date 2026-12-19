@@ -385,7 +385,10 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     // Reserve most of the request for providers and verification. Nested
     // budgets inherit the outer deadline; they cannot extend the client time.
     const totalMs = budgetMs ?? config.providerTimeoutMs ?? 30_000;
-    const metaMs = Math.max(1, Math.min(3500, Math.floor(totalMs * 0.20), remainingBudgetMs() - 150));
+    // Allow a second, TMDB-keyed Nuvio round trip (see resolveMediaMetadata)
+    // inside the metadata stage instead of aborting back to a bare IMDb id,
+    // which leaves title-based providers with nothing to search for.
+    const metaMs = Math.max(1, Math.min(5000, Math.floor(totalMs * 0.25), remainingBudgetMs() - 150));
     let metadataError = null;
     const meta = await withBudget(metaMs, () => resolveMediaMetadata(target, config.tmdbApiKey, config.tmdbApiBase, config),
       { enforce: true }).catch((error) => {
@@ -402,25 +405,63 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     const remaining = remainingBudgetMs();
     const verifyReserve = verifyRequired ? Math.min(2500, Math.floor(remaining * 0.15)) : 0;
     const providerMs = Math.max(1, remaining - verifyReserve - 150);
-    const providerPromises = enabledProviders.map(([name, , resolver]) =>
-      runProvider(name, resolver, meta, config));
-    let settled;
+    // Answer as soon as one source has produced candidates instead of holding
+    // the whole response until the slowest source settles: LaMovie's HTML
+    // fallback alone can take ~20 s, and impatient clients (Nuvio, Wuplay,
+    // many TVs) abandon the request in the meantime and show "no streams"
+    // even though a fast source already had links. The first candidate
+    // provider gets a short grace window for the remaining sources to add
+    // theirs; stragglers are then cancelled through the stage signal and
+    // reported as timed out, never allowed to discard finished results.
+    const stageController = new AbortController();
+    const stageDeadlineAt = Date.now() + providerMs;
+    const graceMs = Math.min(4000, Math.max(1200, Math.round(providerMs * 0.2)));
+    let completedProviders = 0;
+    let firstCandidateAt = null;
+    let graceTimer = null;
+    let fireReady;
+    const readyPromise = new Promise((resolve) => { fireReady = resolve; });
+    const providerPromises = runWithRequestContext(
+      { signal: stageController.signal, deadlineAt: stageDeadlineAt },
+      () => enabledProviders.map(([name, , resolver]) =>
+        runProvider(name, resolver, meta, config).then((res) => {
+          completedProviders += 1;
+          if (res?.streams?.length && firstCandidateAt === null) {
+            firstCandidateAt = Date.now();
+            graceTimer = setTimeout(fireReady, graceMs);
+          }
+          if (completedProviders >= enabledProviders.length && graceTimer) {
+            clearTimeout(graceTimer);
+            graceTimer = null;
+            fireReady();
+          }
+          return res;
+        })),
+    );
     try {
-      settled = await withBudget(providerMs, () => Promise.all(providerPromises));
+      await withBudget(providerMs, () => Promise.race([
+        Promise.all(providerPromises).then(() => 'all'),
+        readyPromise.then(() => 'ready'),
+      ]), { enforce: true });
     } catch (error) {
       if (!(error instanceof BudgetExceededError)) throw error;
       // The stage cutoff arrived with sources still in flight. Every
       // runProvider settles when the stage signal aborts, so collect those
-      // outcomes and deliver the providers that already answered instead of
-      // discarding the whole response: non-responders are excluded, not fatal.
-      settled = (await Promise.allSettled(providerPromises)).map((entry, index) => entry.value ?? {
-        ok: false,
-        streams: [],
-        error: `Sin respuesta dentro del limite (${providerMs}ms) en ${enabledProviders[index][0]}`,
-        timedOut: true,
-        elapsedMs: providerMs,
-      });
+      // outcomes below and deliver the providers that already answered
+      // instead of discarding the whole response: non-responders are
+      // excluded, not fatal.
+    } finally {
+      if (graceTimer) clearTimeout(graceTimer);
+      graceTimer = null;
+      stageController.abort();
     }
+    const settled = (await Promise.allSettled(providerPromises)).map((entry, index) => entry.value ?? {
+      ok: false,
+      streams: [],
+      error: `Sin respuesta dentro del limite (${providerMs}ms) en ${enabledProviders[index][0]}`,
+      timedOut: true,
+      elapsedMs: providerMs,
+    });
     const providerStats = {};
     const rawCandidates = [];
     const seenCandidates = new Set();

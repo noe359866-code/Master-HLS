@@ -36,6 +36,8 @@ test('MovieMaster builds ID-scoped movie and episode routes and extracts PM_UI s
   assert.equal(buildMovieMasterPlayerUrl({ type: 'movie', tmdbId: '550/../admin' }), null);
   assert.equal(extractMovieMasterUi('<script>window.PM_UI = "xyz_123";</script>'), 'xyz_123');
   assert.equal(extractMovieMasterUi('window.PM_UI = "../other-origin";'), '');
+  assert.equal(extractMovieMasterUi('<script>const cfg = {"PM_UI":"json-ui-1"};</script>'), 'json-ui-1');
+  assert.equal(extractMovieMasterUi('<script>const cfg = {"PM_UI":"../other-origin"};</script>'), '');
 
   const media = { type: 'series', tmdbId: '1396', season: 2, episode: 4 };
   assert.equal(new URL(buildMovieMasterServersUrl(media, 'ui-1')).searchParams.get('episode'), '4');
@@ -140,6 +142,32 @@ test('MovieMaster falls back to the API player once, but stops immediately on 42
     providerTimeoutMs: 3000,
   }), []);
   assert.deepEqual(rateLimited.requests.map(({ url }) => url.pathname), ['/e/movie/123', '/servers'], 'HTTP 429 must not fan out to any server');
+});
+
+test('MovieMaster does not abandon the API player when the demo player denies the request', async (t) => {
+  // In production the demo origin commonly answers 403 to datacenter IPs;
+  // returning [] there (without trying the API origin) made the whole
+  // provider report zero streams on every request.
+  const demo = await fixture(t, (_url, res) => res.writeHead(403).end('denied'));
+  const api = await fixture(t, (url, res) => {
+    if (url.pathname === '/e/movie/123') {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      return res.end('<script>PM_UI="api-ui"</script>');
+    }
+    if (url.pathname === '/servers') return json(res, { servers: [{ id: 'one', lang: 'LAT' }] });
+    if (url.pathname === '/video') return json(res, { url: 'https://media.fixture.test/movie.mp4', type: 'video/mp4', lang: 'LAT' });
+    res.writeHead(404).end();
+  });
+  const streams = await resolveMovieMasterStreams({ type: 'movie', tmdbId: '123' }, {
+    movieMasterDemoUrl: demo.origin,
+    movieMasterApiUrl: api.origin,
+    movieMasterMinIntervalMs: 0,
+    providerTimeoutMs: 3000,
+  });
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].format, 'mp4');
+  assert.deepEqual(demo.requests.map(({ url }) => url.pathname), ['/e/movie/123']);
+  assert.deepEqual(api.requests.map(({ url }) => url.pathname), ['/e/movie/123', '/servers', '/video']);
 });
 
 test('MovieMaster returns the exact requested series episode in its API parameters', async (t) => {

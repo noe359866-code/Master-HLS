@@ -48,7 +48,10 @@ export function buildMovieMasterPlayerUrl(media, baseUrl = DEFAULT_API_URL) {
 }
 
 export function extractMovieMasterUi(html) {
-  const match = String(html || '').match(/(?:window\s*\.\s*)?PM_UI\s*=\s*(["'])([a-z0-9_-]{1,256})\1/i);
+  // Accept both the `window.PM_UI = "..."` assignment and the JSON-style
+  // `"PM_UI": "..."` config form; the token still has to be a bare
+  // [a-z0-9_-] value closed by the same quote, never a URL or path.
+  const match = String(html || '').match(/(?:window\s*\.\s*)?["']?PM_UI["']?\s*[:=]\s*(["'])([a-z0-9_-]{1,256})\1/i);
   return match?.[2] || '';
 }
 
@@ -249,9 +252,10 @@ export async function resolveMovieMasterStreams(media, config = {}, { observe } 
       stage: 'player', format: 'html', requestedUrl, response,
       matched: Boolean(nextUi), entries: nextUi ? 1 : 0,
     });
-    if (response.status === 401 || response.status === 403 || response.status === 429 || response.status >= 500) {
-      return [];
-    }
+    // A denial or outage on one player origin (the demo host commonly 403s
+    // datacenter IPs) must not abandon the provider: the alternate base is a
+    // different origin and may still serve the player. Only after every base
+    // has failed do we give up, so this stays at most two player requests.
     if (nextUi) {
       ui = nextUi;
       playerUrl = response.url || requestedUrl;

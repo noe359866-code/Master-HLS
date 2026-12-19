@@ -84,3 +84,74 @@ test('a straggling source cannot discard streams that answered inside the deadli
   const again = await resolveAllStreams(parseStremioId('movie', 'tmdb:550'), config);
   assert.equal(again.diagnostics.cacheHit, false);
 });
+
+test('a source with candidates answers promptly instead of waiting for a slow source', async (t) => {
+  clearStreamCache();
+  clearVerifyCache();
+  resetProviderMetrics();
+
+  const metadataServer = await listen((_req, res) => res.writeHead(404).end());
+  t.after(() => { metadataServer.closeAllConnections(); metadataServer.close(); });
+
+  const fast = PROVIDER_RESOLVERS.find(([name]) => name === 'MovieMaster');
+  const slow = PROVIDER_RESOLVERS.find(([name]) => name === 'PelisJuanita');
+  const originalFast = fast[2];
+  const originalSlow = slow[2];
+  fast[2] = async () => [{
+    url: 'https://cdn.example.com/quick.mp4',
+    format: 'mp4',
+    provider: 'MovieMaster',
+    language: 'LAT',
+    audioLanguages: ['LAT'],
+    quality: '1080p',
+  }];
+  // A cooperative slow source: it would deliver after 4 s, well inside the
+  // stage deadline, but must not hold the finished answer hostage once the
+  // fast source already produced a candidate (plus the grace window).
+  slow[2] = async () => {
+    const { getRequestContext } = await import('../src/utils/context.js');
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, 4000);
+      getRequestContext()?.signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(new Error('Aborted'));
+      }, { once: true });
+    });
+    return [{
+      url: 'https://cdn.example.com/slow.mp4',
+      format: 'mp4',
+      provider: 'PelisJuanita',
+      language: 'CAST',
+      quality: '1080p',
+    }];
+  };
+  t.after(() => {
+    fast[2] = originalFast;
+    slow[2] = originalSlow;
+    clearStreamCache();
+  });
+
+  const metadata = `http://127.0.0.1:${metadataServer.address().port}`;
+  const config = {
+    ...getBaseConfig({ NUVIO_BASE_URL: metadata, CINEMETA_BASE_URL: metadata }),
+    tmdbApiKey: '',
+    verifyStreams: false,
+    logRequests: false,
+    providerTimeoutMs: 8000,
+  };
+  for (const key of Object.keys(config)) {
+    if (key.startsWith('enable') && !['enableMovieMaster', 'enablePelisJuanita'].includes(key)) config[key] = false;
+  }
+  config.enableMovieMaster = true;
+  config.enablePelisJuanita = true;
+  config.enableLaMovie = false;
+
+  const started = Date.now();
+  const result = await resolveAllStreams(parseStremioId('movie', 'tmdb:550'), config);
+  const elapsed = Date.now() - started;
+
+  assert.equal(result.streams.length, 1, 'only the fast source candidate is delivered');
+  assert.match(result.streams[0].url, /quick\.mp4/);
+  assert.equal(result.diagnostics.providers.PelisJuanita.timedOut, true, 'the cut-off source is excluded and reported');
+  assert.ok(elapsed < 3500, `must not wait for the slow source (took ${elapsed} ms)`);
+});
