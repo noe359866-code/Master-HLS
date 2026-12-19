@@ -513,12 +513,12 @@ test('VerHdLink caps the total number of mirrors while retaining language labels
 
 test('legacy direct-source flags do not add providers to the addon registry', () => {
   const config = getBaseConfig({ ENABLE_VIXSRC: '1', ENABLE_VERHDLINK: 'yes', ENABLE_TUNG_TUBE: '1' });
-  assert.deepEqual(enabledProviderNames(config), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
+  assert.deepEqual(enabledProviderNames(config), ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']);
   for (const key of ['enableVixSrc', 'enableVerHdLink', 'enableTungTube']) {
     assert.equal(Object.hasOwn(config, key), false, key);
   }
-  assert.match(buildManifest(config).description, /3 fuentes de vídeo/);
+  assert.match(buildManifest(config).description, /4 fuentes de vídeo/);
   const legacyFlags = { ...config, enableVixSrc: true, enableVerHdLink: true, enableTungTube: true };
-  assert.deepEqual(enabledProviderNames(legacyFlags), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
-  assert.match(buildManifest(legacyFlags).description, /3 fuentes de vídeo/);
+  assert.deepEqual(enabledProviderNames(legacyFlags), ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']);
+  assert.match(buildManifest(legacyFlags).description, /4 fuentes de vídeo/);
 });

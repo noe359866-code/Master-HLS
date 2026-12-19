@@ -429,6 +429,6 @@ test('TungTube applies the subtitle role to tracks discovered after play', async
 test('TungTube is not exposed or registered as an addon provider', () => {
   const config = getBaseConfig({ ENABLE_TUNG_TUBE: '1' });
   assert.equal(Object.hasOwn(config, 'enableTungTube'), false);
-  assert.deepEqual(enabledProviderNames(config), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
+  assert.deepEqual(enabledProviderNames(config), ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']);
   assert.equal(enabledProviderNames({ ...config, enableTungTube: true }).includes('TungTube'), false);
 });

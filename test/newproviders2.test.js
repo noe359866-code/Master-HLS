@@ -466,8 +466,8 @@ test('resolveDramaFunStreams matches the series, picks the chapter and resolves 
 
 /* ------------------------------ orchestration ----------------------------- */
 
-test('only MovieMaster, LaMovie and PelisJuanita are registered with the orchestrator', () => {
-  assert.deepEqual(PROVIDER_RESOLVERS.map(([name]) => name), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
+test('only MovieMaster, LaMovie, PelisJuanita and CinemaOS are registered with the orchestrator', () => {
+  assert.deepEqual(PROVIDER_RESOLVERS.map(([name]) => name), ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']);
   assert.deepEqual(enabledProviderNames(getBaseConfig({
     ENABLE_MOVIEMASTER: '1', ENABLE_LAMOVIE: '1', ENABLE_PELISJUANITA: '1',
     ENABLE_MOVY: '1', ENABLE_7MOVIES: '1', ENABLE_FLYSTREAM: '1',
@@ -477,8 +477,8 @@ test('only MovieMaster, LaMovie and PelisJuanita are registered with the orchest
     ENABLE_VIDRIFT: '1', ENABLE_GANOVIDEO: '1', ENABLE_DRAMAFUN: '1', ENABLE_ANIMEAV1: '1',
     ENABLE_VIXSRC: '1', ENABLE_RGSHOWS: '1', ENABLE_VIDZEE: '1', ENABLE_MP4HYDRA: '1',
     ENABLE_CINEHDPLUS: '1', ENABLE_VERHDLINK: '1', ENABLE_TUNG_TUBE: '1',
-  })), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
+  })), ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']);
   assert.deepEqual(PROVIDER_RESOLVERS.map(([, flag]) => flag), [
-    'enableMovieMaster', 'enableLaMovie', 'enablePelisJuanita',
+    'enableMovieMaster', 'enableLaMovie', 'enablePelisJuanita', 'enableCinemaOS',
   ]);
 });

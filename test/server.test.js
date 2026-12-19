@@ -148,7 +148,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   const { version } = await (await fetch(`${base}/manifest.json`)).json();
   assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.equal(health.version, version);
-  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true });
+  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true });
   assert.ok(health.limits);
   assert.equal(health.limits.maxStreams, 15);
   assert.equal(health.limits.maxStreamsPerProvider, 5);
@@ -169,17 +169,17 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('only MovieMaster, LaMovie and PelisJuanita are enabled by default', async (t) => {
+test('only MovieMaster, LaMovie, PelisJuanita and CinemaOS are enabled by default', async (t) => {
   const defaults = getBaseConfig({});
   assert.equal(defaults.enableMovieMaster, true);
   assert.equal(defaults.enableLaMovie, true);
   assert.equal(defaults.enablePelisJuanita, true);
   const disabled = getBaseConfig({
-    ENABLE_MOVIEMASTER: '0', ENABLE_LAMOVIE: '0', ENABLE_PELISJUANITA: '0',
+    ENABLE_MOVIEMASTER: '0', ENABLE_LAMOVIE: '0', ENABLE_PELISJUANITA: '0', ENABLE_CINEMAOS: '0',
     ENABLE_MOVY: '1', ENABLE_7MOVIES: '1', ENABLE_TUNG_TUBE: '1',
   });
-  for (const name of ['MovieMaster', 'LaMovie', 'PelisJuanita']) {
-    const flag = { MovieMaster: 'enableMovieMaster', LaMovie: 'enableLaMovie', PelisJuanita: 'enablePelisJuanita' }[name];
+  for (const name of ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']) {
+    const flag = { MovieMaster: 'enableMovieMaster', LaMovie: 'enableLaMovie', PelisJuanita: 'enablePelisJuanita', CinemaOS: 'enableCinemaOS' }[name];
     assert.equal(disabled[flag], false);
   }
   for (const flag of ['enableMovy', 'enableSevenMovies', 'enableTungTube', 'enableCineCalidad', 'enableVideoApp']) {
@@ -200,14 +200,14 @@ test('only MovieMaster, LaMovie and PelisJuanita are enabled by default', async 
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
-  assert.match(manifest.description, /3 fuentes de vídeo/);
+  assert.match(manifest.description, /4 fuentes de vídeo/);
   for (const name of ['MovieMaster', 'LaMovie', 'PelisJuanita', 'Movy', '7Movies', 'TungTube']) {
     assert.ok(!manifest.description.includes(name), `manifest does not advertise source names: ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.streamOnly, true);
   assert.deepEqual(health.internalMetadataSources, ['nuvio', 'cinemeta']);
-  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true });
+  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true });
   assert.equal(Object.hasOwn(health, 'optInProviders'), false);
   assert.deepEqual(health.clientApps.map((app) => app.id), ['stremio', 'nuvio', 'wuplay', 'otras']);
   assert.equal(health.clientApps[0].timeoutMs, 30_000);

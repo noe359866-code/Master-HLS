@@ -43,6 +43,14 @@ export const MEDIA_HOST_RULES = [
     id: 'pelisjuanita',
     hosts: [{ host: 'pelisjuanita.org', roles: ['catalog', 'player', 'api'], subdomains: true }],
   },
+  /* --------------------- CinemaOS (MegaPlay, GPLv3 adaptation) ----------- */
+  {
+    id: 'cinemaos',
+    hosts: [
+      { host: 'arm.haglund.dev', roles: ['api'], subdomains: false },
+      { host: 'megaplay.buzz', roles: ['catalog', 'player', 'api', 'video'], subdomains: true },
+    ],
+  },
   /* --------------------- Shared direct embed extractors ------------------ */
   {
     id: 'shared-direct-embed',

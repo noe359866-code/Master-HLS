@@ -72,11 +72,11 @@ test('LaMovie is registered and ignores related titles when extracting its playe
   assert.deepEqual(requests, ['/wp-api/v1/search', '/', '/pelicula/horizonte/', '/player/lm']);
 });
 
-test('only MovieMaster, LaMovie and PelisJuanita are configurable addon providers', async (t) => {
+test('only MovieMaster, LaMovie, PelisJuanita and CinemaOS are configurable addon providers', async (t) => {
   const defaults = getBaseConfig({});
-  assert.deepEqual(enabledProviderNames(defaults), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
+  assert.deepEqual(enabledProviderNames(defaults), ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']);
   assert.deepEqual(enabledProviderNames(getBaseConfig({
-    ENABLE_MOVIEMASTER: '0', ENABLE_LAMOVIE: '0', ENABLE_PELISJUANITA: '0',
+    ENABLE_MOVIEMASTER: '0', ENABLE_LAMOVIE: '0', ENABLE_PELISJUANITA: '0', ENABLE_CINEMAOS: '0',
     ENABLE_CINECALIDAD: '1', ENABLE_MOVY: '1', ENABLE_TUNG_TUBE: '1',
   })), []);
   assert.equal(Object.hasOwn(defaults, 'enableCineCalidad'), false);

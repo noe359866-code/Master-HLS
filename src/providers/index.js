@@ -18,6 +18,7 @@ import {
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
 import { resolveLaMovieStreams } from './lamovie.js';
 import { resolveMovieMasterStreams } from './moviemaster.js';
+import { resolveCinemaOSStreams } from './cinemaos.js';
 import { SIGNED_URL_SAFETY_MARGIN_MS, isSignedUrlExpired, signedUrlCacheTtlMs, signedUrlExpiryMs } from '../utils/signed-url.js';
 import { filterCandidatesByAudioLanguage, matchesAudioLanguage, normalizeAudioFilter } from '../utils/languages.js';
 
@@ -234,6 +235,7 @@ export const PROVIDER_RESOLVERS = [
   ['MovieMaster', 'enableMovieMaster', resolveMovieMasterStreams],
   ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
+  ['CinemaOS', 'enableCinemaOS', resolveCinemaOSStreams],
 ];
 
 export function enabledProviderNames(config = {}) {

@@ -25,21 +25,21 @@ test('Movy accepts direct media and ignores initialization or subtitle files', (
   assert.equal(candidateFromMovyUrl('https://moon.goldenkite.top/embed.html'), null);
 });
 
-test('only MovieMaster, LaMovie and PelisJuanita are active by default', () => {
+test('only MovieMaster, LaMovie, PelisJuanita and CinemaOS are active by default', () => {
   const config = getBaseConfig({});
   assert.equal(config.enableMovieMaster, true);
   assert.equal(config.enableLaMovie, true);
   assert.equal(config.enablePelisJuanita, true);
-  assert.deepEqual(enabledProviderNames(config), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
+  assert.deepEqual(enabledProviderNames(config), ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']);
   assert.deepEqual(enabledProviderNames(getBaseConfig({
-    ENABLE_MOVIEMASTER: '0', ENABLE_LAMOVIE: '0', ENABLE_PELISJUANITA: '0',
+    ENABLE_MOVIEMASTER: '0', ENABLE_LAMOVIE: '0', ENABLE_PELISJUANITA: '0', ENABLE_CINEMAOS: '0',
     ENABLE_MOVY: '1', ENABLE_7MOVIES: '1', ENABLE_TUNG_TUBE: '1',
   })), []);
   for (const key of ['enableMovy', 'enableSevenMovies', 'enableTungTube', 'enableCineCalidad']) {
     assert.equal(Object.hasOwn(config, key), false, `${key} must not be exposed in config`);
   }
   const manifest = buildManifest(config);
-  assert.match(manifest.description, /3 fuentes de vídeo/);
-  const off = buildManifest({ ...config, enableMovieMaster: false, enableLaMovie: false, enablePelisJuanita: false });
+  assert.match(manifest.description, /4 fuentes de vídeo/);
+  const off = buildManifest({ ...config, enableMovieMaster: false, enableLaMovie: false, enablePelisJuanita: false, enableCinemaOS: false });
   assert.match(off.description, /0 fuentes de vídeo/);
 });

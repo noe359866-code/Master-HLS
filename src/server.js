@@ -349,6 +349,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         movieMaster: baseConfig.enableMovieMaster,
         laMovie: baseConfig.enableLaMovie,
         pelisJuanita: baseConfig.enablePelisJuanita,
+        cinemaOS: baseConfig.enableCinemaOS,
       },
       limits: {
         maxStreams: baseConfig.maxStreams,

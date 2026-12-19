@@ -256,5 +256,5 @@ test('/health reports the media formats and the official allowlist', async (t) =
   }
   const vimeos = health.mediaAllowlist.find((rule) => rule.id === 'vimeos');
   assert.ok(vimeos.hosts.some((host) => host.host === 'vimeos.net' && host.roles.includes('video')));
-  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true });
+  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true });
 });

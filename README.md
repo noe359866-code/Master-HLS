@@ -1,6 +1,6 @@
 # Fanpelis — Addon de Stremio
 
-Addon de Stremio **solo para resolver streams** de películas y series: el manifiesto anuncia exclusivamente `stream` (HLS, MP4, MKV y DASH), sin `catalog` ni `meta`, y esas rutas públicas devuelven 404. [Nuvio](https://catalog.nuvio.tv/manifest.json) y [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) se consultan **solo internamente** para asociar IDs IMDb/TMDB a títulos, alias y episodios: no hace falta una clave TMDB personal. MovieMaster, LaMovie y PelisJuanita son las únicas fuentes registradas y activas por defecto; la reproducción depende de esos upstreams y de tu red, por lo que una muestra no garantiza disponibilidad general.
+Addon de Stremio **solo para resolver streams** de películas y series: el manifiesto anuncia exclusivamente `stream` (HLS, MP4, MKV y DASH), sin `catalog` ni `meta`, y esas rutas públicas devuelven 404. [Nuvio](https://catalog.nuvio.tv/manifest.json) y [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) se consultan **solo internamente** para asociar IDs IMDb/TMDB a títulos, alias y episodios: no hace falta una clave TMDB personal. MovieMaster, LaMovie, PelisJuanita y CinemaOS (MegaPlay) son las únicas fuentes registradas y activas por defecto; la reproducción depende de esos upstreams y de tu red, por lo que una muestra no garantiza disponibilidad general.
 
 ## Marca
 
@@ -11,13 +11,14 @@ Addon de Stremio **solo para resolver streams** de películas y series: el manif
 
 ## Fuentes de vídeo
 
-MovieMaster, LaMovie y PelisJuanita son las **únicas fuentes registradas y habilitadas por defecto**. Las tres pueden apagarse con sus flags `ENABLE_*`; ningún flag antiguo ni una preferencia personal puede registrar o reactivar los adaptadores históricos que aún permanecen en el repositorio.
+MovieMaster, LaMovie, PelisJuanita y CinemaOS (MegaPlay) son las **únicas fuentes registradas y habilitadas por defecto**. Las cuatro pueden apagarse con sus flags `ENABLE_*`; ningún flag antiguo ni una preferencia personal puede registrar o reactivar los adaptadores históricos que aún permanecen en el repositorio.
 
 | Fuente | Resolución | Variables específicas | Límites upstream |
 | --- | --- | --- | --- |
 | **MovieMaster** | API por ID, con consulta secuencial de servidores de player | `MOVIEMASTER_DEMO_URL`, `MOVIEMASTER_API_URL`, `MOVIEMASTER_MAX_SERVER_LOOKUPS`, `MOVIEMASTER_MIN_INTERVAL_MS` | 4 servidores por defecto (máximo 8); mínimo 1 s entre consultas |
 | **LaMovie** | API primero; fallback HTML limitado para búsqueda y selección exacta de episodio | `LAMOVIE_BASE_URL`, `LAMOVIE_API_URL`, `LAMOVIE_MIN_INTERVAL_MS` | Consultas/páginas/embeds acotados; mínimo 1 s entre peticiones |
 | **PelisJuanita** | API de catálogo paginada y player asociado a la ficha/episodio exacto | `PELISJUANITA_BASE_URL`, `PELISJUANITA_MIN_INTERVAL_MS` | Hasta dos páginas de episodio; máximo 3 embeds; mínimo 1 s entre peticiones |
+| **CinemaOS (MegaPlay)** | Adaptación GPLv3 del scraper MegaPlay de CinemaOS: ID anime → ARM → `megaplay.buzz`; descifrado AES local | `CINEMAOS_ARM_BASE_URL`, `CINEMAOS_MEGAPLAY_BASE_URL`, `ENABLE_CINEMAOS` | Solo anime (MAL/AniList/Kitsu o TMDB mapeado por ARM); SUB y DUB como HLS directo; sin descifrado remoto. Puede no devolver streams. |
 
 Los intervalos configurables se limitan a **1–5 segundos** y comparten una compuerta FIFO por origen. Los timeouts, topes de resultados, protección SSRF, validación de cada redirect y verificación de HLS/MP4/MKV se aplican además a las tres fuentes. Sus resolvers usan HTTP; la reproducción final depende del CDN, del cliente y de la red y no se garantiza por título.
 
@@ -33,7 +34,7 @@ Solo se etiqueta un audio cuando hay evidencia en campos de audio o en el nombre
 
 La atribución de TungTube se conserva en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) porque su adaptador histórico permanece en el repositorio, pero no está registrado ni se activa mediante configuración.
 
-Las etiquetas de idioma proceden de los metadatos que aporten el servidor o el player; cuando no hay evidencia suficiente se usa **No identificado**. Ninguna de las tres fuentes garantiza audio original, doblaje concreto ni una pista de idioma para cada título. Los resolvers activos usan HTTP; Chromium no es requisito para MovieMaster, LaMovie ni PelisJuanita.
+Las etiquetas de idioma proceden de los metadatos que aporten el servidor o el player; cuando no hay evidencia suficiente se usa **No identificado**. Ninguna de las cuatro fuentes garantiza audio original, doblaje concreto ni una pista de idioma para cada título. CinemaOS asigna JPN a SUB y ENG a DUB. Los resolvers activos usan HTTP; Chromium no es requisito para MovieMaster, LaMovie, PelisJuanita ni CinemaOS.
 
 Los informes anteriores de proveedores se conservan como historial, pero describen configuraciones ya retiradas. Esta migración no realizó consultas en vivo. Los adaptadores históricos y sus variables antiguas no forman parte del registro ni pueden reactivarse desde `.env` o URLs personales.
 
@@ -149,7 +150,7 @@ El archivo se conserva fuera de la raíz para que Dokku use el buildpack. No lo 
 
 ## Alternativa: despliegue en Render.com
 
-> **Estado actual:** MovieMaster, LaMovie y PelisJuanita son las únicas fuentes registradas y activas por defecto; las tres se pueden desactivar por separado. No se ha validado su disponibilidad en vivo desde Render. La respuesta se limita a 15 streams en total y 5 por fuente.
+> **Estado actual:** MovieMaster, LaMovie, PelisJuanita y CinemaOS (MegaPlay) son las únicas fuentes registradas y activas por defecto; las cuatro se pueden desactivar por separado. No se ha validado su disponibilidad en vivo desde Render. La respuesta se limita a 15 streams en total y 5 por fuente.
 
 ### Opción A: Blueprint (`render.yaml`)
 1. Sube este repositorio a GitHub.
@@ -195,9 +196,13 @@ Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `backgr
 
 El addon **no publica** recursos `catalog` ni `meta`, independientemente de `TMDB_API_KEY`, `ENABLE_CATALOGS` heredado o de una URL personal anterior. Para explorar contenido, utiliza un catálogo de Stremio instalado por separado. Al pedir un stream con ID IMDb o TMDB, el servidor consulta internamente los metadatos públicos de [Nuvio](https://catalog.nuvio.tv/manifest.json) y [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) para asociar «Interestelar»/«Interstellar», equivalencias de IDs y el nombre del episodio solicitado. El idioma/región se envía a Nuvio mediante un segmento JSON codificado en la ruta (`es-MX`/`US` por defecto); Cinemeta puede responder en inglés. La traducción no está garantizada para todos los títulos.
 
-MovieMaster, LaMovie y PelisJuanita usan esos alias/IDs para buscar enlaces independientes. **Nuvio y Cinemeta no suministran vídeo**: recibir una ficha o un HTTP 200 no demuestra que exista un HLS/MP4/MKV reproducible. Una clave `TMDB_API_KEY` de despliegues anteriores, si existe, se usa solo para completar títulos y equivalencias internas. No hace falta añadirla, y nunca crea filas, fichas o nuevas rutas públicas.
+MovieMaster, LaMovie, PelisJuanita y CinemaOS usan esos alias/IDs para buscar enlaces independientes. **Nuvio y Cinemeta no suministran vídeo**: recibir una ficha o un HTTP 200 no demuestra que exista un HLS/MP4/MKV reproducible. Una clave `TMDB_API_KEY` de despliegues anteriores, si existe, se usa solo para completar títulos y equivalencias internas. No hace falta añadirla, y nunca crea filas, fichas o nuevas rutas públicas.
 
 > Los resultados de proveedores publicados en informes/Actions anteriores corresponden a registros retirados y no validan las fuentes actuales. Esta migración se probó con fixtures locales; no se hizo un sondeo live ni se verificó un despliegue en Beamup o Render.
+
+## Licencia
+
+Este proyecto se distribuye bajo la **GNU General Public License v3.0** (ver [LICENSE](LICENSE)). El código adaptado del scraper MegaPlay de CinemaOS TV App (GPL-3.0) obliga a distribuir el resultado bajo GPLv3. Las atribuciones y avisos de terceros están en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Configuración por usuario (`/configure`)
 
@@ -237,7 +242,7 @@ El configurador genera `https://tu-dominio/{config}/manifest.json` sin credencia
 | `HTTP_GLOBAL_CONCURRENCY` | `32` | Peticiones HTTP simultáneas globales |
 | `HTTP_HOST_CONCURRENCY` | `6` | Peticiones HTTP simultáneas por host |
 | `LOG_REQUESTS` | `1` | Log de una línea por cada resolución |
-| `ENABLE_MOVIEMASTER` / `ENABLE_LAMOVIE` / `ENABLE_PELISJUANITA` | `1` | Activa/desactiva las tres fuentes registradas; flags históricos se ignoran |
+| `ENABLE_MOVIEMASTER` / `ENABLE_LAMOVIE` / `ENABLE_PELISJUANITA` / `ENABLE_CINEMAOS` | `1` | Activa/desactiva las cuatro fuentes registradas; flags históricos se ignoran |
 | `MOVIEMASTER_DEMO_URL` / `MOVIEMASTER_API_URL` | Orígenes oficiales | Orígenes del player/API MovieMaster |
 | `MOVIEMASTER_MAX_SERVER_LOOKUPS` | `4` (máximo `8`) | Tope de servidores de MovieMaster consultados por título |
 | `MOVIEMASTER_MIN_INTERVAL_MS` | `1000` | Cadencia upstream MovieMaster (se limita a 1000–5000 ms) |
@@ -245,6 +250,8 @@ El configurador genera `https://tu-dominio/{config}/manifest.json` sin credencia
 | `LAMOVIE_MIN_INTERVAL_MS` | `1000` | Cadencia upstream LaMovie (se limita a 1000–5000 ms) |
 | `PELISJUANITA_BASE_URL` | `https://pelisjuanita.org` | Origen API/player PelisJuanita |
 | `PELISJUANITA_MIN_INTERVAL_MS` | `1000` | Cadencia upstream PelisJuanita (se limita a 1000–5000 ms) |
+| `CINEMAOS_ARM_BASE_URL` | `https://arm.haglund.dev/api/v2` | API de mapeo de IDs usada por CinemaOS/MegaPlay |
+| `CINEMAOS_MEGAPLAY_BASE_URL` | `https://megaplay.buzz` | Origen MegaPlay para páginas y `getSources` |
 | `STRICT_MEDIA_HOST_ALLOWLIST` | `0` | Exige rol `video` para cada URL de reproducción y redirect |
 | `MEDIA_HOST_ALLOWLIST` | — | Añade hosts de CDN con formato `host:roles`, sin eliminar reglas oficiales |
 
