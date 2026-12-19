@@ -19,6 +19,9 @@ import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
 import { resolveLaMovieStreams } from './lamovie.js';
 import { resolveMovieMasterStreams } from './moviemaster.js';
 import { resolveCinemaOSStreams } from './cinemaos.js';
+import { resolvePelis182Streams } from './pelis182.js';
+import { resolveSpinFlixStreams } from './spinflix.js';
+import { resolveAnimeFLVStreams } from './animeflv.js';
 import { SIGNED_URL_SAFETY_MARGIN_MS, isSignedUrlExpired, signedUrlCacheTtlMs, signedUrlExpiryMs } from '../utils/signed-url.js';
 import { filterCandidatesByAudioLanguage, matchesAudioLanguage, normalizeAudioFilter } from '../utils/languages.js';
 
@@ -236,6 +239,9 @@ export const PROVIDER_RESOLVERS = [
   ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
   ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
   ['CinemaOS', 'enableCinemaOS', resolveCinemaOSStreams],
+  ['Pelis182', 'enablePelis182', resolvePelis182Streams],
+  ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams],
+  ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams],
 ];
 
 export function enabledProviderNames(config = {}) {
@@ -604,7 +610,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
         // With verification switched off there is no safe recheck on a cache
         // hit. Limit unverified signed links to a brief window as well.
         const hasEphemeralPlayback = finalCandidates.some(
-          (candidate) => candidate.provider === 'FlyStream' || vimeosPlaybackCredential(candidate),
+          (candidate) => vimeosPlaybackCredential(candidate),
         );
         const ttl = hasEphemeralPlayback
           ? Math.min(maxTtl, 30_000)

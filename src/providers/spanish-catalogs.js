@@ -1,10 +1,9 @@
 import * as cheerio from 'cheerio';
-import { getRequestContext, remainingBudgetMs } from '../utils/context.js';
+import { getRequestContext } from '../utils/context.js';
 import { buildTitleQueries, resolvePageStreams, scoreTitle } from '../utils/embeds.js';
 import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
 import { upstreamRequestGate } from '../utils/rate-limit.js';
 import { providerAllowUrl } from './media-candidate.js';
-import { resolveWpApiStreams } from './cuevana3.js';
 
 // These adapters use public, server-rendered catalog and player pages. No
 // private API endpoints or provider-specific player protocols are assumed.
@@ -154,35 +153,6 @@ function catalogResolver(provider, baseKey, defaultBase, {
       timeoutMs: Math.min(budget, 6000), maxEmbeds: Math.max(1, Math.min(8, maxEmbeds)), scanSameOrigin: false,
     });
   };
-}
-
-export const resolveCineCalidadHtmlStreams = catalogResolver('CineCalidad', 'cinecalidadBaseUrl', 'https://www.cinecalidad.am', {
-  detailPath: /^\/(ver-pelicula|ver-serie|peliculas?|movies?|series?)\/([^/]+)\/?$/i,
-  matchSlug: true,
-});
-
-export async function resolveCineCalidadStreams(media, config = {}, { observe } = {}) {
-  const configuredBase = String(config.cinecalidadBaseUrl || 'https://www.cinecalidad.am').replace(/\/+$/, '');
-  const isOfficialCineCalidadHost = /^https?:\/\/(?:www\.)?cinecalidad\.(?:am|org|gg|lat|so|ms)$/i.test(configuredBase);
-  const apiUrl = String(config.cinecalidadApiUrl || '').trim();
-
-  if (apiUrl || isOfficialCineCalidadHost) {
-    const wpBase = /^https?:\/\/(?:www\.)?cinecalidad\.org$/i.test(configuredBase)
-      ? configuredBase
-      : 'https://cinecalidad.org';
-    const hasHtmlFallback = !/^https?:\/\/(?:www\.)?cinecalidad\.org$/i.test(configuredBase);
-    const streams = await resolveWpApiStreams(media, {
-      baseUrl: wpBase,
-      apiUrl: apiUrl || `${wpBase}/wp-api/v1`,
-      provider: 'CineCalidad',
-      timeoutMs: hasHtmlFallback ? Math.min(config.providerTimeoutMs || 15_000, 7500) : config.providerTimeoutMs,
-      observe,
-    });
-    if (streams.length || remainingBudgetMs() < 1500) return streams;
-    if (!hasHtmlFallback) return [];
-  }
-
-  return resolveCineCalidadHtmlStreams(media, config, { observe });
 }
 
 export const resolveLaMovieHtmlStreams = catalogResolver('LaMovie', 'lamovieBaseUrl', 'https://lamovie.org', {

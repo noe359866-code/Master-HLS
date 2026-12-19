@@ -43,6 +43,21 @@ export const MEDIA_HOST_RULES = [
     id: 'pelisjuanita',
     hosts: [{ host: 'pelisjuanita.org', roles: ['catalog', 'player', 'api'], subdomains: true }],
   },
+  {
+    id: 'pelis182',
+    hosts: [{ host: 'pelis182.net', roles: ['catalog', 'player', 'api'], subdomains: true }],
+  },
+  {
+    id: 'spinflix',
+    hosts: [
+      { host: 'lamoviebot.tvymas.workers.dev', roles: ['api'], subdomains: false },
+      { host: 'spinoff.link', roles: ['player'], subdomains: false },
+    ],
+  },
+  {
+    id: 'animeflv',
+    hosts: [{ host: 'animeflv.net', roles: ['catalog', 'player', 'api'], subdomains: true }],
+  },
   /* --------------------- CinemaOS (MegaPlay, GPLv3 adaptation) ----------- */
   {
     id: 'cinemaos',

@@ -15,7 +15,7 @@ import { isAudioFilter, normalizeAudioFilter } from './utils/languages.js';
  * declares its catalog/player/API origins and the ones that also serve media.
  */
 export function getMediaAllowlist(providerIds = []) {
-  const wanted = providerIds.length ? new Set(providerIds) : new Set(['moviemaster', 'lamovie', 'pelisjuanita']);
+  const wanted = providerIds.length ? new Set(providerIds) : new Set(['moviemaster', 'lamovie', 'pelisjuanita', 'cinemaos', 'pelis182', 'spinflix', 'animeflv']);
   return [...MEDIA_HOST_RULES, ...SHARED_VIDEO_HOST_RULES]
     .filter((rule) => wanted.has(rule.id) || rule.id === 'shared-direct-embed' || rule.id === 'videoapp' || rule.id === 'vimeos' || rule.id === 'vidcloud')
     .map((rule) => ({

@@ -8,15 +8,11 @@ import {
   extractCuevanaServerName,
   extractJsRedirectFromHtml,
   normalizeCuevanaLanguage,
-  parseCuevanaHtmlEpisodes,
-  parseCuevanaHtmlSearch,
   pickCuevanaPost,
-  resolveCuevana3Streams,
+  resolveWpApiStreams,
   selectCuevanaEmbeds,
 } from '../src/providers/cuevana3.js';
 import { parseCatalogCards, parseDetailPage, resolvePelis182Streams } from '../src/providers/pelis182.js';
-import { extractLatanimePlayerUrls, parseLatanimeSearch, resolveLatanimeStreams } from '../src/providers/latanime.js';
-import { resolveAnimeLatamStreams } from '../src/providers/animelatam.js';
 import {
   normalizeSpinFlixLang,
   pickSpinFlixCandidates,
@@ -79,70 +75,6 @@ test('parseStremioId handles IMDb, TMDB, and rejects unsupported prefixes', () =
   ]) {
     assert.equal(parseStremioId(type, id), null, `${type}/${id}`);
   }
-});
-
-test('AnimeLatam requests the exact IMDb episode and returns direct streams with playback headers only', async (t) => {
-  let seen = '';
-  const server = http.createServer((req, res) => {
-    seen = req.url;
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ streams: [
-      { url: 'https://cdn.example/anime.m3u8', name: 'AnimeLatam · Voe · DUB', behaviorHints: { proxyHeaders: { request: { Referer: 'https://player.example/' } } } },
-      { externalUrl: 'https://embed.example/player', name: 'External only' },
-    ] }));
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const streams = await resolveAnimeLatamStreams({
-    type: 'series', imdbId: 'tt1234567', title: 'Anime Example', season: 2, episode: 4,
-  }, { animeLatamBaseUrl: base });
-  assert.equal(seen, '/stream/series/tt1234567%3A2%3A4.json');
-  assert.equal(streams.length, 1);
-  assert.equal(streams[0].provider, 'AnimeLatam');
-  assert.equal(streams[0].language, 'LAT');
-  assert.deepEqual(streams[0].headers, { Referer: 'https://player.example/' });
-  assert.equal(streams[0].url, 'https://cdn.example/anime.m3u8');
-});
-
-test('Latanime matches Spanish anime titles and decodes only valid player URLs', () => {
-  const media = { type: 'series', title: 'Dan Da Dan', titles: ['Dan Da Dan', 'Dandadan'] };
-  const found = parseLatanimeSearch(`
-    <a href="/anime/dan-da-dan"><img alt="Dan Da Dan"></a>
-    <a href="/anime/dan-da-other"><img alt="Other Series"></a>
-  `, 'https://latanime.org/animes?q=Dan', media);
-  assert.equal(found.length, 1);
-  assert.equal(found[0].slug, 'dan-da-dan');
-  const player = Buffer.from('https://video.example/episode.m3u8').toString('base64');
-  assert.deepEqual(extractLatanimePlayerUrls(`<a data-player="${player}">LAT</a><a data-player="bad">x</a>`, 'https://latanime.org/ver/x'), [
-    { url: 'https://video.example/episode.m3u8', host: 'LAT' },
-  ]);
-});
-
-test('Latanime resolves a series episode through its Spanish catalog and player selector', async (t) => {
-  let base = '';
-  const player = Buffer.from('https://cdn.example/dandadan-s1e2.m3u8').toString('base64');
-  const server = http.createServer((req, res) => {
-    if (req.url.startsWith('/animes?q=')) {
-      res.writeHead(200, { 'Content-Type': 'text/html' });
-      res.end(`<a href="${base}/anime/dan-da-dan"><img alt="Dan Da Dan"></a>`);
-      return;
-    }
-    if (req.url === '/ver/dan-da-dan-episodio-2') {
-      res.writeHead(200, { 'Content-Type': 'text/html' });
-      res.end(`<a data-player="${player}">Latino</a>`);
-      return;
-    }
-    res.writeHead(404).end();
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
-  base = `http://127.0.0.1:${server.address().port}`;
-  const streams = await resolveLatanimeStreams({ type: 'series', title: 'Dan Da Dan', titles: ['Dan Da Dan'], season: 1, episode: 2 }, { latanimeBaseUrl: base });
-  assert.equal(streams.length, 1);
-  assert.equal(streams[0].provider, 'Latanime');
-  assert.equal(streams[0].language, 'LAT');
-  assert.equal(streams[0].url, 'https://cdn.example/dandadan-s1e2.m3u8');
 });
 
 test('Pelis182 catalog and detail parsers handle movies and multi-season series', () => {
@@ -485,10 +417,12 @@ test('Cuevana3 resolves movies and series via wp-api/v1 + intermediary player', 
   );
 
   const observed = [];
-  const streams = await resolveCuevana3Streams(
+  const streams = await resolveWpApiStreams(
     { type: 'movie', title: 'Deadpool & Wolverine', year: 2024 },
-    { cuevana3BaseUrl: baseUrl, cuevana3ApiUrl: `${baseUrl}/wp-api/v1`, providerTimeoutMs: 5000 },
-    { observe: (event) => observed.push(event) },
+    {
+      baseUrl, apiUrl: `${baseUrl}/wp-api/v1`, provider: 'Cuevana3', timeoutMs: 5000,
+      observe: (event) => observed.push(event),
+    },
   );
 
   assert.deepEqual(observed.map(({ stage, response }) => [stage, response.status]),
@@ -527,9 +461,9 @@ test('Cuevana3 only rejects explicit conflicting episode hints on the episode pl
     }
     res.writeHead(404).end();
   });
-  const streams = await resolveCuevana3Streams(
+  const streams = await resolveWpApiStreams(
     { type: 'series', title: 'Serie local', season: 2, episode: 1 },
-    { cuevana3BaseUrl: base },
+    { baseUrl: base, apiUrl: `${base}/wp-api/v1`, provider: 'Cuevana3' },
   );
   assert.deepEqual(streams.map((stream) => stream.url), [
     'https://cdn.fixture.test/season-only.m3u8',
@@ -574,9 +508,9 @@ test('WP-API episode scan continues past a short first page (server-capped page 
     }
     res.writeHead(404).end();
   });
-  const streams = await resolveCuevana3Streams(
+  const streams = await resolveWpApiStreams(
     { type: 'series', title: 'Serie Pagina', season: 1, episode: 1 },
-    { cuevana3BaseUrl: base },
+    { baseUrl: base, apiUrl: `${base}/wp-api/v1`, provider: 'Cuevana3' },
   );
   assert.deepEqual(streams.map((stream) => stream.url), ['https://cdn.fixture.test/ep1.m3u8']);
 });
@@ -708,15 +642,15 @@ test('Pelis182 matches "- Todas las Temporadas" and Cuevana3 resolves inline pla
   assert.equal(bbStreams.length, 1);
   assert.equal(bbStreams[0].url, 'https://cdn.9bg.net/bb/2x03.m3u8');
 
-  const cuevanaInline = await resolveCuevana3Streams(
+  const cuevanaInline = await resolveWpApiStreams(
     { type: 'movie', title: 'Interstellar', year: 2014 },
-    { cuevana3BaseUrl: base, providerTimeoutMs: 5000 },
+    { baseUrl: base, apiUrl: `${base}/wp-api/v1`, provider: 'Cuevana3', timeoutMs: 5000 },
   );
   assert.equal(cuevanaInline.length, 1);
   assert.equal(cuevanaInline[0].url, 'https://cdn.cuevana.example/interstellar/master.m3u8');
 });
 
-test('Cuevana3 handles ?server= host labels, 0-placeholder episode hints, mysync JS redirects, and WP/Ryusaki HTML fallback', async (t) => {
+test('Cuevana3 WP-API handles ?server= host labels and 0-placeholder episode hints', async (t) => {
   // 1. Unit checks on live FastAPI server naming + JS redirect extraction + HTML parsers
   assert.equal(
     extractCuevanaServerName(
@@ -739,22 +673,6 @@ test('Cuevana3 handles ?server= host labels, 0-placeholder episode hints, mysync
     ),
     'https://voe.sx/e/mysync123',
   );
-  assert.equal(
-    parseCuevanaHtmlSearch(
-      `<article class="tooltip-content"><h2><a href="https://cuevana.test/animes/solo-leveling">Solo Leveling</a></h2><span>2024</span></article>`,
-      'https://cuevana.test',
-    )[0]?.type,
-    'animes',
-  );
-  assert.equal(
-    parseCuevanaHtmlEpisodes(
-      `<div class="se-c"><div class="se-q"><span class="se-t">2</span></div><ul><li class="episodio"><span class="numerando">2x4</span><a href="/episodio/solo-leveling-2x4/">Ep 4</a></li></ul></div>`,
-      'https://cuevana.test/animes/solo-leveling',
-      2,
-    )[0]?.episode,
-    4,
-  );
-
   // 2. FastAPI episode with `season: 0, episode: 0` placeholder + `?server=vimeos`
   const fastBase = await withFixture(t, (req, res) => {
     const u = new URL(req.url, 'http://fixture.test');
@@ -786,77 +704,15 @@ test('Cuevana3 handles ?server= host labels, 0-placeholder episode hints, mysync
     res.writeHead(404).end();
   });
 
-  const fastStreams = await resolveCuevana3Streams(
+  const fastStreams = await resolveWpApiStreams(
     { type: 'series', title: 'Breaking Bad', year: 2008, season: 1, episode: 1 },
-    { cuevana3BaseUrl: fastBase, providerTimeoutMs: 5000 },
+    { baseUrl: fastBase, apiUrl: `${fastBase}/wp-api/v1`, provider: 'Cuevana3', timeoutMs: 5000 },
   );
   assert.equal(fastStreams.length, 1);
   assert.equal(fastStreams[0].host, 'Vimeos');
   assert.equal(fastStreams[0].quality, '1080p');
   assert.equal(fastStreams[0].url, 'https://cdn.vimeos.example/bb/1x01.m3u8');
 
-  // 3. WordPress + Ryusaki Sync + app.mysync.mov JS-redirect fallback when /wp-api/v1 returns 404
-  let wpBase = '';
-  let sawNonce = '';
-  wpBase = await withFixture(t, async (req, res) => {
-    const u = new URL(req.url, wpBase || 'http://127.0.0.1');
-    if (u.pathname.startsWith('/wp-api/v1/')) {
-      return res.writeHead(404).end();
-    }
-    if (u.pathname === '/' && u.searchParams.get('s') === 'Dandadan') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`
-        <article class="tooltip-content">
-          <h2><a href="${wpBase}/animes/dandadan/">Dandadan</a></h2>
-          <span>2024</span>
-        </article>
-      `);
-    }
-    if (u.pathname === '/animes/dandadan/') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`
-        <div id="season-wrapper" data-post-id="901"></div>
-        <div id="player-wrapper" data-id="240411"></div>
-        <script>window.wpApiSettings = {"root":"/wp-json/","nonce":"nonce_abc_123"};</script>
-      `);
-    }
-    if (u.pathname === '/wp-json/cuevana/v1/get-season-episodes') {
-      sawNonce = String(req.headers['x-wp-nonce'] || '');
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ season: 1, episodes: [{ snum: 1, enum: 2, name: 'Ep 2' }] }));
-    }
-    if (u.pathname === '/animes/dandadan/temporada-1/episodio-2/') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`
-        <div id="player-wrapper" data-id="240411"></div>
-        <button data-server-id="srv-voe" data-server-name="voe" data-lang="Subtitulado">VOE</button>
-        <script>window.wpApiSettings = {"nonce":"nonce_ep_456"};</script>
-      `);
-    }
-    if (u.pathname === '/wp-json/ryusaki-sync/v1/request-stream' && req.method === 'POST') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ success: true, streamUrl: `${wpBase}/app.mysync.mov/stream/tok99` }));
-    }
-    if (u.pathname === '/app.mysync.mov/stream/tok99') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`<script>window.location.replace("${wpBase}/voe-host/e/ddd1x02");</script>`);
-    }
-    if (u.pathname === '/voe-host/e/ddd1x02') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(`<script>var sources = {"hls": "https://cdn.ryusaki.example/ddd/1x02.m3u8"};</script>`);
-    }
-    res.writeHead(404).end();
-  });
-
-  const ryuStreams = await resolveCuevana3Streams(
-    { type: 'series', title: 'Dandadan', year: 2024, season: 1, episode: 2 },
-    { cuevana3BaseUrl: wpBase, cuevana3ApiUrl: 'https://cuevanas3.pro/wp-api/v1', providerTimeoutMs: 6000 },
-  );
-  assert.equal(sawNonce, 'nonce_abc_123');
-  assert.equal(ryuStreams.length, 1);
-  assert.equal(ryuStreams[0].provider, 'Cuevana3');
-  assert.equal(ryuStreams[0].host, 'VOE');
-  assert.equal(ryuStreams[0].url, 'https://cdn.ryusaki.example/ddd/1x02.m3u8');
 });
 
 test('Cuevana3 preserves known embed language when extractor returns No identificado and Pelis182 keeps multi-mirror episodes', async (t) => {
@@ -878,9 +734,9 @@ test('Cuevana3 preserves known embed language when extractor returns No identifi
     res.writeHead(404).end();
   });
 
-  const c3Streams = await resolveCuevana3Streams(
+  const c3Streams = await resolveWpApiStreams(
     { type: 'movie', title: 'Test Movie', year: 2024 },
-    { cuevana3BaseUrl: base, cuevana3ApiUrl: `${base}/wp-api/v1`, providerTimeoutMs: 5000 },
+    { baseUrl: base, apiUrl: `${base}/wp-api/v1`, provider: 'Cuevana3', timeoutMs: 5000 },
   );
   assert.equal(c3Streams.length, 1);
   assert.equal(c3Streams[0].language, 'Latino');

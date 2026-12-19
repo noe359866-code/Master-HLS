@@ -54,6 +54,19 @@ export function providerAllowUrl(config = {}, baseUrl = '', roles = ['video'], i
   };
 }
 
+/**
+ * Scope gate for anime-only providers (CinemaOS/MegaPlay, AnimeFLV).
+ * Fail-open: when metadata carries no genres we cannot rule animation out,
+ * so the provider still runs exactly as before. When genres are known and
+ * none is animation ("Animation"/"Animación"), the title is conclusively
+ * not anime and the provider's mapping/search requests are skipped.
+ */
+export function animeProviderApplies(media) {
+  const genres = Array.isArray(media?.genres) ? media.genres : [];
+  if (!genres.length) return true;
+  return genres.some((genre) => /anim/i.test(String(typeof genre === 'string' ? genre : genre?.name || '')));
+}
+
 /** Validate the ID-driven portion shared by the direct HTTP providers. */
 export function directMediaId(media, { allowSeasonZero = true } = {}) {
   const id = String(media?.tmdbId ?? '');

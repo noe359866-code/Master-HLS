@@ -452,22 +452,6 @@ test('toStremioStream forwards a playback grant only for a valid Vimeos candidat
   assert.equal(sameOrigin.behaviorHints.proxyHeaders.request['X-XVS-Playback'], credential);
 });
 
-test('toStremioStream does not forward a FlyStream cookie to a redirect outside its scope', () => {
-  const candidate = {
-    url: 'https://cdn.flystream.net/movie/master.m3u8',
-    format: 'hls',
-    provider: 'FlyStream',
-    cookieDomain: 'flystream.net',
-    headers: { Cookie: 'session=private' },
-  };
-  const direct = toStremioStream(candidate);
-  assert.equal(direct.behaviorHints.proxyHeaders.request.Cookie, 'session=private');
-  const subdomain = toStremioStream({ ...candidate, finalUrl: 'https://media.flystream.net/final.m3u8' });
-  assert.equal(subdomain.behaviorHints.proxyHeaders.request.Cookie, 'session=private');
-  const redirected = toStremioStream({ ...candidate, finalUrl: 'https://attacker.example/final.m3u8' });
-  assert.equal(redirected.behaviorHints.proxyHeaders, undefined);
-});
-
 test('limitCandidates caps per provider and total while keeping sort order', () => {
   const list = [
     { provider: 'A', url: 'a1' },

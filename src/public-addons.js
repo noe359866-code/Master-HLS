@@ -47,6 +47,17 @@ function episodeKey(target) {
     ? `${target.season}:${target.episode}` : '';
 }
 
+function compactGenres(source) {
+  if (!Array.isArray(source?.genres)) return [];
+  const out = [];
+  for (const genre of source.genres) {
+    const name = text(typeof genre === 'string' ? genre : genre?.name, 40);
+    if (name && !out.some((existing) => existing.toLowerCase() === name.toLowerCase())) out.push(name);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
 function compactMeta(source, type, target) {
   if (!source || source.type !== type || !validPublicId(source.id) || !text(source.name, 300)) return null;
   const id = source.id.toLowerCase();
@@ -69,8 +80,12 @@ function compactMeta(source, type, target) {
       if (requested) break;
     }
   }
+  const genres = compactGenres(source);
   return {
     id, type, name: text(source.name, 300),
+    // Genres let anime-only providers skip titles that are conclusively not
+    // animation instead of firing a mapping/search request for every title.
+    ...(genres.length ? { genres } : {}),
     ...(text(source.releaseInfo || source.year, 40) ? { releaseInfo: text(source.releaseInfo || source.year, 40) } : {}),
     ...(text(source.released, 40) ? { released: text(source.released, 40) } : {}),
     ...(tmdbId ? { links: [{ name: 'TMDB', url: `https://www.themoviedb.org/${type === 'movie' ? 'movie' : 'tv'}/${tmdbId}` }] } : {}),

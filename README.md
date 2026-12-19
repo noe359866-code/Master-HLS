@@ -11,7 +11,7 @@ Addon de Stremio **solo para resolver streams** de películas y series: el manif
 
 ## Fuentes de vídeo
 
-MovieMaster, LaMovie, PelisJuanita y CinemaOS (MegaPlay) son las **únicas fuentes registradas y habilitadas por defecto**. Las cuatro pueden apagarse con sus flags `ENABLE_*`; ningún flag antiguo ni una preferencia personal puede registrar o reactivar los adaptadores históricos que aún permanecen en el repositorio.
+MovieMaster, LaMovie, PelisJuanita, CinemaOS (MegaPlay), Pelis182, SpinFlix y AnimeFLV son las **únicas fuentes registradas y habilitadas por defecto**. Las siete pueden apagarse con sus flags `ENABLE_*`.
 
 | Fuente | Resolución | Variables específicas | Límites upstream |
 | --- | --- | --- | --- |
@@ -19,10 +19,13 @@ MovieMaster, LaMovie, PelisJuanita y CinemaOS (MegaPlay) son las **únicas fuent
 | **LaMovie** | API primero; fallback HTML limitado para búsqueda y selección exacta de episodio | `LAMOVIE_BASE_URL`, `LAMOVIE_API_URL`, `LAMOVIE_MIN_INTERVAL_MS` | Consultas/páginas/embeds acotados; mínimo 1 s entre peticiones |
 | **PelisJuanita** | API de catálogo paginada y player asociado a la ficha/episodio exacto | `PELISJUANITA_BASE_URL`, `PELISJUANITA_MIN_INTERVAL_MS` | Hasta dos páginas de episodio; máximo 3 embeds; mínimo 1 s entre peticiones |
 | **CinemaOS (MegaPlay)** | Adaptación GPLv3 del scraper MegaPlay de CinemaOS: ID anime → ARM → `megaplay.buzz`; descifrado AES local | `CINEMAOS_ARM_BASE_URL`, `CINEMAOS_MEGAPLAY_BASE_URL`, `CINEMAOS_MIN_INTERVAL_MS`, `ENABLE_CINEMAOS` | Solo anime (MAL/AniList/Kitsu o TMDB mapeado por ARM); SUB y DUB como HLS directo; sin descifrado remoto. Puede no devolver streams. |
+| **Pelis182** | API JSON de catálogo (`/a/movie`, `/a/tv`) y página de player propia | `PELIS182_BASE_URL`, `PELIS182_MIN_INTERVAL_MS`, `ENABLE_PELIS182` | Búsqueda paginada por título; mínimo 1 s entre peticiones al propio origen. |
+| **SpinFlix** | API JSON tipo catalogo (`/api/movie`, `/api/tv`) y mirrors de player | `SPINFLIX_API_URL`, `SPINFLIX_MIN_INTERVAL_MS`, `ENABLE_SPINFLIX` | Búsqueda por título en la API; mínimo 500 ms entre peticiones. |
+| **AnimeFLV** | HTML de `animeflv` (búsqueda, ficha y embed) | `ANIMEFLV_BASE_URL`, `ANIMEFLV_MIN_INTERVAL_MS`, `ENABLE_ANIMEFLV` | Solo cuando los géneros del metadato indican animación; mínimo 1 s entre peticiones al propio origen. |
 
-Los intervalos configurables se limitan a **1–5 segundos** y comparten una compuerta FIFO por origen. Los timeouts, topes de resultados, protección SSRF, validación de cada redirect y verificación de HLS/MP4/MKV se aplican además a las tres fuentes. Sus resolvers usan HTTP; la reproducción final depende del CDN, del cliente y de la red y no se garantiza por título.
+Los intervalos configurables se limitan a **0–5 segundos** y comparten una compuerta FIFO por origen. Los timeouts, topes de resultados, protección SSRF, validación de cada redirect y verificación de HLS/MP4/MKV se aplican además a las fuentes registradas. Sus resolvers usan HTTP; la reproducción final depende del CDN, del cliente y de la red y no se garantiza por título.
 
-Los extractores compartidos de reproductores (incluidos Vimeos, VideoApp y otros embeds directos) son componentes de parsing, **no fuentes registradas adicionales**. Solo se invocan cuando una de las fuentes activas devuelve un player compatible. Los adaptadores históricos pueden permanecer para pruebas o consulta, pero sus flags/variables antiguas se ignoran y el registro fijo impide volver a activarlos desde el entorno o la configuración del usuario.
+Los extractores compartidos de reproductores (incluidos Vimeos, VideoApp y otros embeds directos) son componentes de parsing, **no fuentes registradas adicionales**. Solo se invocan cuando una de las fuentes activas devuelve un player compatible. Sus flags/variables antiguas se ignoran y el registro fijo impide reactivarlos desde el entorno o la configuración del usuario.
 
 El smoke externo de proveedores es manual (`workflow_dispatch`) para no contactar upstreams en cada push. En esta migración no se validó ningún proveedor en vivo. El máximo del addon es **15 resultados** (`MAX_STREAMS`) y **5 por fuente** (`MAX_STREAMS_PER_PROVIDER`).
 
@@ -32,9 +35,9 @@ El smoke externo de proveedores es manual (`workflow_dispatch`) para no contacta
 
 Solo se etiqueta un audio cuando hay evidencia en campos de audio o en el nombre de release. Subtítulos, `contentLanguage`, códecs (HEVC/AAC/AV1), el título de la película o una pista HLS de subtítulos **no** se usan para inferirla. `Dual`/`Multi` pueden coincidir con cada idioma que declaran; `unknown` significa precisamente que no hay evidencia suficiente. Los alias históricos de proveedores se conservan para no romper instalaciones anteriores.
 
-La atribución de TungTube se conserva en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) porque su adaptador histórico permanece en el repositorio, pero no está registrado ni se activa mediante configuración.
+La atribución histórica de TungTube se conserva en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Las etiquetas de idioma proceden de los metadatos que aporten el servidor o el player; cuando no hay evidencia suficiente se usa **No identificado**. Ninguna de las cuatro fuentes garantiza audio original, doblaje concreto ni una pista de idioma para cada título. CinemaOS asigna JPN a SUB y ENG a DUB. Los resolvers activos usan HTTP; Chromium no es requisito para MovieMaster, LaMovie, PelisJuanita ni CinemaOS.
+Las etiquetas de idioma proceden de los metadatos que aporten el servidor o el player; cuando no hay evidencia suficiente se usa **No identificado**. Ninguna de las fuentes garantiza audio original, doblaje concreto ni una pista de idioma para cada título. CinemaOS asigna JPN a SUB y ENG a DUB. Los resolvers activos usan HTTP; Chromium no es requisito para ninguna de las fuentes registradas.
 
 Los informes anteriores de proveedores se conservan como historial, pero describen configuraciones ya retiradas. Esta migración no realizó consultas en vivo. Los adaptadores históricos y sus variables antiguas no forman parte del registro ni pueden reactivarse desde `.env` o URLs personales.
 
@@ -52,7 +55,7 @@ Los extractores convierten embeds de terceros en URLs directas `.m3u8`/`.mp4`/`.
 
 Este addon no crea filas, pósters ni fichas de Stremio. Requiere un catálogo de **otro addon** instalado en el cliente para que Stremio le envíe IDs IMDb `tt...` o TMDB `tmdb:...` al endpoint `stream`. Acepta `tmdb:movie:<id>` para películas y `tmdb:tv:<id>`/`tmdb:series:<id>` para series; los episodios necesitan `:<temporada>:<episodio>`. Rechaza IDs de otros esquemas o episodios mal formados y responde `{ "streams": [] }`, sin adivinar ni reproducir un título distinto. Si el addon que aporta el catálogo usa IDs propios (p. ej. `kitsu:...`), hace falta definir una equivalencia segura antes de poder prometer compatibilidad. Nuvio y Cinemeta ayudan internamente a encontrar nombres localizados, originales, equivalencias de IDs y títulos de episodios; **no proporcionan vídeo**. Los scrapers de reproducción buscan después URLs finales por ID o por título.
 
-Los adaptadores históricos que aún permanecen en el repositorio no forman parte de `PROVIDER_RESOLVERS`. Sus variables antiguas no se leen y no pueden registrar ni reactivar una fuente por entorno, configuración personal o allowlist.
+Los adaptadores históricos validados no forman parte de `PROVIDER_RESOLVERS`. Sus variables antiguas no se leen y no pueden registrar ni reactivar una fuente por entorno, configuración personal o allowlist.
 
 ### Allowlist de hosts y formatos entregados
 
@@ -150,7 +153,7 @@ El archivo se conserva fuera de la raíz para que Dokku use el buildpack. No lo 
 
 ## Alternativa: despliegue en Render.com
 
-> **Estado actual:** MovieMaster, LaMovie, PelisJuanita y CinemaOS (MegaPlay) son las únicas fuentes registradas y activas por defecto; las cuatro se pueden desactivar por separado. No se ha validado su disponibilidad en vivo desde Render. La respuesta se limita a 15 streams en total y 5 por fuente.
+> **Estado actual:** MovieMaster, LaMovie, PelisJuanita, CinemaOS (MegaPlay), Pelis182, SpinFlix y AnimeFLV son las únicas fuentes registradas y activas por defecto; las siete se pueden desactivar por separado. No se ha validado su disponibilidad en vivo desde Render. La respuesta se limita a 15 streams en total y 5 por fuente.
 
 ### Opción A: Blueprint (`render.yaml`)
 1. Sube este repositorio a GitHub.
@@ -242,7 +245,7 @@ El configurador genera `https://tu-dominio/{config}/manifest.json` sin credencia
 | `HTTP_GLOBAL_CONCURRENCY` | `32` | Peticiones HTTP simultáneas globales |
 | `HTTP_HOST_CONCURRENCY` | `6` | Peticiones HTTP simultáneas por host |
 | `LOG_REQUESTS` | `1` | Log de una línea por cada resolución |
-| `ENABLE_MOVIEMASTER` / `ENABLE_LAMOVIE` / `ENABLE_PELISJUANITA` / `ENABLE_CINEMAOS` | `1` | Activa/desactiva las cuatro fuentes registradas; flags históricos se ignoran |
+| `ENABLE_MOVIEMASTER` / `ENABLE_LAMOVIE` / `ENABLE_PELISJUANITA` / `ENABLE_CINEMAOS` / `ENABLE_PELIS182` / `ENABLE_SPINFLIX` / `ENABLE_ANIMEFLV` | `1` | Activa/desactiva las siete fuentes registradas; flags históricos se ignoran |
 | `MOVIEMASTER_DEMO_URL` / `MOVIEMASTER_API_URL` | Orígenes oficiales | Orígenes del player/API MovieMaster |
 | `MOVIEMASTER_MAX_SERVER_LOOKUPS` | `4` (máximo `8`) | Tope de servidores de MovieMaster consultados por título |
 | `MOVIEMASTER_MIN_INTERVAL_MS` | `1000` | Cadencia upstream MovieMaster (se limita a 1000–5000 ms) |
@@ -253,6 +256,12 @@ El configurador genera `https://tu-dominio/{config}/manifest.json` sin credencia
 | `CINEMAOS_ARM_BASE_URL` | `https://arm.haglund.dev/api/v2` | API de mapeo de IDs usada por CinemaOS/MegaPlay |
 | `CINEMAOS_MEGAPLAY_BASE_URL` | `https://megaplay.buzz` | Origen MegaPlay para páginas y `getSources` |
 | `CINEMAOS_MIN_INTERVAL_MS` | `500` | Cadencia upstream CinemaOS/MegaPlay (0–5000 ms) |
+| `PELIS182_BASE_URL` | `https://pelis182.net` | Origen API/player Pelis182 |
+| `PELIS182_MIN_INTERVAL_MS` | `1000` | Cadencia upstream Pelis182 (0–5000 ms) |
+| `SPINFLIX_API_URL` | `https://lamoviebot.tvymas.workers.dev` | API de catálogo SpinFlix |
+| `SPINFLIX_MIN_INTERVAL_MS` | `500` | Cadencia upstream SpinFlix (0–5000 ms) |
+| `ANIMEFLV_BASE_URL` | `https://www4.animeflv.net` | Origen de catálogo AnimeFLV |
+| `ANIMEFLV_MIN_INTERVAL_MS` | `1000` | Cadencia upstream AnimeFLV (0–5000 ms) |
 | `STRICT_MEDIA_HOST_ALLOWLIST` | `0` | Exige rol `video` para cada URL de reproducción y redirect |
 | `MEDIA_HOST_ALLOWLIST` | — | Añade hosts de CDN con formato `host:roles`, sin eliminar reglas oficiales |
 

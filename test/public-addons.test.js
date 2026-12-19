@@ -266,6 +266,19 @@ test('an empty Nuvio IMDb lookup retries by TMDB id learned from Cinemeta', asyn
   assert.equal(meta.metadataIncomplete, false);
 });
 
+test('metadata carries sanitized genres from the public addons for anime scoping', async (t) => {
+  const { base } = await fixture(t, (url) => {
+    if (url.pathname === `/${LOCALE}/meta/movie/tt0816692.json`) {
+      return { data: { meta: { ...MOVIE, genres: ['Animación', 'Ciencia ficción', 42, { name: 'Aventura' }] } } };
+    }
+    if (url.pathname === '/meta/movie/tt0816692.json') return { data: { meta: ORIGINAL } };
+    return null;
+  });
+  const config = keyless(base);
+  const meta = await resolveMediaMetadata(parseStremioId('movie', MOVIE.id), '', config.tmdbApiBase, config);
+  assert.deepEqual(meta.genres, ['Animación', 'Ciencia ficción', 'Aventura']);
+});
+
 test('TMDB metadata searches title aliases across configured and other available languages', async (t) => {
   const languages = [];
   const { base } = await fixture(t, (url) => {

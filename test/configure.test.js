@@ -86,7 +86,10 @@ test('audio preferences are independent, validated and exposed by configure/heal
   assert.doesNotThrow(() => new Script(page.match(/<script>([\s\S]+?)<\/script>/)[1]));
   const health = await (await fetch(`${origin}/health`)).json();
   assert.equal(health.limits.audioLanguage, 'tur');
-  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true });
+  assert.deepEqual(health.providers, {
+    movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true,
+    pelis182: true, spinFlix: true, animeFLV: true,
+  });
 });
 
 test('configurator reflects deployment metadata defaults, not fixed es-MX/US values', async (t) => {

@@ -3,7 +3,7 @@ import { fulfilledValues, mapLimit } from '../utils/async.js';
 import { getRequestContext, remainingBudgetMs } from '../utils/context.js';
 import { upstreamRequestGate } from '../utils/rate-limit.js';
 import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, resolveUrl } from '../utils/http.js';
-import { providerAllowUrl, mediaCandidate, dedupeMediaCandidates } from './media-candidate.js';
+import { providerAllowUrl, mediaCandidate, dedupeMediaCandidates, animeProviderApplies } from './media-candidate.js';
 
 // Adapted from the MegaPlay scraper in CinemaOS TV App (GPL-3.0). See THIRD_PARTY_NOTICES.md.
 // Differences from upstream: AES is decrypted locally with node:crypto (no crypto-js and no
@@ -231,6 +231,9 @@ export async function resolveCinemaOSStreams(media, config = {}, { observe } = {
   const armBase = cleanBase(config.cinemaOsArmBaseUrl, DEFAULT_ARM_BASE_URL);
   const megaBase = cleanBase(config.cinemaOsMegaPlayBaseUrl, DEFAULT_MEGAPLAY_BASE_URL);
   if (!armBase || !megaBase || !media || !['movie', 'series'].includes(media.type)) return [];
+  // MegaPlay/ARM only maps anime. With known non-animation genres (the vast
+  // majority of general-catalog requests) don't burn an ARM mapping call.
+  if (!animeProviderApplies(media)) return [];
 
   const armAllowUrl = providerAllowUrl(config, armBase, ['api'], 'cinemaos');
   const megaAllowUrl = providerAllowUrl(config, megaBase, ['catalog', 'player', 'api'], 'cinemaos');

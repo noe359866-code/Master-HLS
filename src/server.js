@@ -66,7 +66,7 @@ function getPublicBaseUrl(req, config) {
 
 export function buildManifest(config, baseUrl = '') {
   // Keep the manifest derived from the same fixed registry used for resolution;
-  // the default configuration exposes MovieMaster, LaMovie and PelisJuanita.
+  // the default configuration exposes the seven registered providers.
   const activeProviders = enabledProviderNames(config);
 
   // Nuvio and Cinemeta only help resolve IMDb/TMDB IDs to titles internally.
@@ -350,6 +350,9 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         laMovie: baseConfig.enableLaMovie,
         pelisJuanita: baseConfig.enablePelisJuanita,
         cinemaOS: baseConfig.enableCinemaOS,
+        pelis182: baseConfig.enablePelis182,
+        spinFlix: baseConfig.enableSpinFlix,
+        animeFLV: baseConfig.enableAnimeFLV,
       },
       limits: {
         maxStreams: baseConfig.maxStreams,

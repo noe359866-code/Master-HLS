@@ -1,6 +1,9 @@
 import * as cheerio from 'cheerio';
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
+import { getRequestContext } from '../utils/context.js';
 import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
+import { upstreamRequestGate } from '../utils/rate-limit.js';
+import { providerAllowUrl } from './media-candidate.js';
 
 const BAD_EMBED_RE = /(?:saved_resource\.html|^about:|untimely-hello\.com|srv224\.com)/i;
 
@@ -259,6 +262,13 @@ export async function resolvePelis182Streams(meta, config = {}) {
 
   const timeoutMs = Math.min(config.providerTimeoutMs || 15_000, 12_000);
   const headers = buildBrowserHeaders({ Referer: `${baseUrl}/` });
+  const requestedInterval = Number(config.pelis182MinIntervalMs ?? 1000);
+  const intervalMs = Number.isFinite(requestedInterval) ? Math.max(0, Math.min(5000, requestedInterval)) : 1000;
+  const acceptUrl = providerAllowUrl(config, baseUrl, ['catalog', 'player', 'api'], 'pelis182');
+  const fetchSameOrigin = async (url, maxMs) => {
+    await upstreamRequestGate(new URL(url).origin, intervalMs, { signal: getRequestContext()?.signal });
+    return fetchText(url, { headers, timeoutMs: Math.min(timeoutMs, maxMs), retries: 0, acceptUrl });
+  };
 
   // Build up to 2 search queries (plus season-specific query for series season > 1)
   const searchQueries = [];
@@ -277,7 +287,7 @@ export async function resolvePelis182Streams(meta, config = {}) {
 
   for (const query of searchQueries) {
     const searchUrl = `${baseUrl}/?s=${encodeURIComponent(query)}`;
-    const res = await fetchText(searchUrl, { headers, timeoutMs: Math.min(timeoutMs, 7500), retries: 0 });
+    const res = await fetchSameOrigin(searchUrl, 7500);
     if (!res.ok || !res.text) continue;
 
     const cards = parseCatalogCards(res.text, baseUrl);
@@ -294,7 +304,7 @@ export async function resolvePelis182Streams(meta, config = {}) {
   if (!bestCard || bestScore < 70) return [];
 
   let detailUrl = bestCard.url;
-  let detailRes = await fetchText(detailUrl, { headers, timeoutMs: Math.min(timeoutMs, 8000) });
+  let detailRes = await fetchSameOrigin(detailUrl, 8000);
   if (!detailRes.ok || !detailRes.text) return [];
 
   let detail = parseDetailPage(detailRes.text, detailUrl, baseUrl);
@@ -314,7 +324,7 @@ export async function resolvePelis182Streams(meta, config = {}) {
       );
       if (sibling) {
         detailUrl = sibling.url;
-        detailRes = await fetchText(detailUrl, { headers, timeoutMs: Math.min(timeoutMs, 8000) });
+        detailRes = await fetchSameOrigin(detailUrl, 8000);
         if (detailRes.ok && detailRes.text) {
           detail = parseDetailPage(detailRes.text, detailUrl, baseUrl) || detail;
         }

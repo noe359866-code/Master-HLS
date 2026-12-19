@@ -4,13 +4,8 @@ import test from 'node:test';
 import { clearVerifyCache, verifyCandidateStream } from '../src/utils/stream.js';
 import { getBaseConfig, parseStremioId } from '../src/config.js';
 import { clearStreamCache, PROVIDER_RESOLVERS, resolveAllStreams } from '../src/providers/index.js';
-import { candidateFromMovyUrl } from '../src/providers/movy.js';
-import { mapSevenMoviesResponse } from '../src/providers/sevenmovies.js';
-import { mapFlystreamResponse } from '../src/providers/flystream.js';
-import { parseRgShowsPayload, parseVidZeePayload } from '../src/providers/direct-providers.js';
 import { extractFrameUrlsFromHtml } from '../src/providers/cuevana3.js';
 import { toCandidates } from '../src/providers/animeflv.js';
-import { mapYouplexSources } from '../src/providers/youplex.js';
 import { mediaCandidate } from '../src/providers/media-candidate.js';
 import { allowlistCandidate } from '../src/providers/index.js';
 import './helpers/hosts.js';
@@ -79,45 +74,7 @@ test('MKV verification rejects HEAD attachments and cross-container redirects', 
   }), null, 'EBML bytes at an MP4 final URL must not be labeled as a verified MKV redirect');
 });
 
-test('provider-specific format gates retain direct MKV candidates', () => {
-  assert.equal(candidateFromMovyUrl('https://moon.goldenkite.top/movie.mkv').format, 'mkv');
-
-  const sevenMovies = mapSevenMoviesResponse({
-    stream: { qualities: { '1080p': { url: 'https://cdn.example.com/movie.mkv' } } },
-  }, { title: 'Fixture' });
-  assert.equal(sevenMovies.length, 1);
-  assert.equal(sevenMovies[0].format, 'mkv');
-  const sevenMoviesExtensionless = mapSevenMoviesResponse({
-    stream: { qualities: { '1080p': { url: 'https://cdn.example.com/stream', format: 'video/x-matroska' } } },
-  }, { title: 'Fixture' });
-  assert.equal(sevenMoviesExtensionless[0]?.format, 'mkv');
-  const sevenMoviesContradictoryMime = mapSevenMoviesResponse({
-    stream: { qualities: { '1080p': { url: 'https://cdn.example.com/movie.mp4', format: 'video/x-matroska' } } },
-  }, { title: 'Fixture' });
-  assert.equal(sevenMoviesContradictoryMime[0]?.format, 'mp4');
-
-  const flystream = mapFlystreamResponse({
-    streams: [{ url: 'https://cdn.flystream.net/movie.mkv', quality: '1080p' }],
-  }, {}, { cookie: 'session=fixture' }, 'https://flystream.net');
-  assert.equal(flystream.length, 1);
-  assert.equal(flystream[0].format, 'mkv');
-  assert.equal(flystream[0].cookieDomain, 'flystream.net');
-  const flystreamExtensionless = mapFlystreamResponse({
-    streams: [{ url: 'https://cdn.flystream.net/stream', format: 'video/x-matroska', quality: '1080p' }],
-  }, {}, { cookie: 'session=fixture' }, 'https://flystream.net');
-  assert.equal(flystreamExtensionless[0]?.format, 'mkv');
-
-  const rgshows = parseRgShowsPayload({
-    stream: { url: 'https://cdn.example.com/stream', format: 'video/x-matroska' },
-  }, { allowUrl: allowAll });
-  assert.equal(rgshows[0]?.format, 'mkv');
-
-  const vidzee = parseVidZeePayload({
-    url: [{ link: 'https://cdn.example.com/stream', format: 'video/x-matroska' }],
-  }, { allowUrl: allowAll });
-  assert.equal(vidzee.length, 1);
-  assert.equal(vidzee[0].format, 'mkv');
-
+test('shared format gates retain direct MKV candidates', () => {
   assert.deepEqual(extractFrameUrlsFromHtml(
     '<script>var x = "https://cdn.example.com/movie.mkv";</script>',
     'https://cuevana3.example/',
@@ -126,14 +83,6 @@ test('provider-specific format gates retain direct MKV candidates', () => {
   const anime = toCandidates([{ url: 'https://cdn.example.com/anime.mkv', format: 'mkv' }]);
   assert.equal(anime.length, 1);
   assert.equal(anime[0].format, 'mkv');
-
-  const youplex = mapYouplexSources({ sources: [
-    { url: 'https://cdn.example.com/movie-4k.mkv', type: 'video/x-matroska', quality: '4K' },
-    { url: 'https://cdn.example.com/movie-720p.mkv', type: 'video/x-matroska', quality: '720p' },
-  ] });
-  assert.equal(youplex.length, 1, 'YouPlex keeps its intentional 4K-only policy');
-  assert.equal(youplex[0].format, 'mkv');
-  assert.equal(youplex[0].quality, '4K');
 });
 
 test('orchestrator verifies MKV and serializes a direct Stremio stream', async (t) => {

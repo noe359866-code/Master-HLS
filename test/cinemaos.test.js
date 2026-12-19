@@ -96,6 +96,27 @@ test('CinemaOS resolves MegaPlay SUB and DUB through the allowlisted fixture and
   assert.ok(requests.some((url) => url.pathname === '/api/v2/themoviedb'));
 });
 
+test('CinemaOS skips the ARM mapping call entirely for known non-animation genres', async (t) => {
+  const { origin, requests } = await fixture(t, (_req, res) => res.writeHead(404).end());
+  const config = {
+    cinemaOsArmBaseUrl: `${origin}/api/v2`,
+    cinemaOsMegaPlayBaseUrl: origin,
+  };
+  // Conclusive live-action metadata: no mapping request may be burned.
+  assert.deepEqual(await resolveCinemaOSStreams(
+    { type: 'movie', tmdbId: '550', genres: ['Drama', 'Thriller'] }, config,
+  ), []);
+  assert.equal(requests.length, 0);
+  // Fail-open: unknown genres still run the mapping lookup exactly as before.
+  assert.deepEqual(await resolveCinemaOSStreams({ type: 'movie', tmdbId: '550' }, config), []);
+  assert.equal(requests.length, 1);
+  // Spanish genre name for animation also passes the gate.
+  assert.deepEqual(await resolveCinemaOSStreams(
+    { type: 'movie', tmdbId: '550', genres: ['Animación'] }, config,
+  ), []);
+  assert.equal(requests.length, 2);
+});
+
 test('CinemaOS returns nothing for ids it cannot map and never forwards non-HLS or unsafe media', async (t) => {
   const { origin } = await fixture(t, (req, res, url) => {
     if (url.pathname === '/api/v2/themoviedb') return json(res, []);
