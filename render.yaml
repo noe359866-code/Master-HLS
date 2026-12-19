@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: fanpelis-stremio
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node src/server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: MEDIA_FORMATS
+        value: "hls,mp4,mkv,dash,webm"
+      - key: VERIFY_STREAMS
+        value: "1"
+      # Solo un proxy de confianza (Render) puede aportar X-Forwarded-For.
+      # En Beamup deja 0: su dominio se reconstruye desde el Host interno.
+      - key: TRUST_PROXY_HOPS
+        value: "1"

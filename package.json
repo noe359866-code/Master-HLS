@@ -1,0 +1,23 @@
+{
+  "name": "fanpelis",
+  "version": "1.0.0",
+  "description": "Fanpelis — addon de Stremio solo para streams directos HLS/MP4/MKV/DASH/WebM; sin catálogos ni meta públicos.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/*.test.js",
+    "check:beamup": "node scripts/check-beamup.js --offline"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "stremio",
+    "addon",
+    "hls",
+    "mp4",
+    "streams"
+  ]
+}

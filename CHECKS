@@ -1,0 +1,5 @@
+# Dokku/Beamup: el contenedor nuevo debe responder antes de recibir tráfico.
+WAIT=2
+TIMEOUT=10
+ATTEMPTS=6
+/health "ok":true
