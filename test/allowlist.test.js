@@ -79,23 +79,26 @@ test('classifyContentType separates playable media from HTML/JSON answers', () =
 
 /* -------------------------------- allowlist ------------------------------- */
 
-test('the provider allowlist declares catalog, player, API and video hosts', () => {
-  for (const id of ['videoapi', 'vidrift', 'ganovideo', 'dramafun']) {
+test('the default allowlist covers the three registered sources and their shared players', () => {
+  for (const id of ['moviemaster', 'lamovie', 'pelisjuanita']) {
     const catalog = allowedHostsFor(id, ['catalog']);
     assert.ok(catalog.length > 0, `${id} must expose at least one catalog host`);
   }
-  // Rotating subdomains resolve to their parent rule.
-  assert.equal(findHostRule('https://dah.dramafuntv.com/watch.php?vid=1')?.rule, 'dramafun');
-  assert.equal(findHostRule('https://embed.vidrift.net/embed/movie/1')?.rule, 'vidrift');
-  assert.equal(findHostRule('https://cdn.vidrift.net/relay/a/master.m3u8')?.rule, 'vidrift');
-  assert.equal(findHostRule('https://videoapi.la/e/tv/1399/1/1')?.rule, 'videoapi');
+  assert.equal(findHostRule('https://api.moviemaster.lat/movie/550')?.rule, 'moviemaster');
+  assert.equal(findHostRule('https://lamovie.org/?s=Interstellar')?.rule, 'lamovie');
+  assert.equal(findHostRule('https://pelisjuanita.org/api/rest/v1/search')?.rule, 'pelisjuanita');
+  assert.equal(findHostRule('https://cdn.vimeos.net/hls/master.m3u8')?.rule, 'vimeos');
+  assert.equal(findHostRule('https://videoapi.la/e/tv/1399/1/1')?.rule, 'videoapp');
+  // Historical resolver domains are no longer part of the default allowlist.
+  assert.equal(findHostRule('https://embed.vidrift.net/embed/movie/1'), null);
+  assert.equal(findHostRule('https://dah.dramafuntv.com/watch.php?vid=1'), null);
   assert.equal(findHostRule('https://unknown-host.example/a/master.m3u8'), null);
 });
 
 test('allowlistCandidate drops non-media URLs and unknown hosts', () => {
   const rules = buildMediaHostRules({});
   assert.deepEqual(
-    allowlistCandidate({ url: 'https://cdn.vidrift.net/a/master.m3u8' }, { rules }).ok,
+    allowlistCandidate({ url: 'https://api.moviemaster.lat/a/master.m3u8' }, { rules }).ok,
     true,
   );
   assert.deepEqual(allowlistCandidate({ url: 'https://evil.example/a.mp4' }, { rules }), {
@@ -114,7 +117,7 @@ test('MEDIA_HOST_ALLOWLIST extends the allowlist but never removes official rule
   assert.equal(isAllowlistedHost('https://mirror.io/p/e/1.m3u8', ['player'], { rules }), true);
   assert.equal(isAllowlistedHost('https://mirror.io/p/e/1.m3u8', ['video'], { rules }), false);
   // Official hosts are still there.
-  assert.equal(isAllowlistedHost('https://cdn.vidrift.net/x/master.m3u8', ['video'], { rules }), true);
+  assert.equal(isAllowlistedHost('https://api.moviemaster.lat/x/master.m3u8', ['video'], { rules }), true);
   // Garbage entries are ignored, not trusted.
   const junk = buildMediaHostRules({ mediaHostAllowlist: '<script>, http://evil/x, not a host!' });
   assert.equal(junk.length, buildMediaHostRules({}).length);
@@ -123,8 +126,8 @@ test('MEDIA_HOST_ALLOWLIST extends the allowlist but never removes official rule
 test('firstAllowlistedUrl only returns trusted origins', () => {
   const rules = buildMediaHostRules({});
   assert.equal(
-    firstAllowlistedUrl(['https://evil.example/ajax/1', 'https://ganovideo.com/ajax/1'], ['catalog'], { rules }),
-    'https://ganovideo.com/ajax/1',
+    firstAllowlistedUrl(['https://evil.example/ajax/1', 'https://lamovie.org/ajax/1'], ['catalog'], { rules }),
+    'https://lamovie.org/ajax/1',
   );
   assert.equal(firstAllowlistedUrl(['https://evil.example/ajax/1'], ['catalog'], { rules }), '');
 });
@@ -242,9 +245,16 @@ test('/health reports the media formats and the official allowlist', async (t) =
   const health = await (await fetch(`${base}/health`)).json();
   assert.deepEqual(health.mediaFormats, ['hls', 'mp4', 'mkv', 'dash->hls|mp4']);
   const ids = health.mediaAllowlist.map((rule) => rule.id);
-  for (const id of ['videoapi', 'vidrift', 'ganovideo', 'dramafun']) {
+  assert.deepEqual(ids, [
+    'moviemaster', 'lamovie', 'pelisjuanita', 'shared-direct-embed', 'videoapp', 'vimeos', 'vidcloud',
+  ]);
+  for (const id of ['moviemaster', 'lamovie', 'pelisjuanita']) {
     assert.ok(ids.includes(id), `allowlist must expose ${id}`);
   }
-  const vidrift = health.mediaAllowlist.find((rule) => rule.id === 'vidrift');
-  assert.ok(vidrift.hosts.some((host) => host.host === 'vidrift.net' && host.roles.includes('video')));
+  for (const retired of ['videoapi', 'vidrift', 'ganovideo', 'dramafun', 'movy', 'sevenmovies', 'flystream', 'tungtube']) {
+    assert.equal(ids.includes(retired), false, `retired source ${retired} must not appear in the default allowlist`);
+  }
+  const vimeos = health.mediaAllowlist.find((rule) => rule.id === 'vimeos');
+  assert.ok(vimeos.hosts.some((host) => host.host === 'vimeos.net' && host.roles.includes('video')));
+  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true });
 });

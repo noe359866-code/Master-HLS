@@ -16,7 +16,7 @@ async function fixture(t, handle) {
     return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
+  t.after(() => { server.closeAllConnections(); server.close(); });
   origin = `http://127.0.0.1:${server.address().port}`;
   return { origin, requests, config: { pelisjuanitaBaseUrl: origin } };
 }
@@ -62,13 +62,14 @@ test('PelisJuanita paginates the requested season and never substitutes another 
       return { item_id: 17, season: 2, episodes: page === '1' ? [
         { season: 1, episode: 1, player_url: 'https://fixture.test/s01e01.mp4' },
         { season: 2, episode: 10, player_url: 'https://fixture.test/s02e10.mp4' },
-      ] : [{ season: '2', episode: '1', playable: true, player_url: 'https://fixture.test/s02e01.mp4' }], pagination: { has_next: page === '1' } };
+      ] : [{ season: '2', episode: '1', playable: true, player_url: '/e/s02e01' }], pagination: { has_next: page === '1' } };
     }
+    if (url.pathname === '/e/s02e01') return '<video src="https://media.fixture.test/s02e01.mp4"></video>';
   });
   const media = { type: 'series', title: 'Mar abierto', season: 2, episode: 1 };
   const [stream] = await resolvePelisJuanitaStreams(media, config);
   assert.equal(stream?.provider, 'PelisJuanita');
-  assert.equal(stream?.url, 'https://fixture.test/s02e01.mp4');
+  assert.equal(stream?.url, 'https://media.fixture.test/s02e01.mp4');
   const episodes = requests.filter((url) => url.pathname === `${api}/episodes`);
   assert.deepEqual(episodes.map((url) => [url.searchParams.get('season'), url.searchParams.get('page')]), [['2', '1'], ['2', '2']]);
   assert.deepEqual(await resolvePelisJuanitaStreams({ ...media, episode: 3 }, config), []);

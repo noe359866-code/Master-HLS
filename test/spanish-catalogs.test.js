@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import { getBaseConfig } from '../src/config.js';
-import { resolveAllStreams } from '../src/providers/index.js';
+import { enabledProviderNames, resolveAllStreams } from '../src/providers/index.js';
 import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
 import { toStremioStream, verifyCandidateStream } from '../src/utils/stream.js';
@@ -72,17 +72,19 @@ test('LaMovie is registered and ignores related titles when extracting its playe
   assert.deepEqual(requests, ['/wp-api/v1/search', '/', '/pelicula/horizonte/', '/player/lm']);
 });
 
-test('retired sources cannot be re-enabled from deployment environment variables', async (t) => {
-  const config = getBaseConfig({ ENABLE_CINECALIDAD: '1', ENABLE_LAMOVIE: '1', ENABLE_PELISJUANITA: '1', PELISJUANITA_BASE_URL: 'https://fixture.test/' });
-  assert.equal(config.enableCineCalidad, false);
-  assert.equal(config.enableLaMovie, false);
-  assert.equal(config.enablePelisJuanita, false);
-  assert.equal(getBaseConfig({}).enablePelisJuanita, false);
-  assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '1' }).enablePelisJuanita, false);
-  assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '0' }).enablePelisJuanita, false);
-  assert.equal(config.pelisjuanitaBaseUrl, 'https://fixture.test');
+test('only MovieMaster, LaMovie, PelisJuanita and CinemaOS are configurable addon providers', async (t) => {
+  const defaults = getBaseConfig({});
+  assert.deepEqual(enabledProviderNames(defaults), ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']);
+  assert.deepEqual(enabledProviderNames(getBaseConfig({
+    ENABLE_MOVIEMASTER: '0', ENABLE_LAMOVIE: '0', ENABLE_PELISJUANITA: '0', ENABLE_CINEMAOS: '0',
+    ENABLE_CINECALIDAD: '1', ENABLE_MOVY: '1', ENABLE_TUNG_TUBE: '1',
+  })), []);
+  assert.equal(Object.hasOwn(defaults, 'enableCineCalidad'), false);
+  assert.equal(Object.hasOwn(defaults, 'enableMovy'), false);
+  assert.equal(Object.hasOwn(defaults, 'enableTungTube'), false);
+  assert.equal(defaults.pelisjuanitaBaseUrl, 'https://pelisjuanita.org');
   const fetchMock = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected request'); });
-  assert.deepEqual(await resolveLaMovieStreams({ type: 'movie', title: 'TMDB 123' }, config), []);
+  assert.deepEqual(await resolveLaMovieStreams({ type: 'movie', title: 'TMDB 123' }, defaults), []);
   assert.equal(fetchMock.mock.callCount(), 0);
 });
 

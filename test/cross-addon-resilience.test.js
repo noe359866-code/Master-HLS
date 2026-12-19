@@ -3,7 +3,7 @@ import http from 'node:http';
 import test from 'node:test';
 import { getBaseConfig, parseStremioId } from '../src/config.js';
 import { clearPublicAddonCaches } from '../src/public-addons.js';
-import { clearStreamCache, resolveAllStreams } from '../src/providers/index.js';
+import { clearStreamCache, PROVIDER_RESOLVERS, resolveAllStreams } from '../src/providers/index.js';
 import { createApp } from '../src/server.js';
 import { resolveMediaMetadata } from '../src/tmdb.js';
 import './helpers/hosts.js';
@@ -15,18 +15,25 @@ async function listen(t, handler) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-function videoAppOnly(metadataBase, providerBase) {
+function movieMasterOnly(metadataBase, providerBase = 'http://provider.fixture.test') {
   const config = {
     ...getBaseConfig({ NUVIO_BASE_URL: metadataBase, CINEMETA_BASE_URL: metadataBase }),
-    videoappBaseUrl: providerBase,
+    movieMasterDemoUrl: providerBase,
+    movieMasterApiUrl: providerBase,
     verifyStreams: false,
     logRequests: false,
     tmdbApiKey: '',
   };
-  for (const key of Object.keys(config)) {
-    if (key.startsWith('enable')) config[key] = key === 'enableVideoApp';
-  }
+  for (const key of Object.keys(config)) if (key.startsWith('enable')) config[key] = false;
+  config.enableMovieMaster = true;
   return config;
+}
+
+function mockMovieMaster(t, resolver) {
+  const entry = PROVIDER_RESOLVERS.find(([name]) => name === 'MovieMaster');
+  const previous = entry[2];
+  entry[2] = resolver;
+  t.after(() => { entry[2] = previous; clearStreamCache(); });
 }
 
 function json(res, status, value) {
@@ -50,7 +57,7 @@ test('an internal metadata outage cannot pin a partial title for six hours', asy
     }
     res.writeHead(404).end();
   });
-  const config = videoAppOnly(base, base);
+  const config = movieMasterOnly(base, base);
   const target = parseStremioId('movie', 'tt0816692');
   const now = Date.now;
   let offset = 0;
@@ -77,14 +84,12 @@ test('a missing metadata source cannot negative-cache streams from another addon
   const metadata = await listen(t, (_req, res) => json(res, 503, {}));
   let providerHits = 0;
   let ready = false;
-  const provider = await listen(t, (req, res) => {
-    if (req.url === '/e/movie/6888') {
-      providerHits++;
-      return res.end(ready ? '<video src="https://cdn.example.com/recovered.mp4"></video>' : '<html></html>');
-    }
-    res.writeHead(404).end();
+  const provider = await listen(t, (_req, res) => res.writeHead(404).end());
+  mockMovieMaster(t, async () => {
+    providerHits++;
+    return ready ? [{ url: 'https://cdn.example.com/recovered.mp4', format: 'mp4', provider: 'MovieMaster' }] : [];
   });
-  const config = videoAppOnly(metadata, provider);
+  const config = movieMasterOnly(metadata, provider);
   const addon = await listen(t, createApp({ baseConfig: config }));
 
   // Stremio received a TMDB ID from a different catalog. The metadata lookup
@@ -101,13 +106,11 @@ test('a missing metadata source cannot negative-cache streams from another addon
 
 test('an unexpected internal metadata error cannot prevent a direct-ID provider from answering', async (t) => {
   clearStreamCache();
-  const provider = await listen(t, (req, res) => {
-    if (req.url === '/e/movie/6890') {
-      return res.end('<video src="https://cdn.example.com/direct-id.mp4"></video>');
-    }
-    res.writeHead(404).end();
-  });
-  const config = videoAppOnly(provider, provider);
+  const provider = await listen(t, (_req, res) => res.writeHead(404).end());
+  mockMovieMaster(t, async () => [{
+    url: 'https://cdn.example.com/direct-id.mp4', format: 'mp4', provider: 'MovieMaster',
+  }]);
+  const config = movieMasterOnly(provider, provider);
   config.tmdbApiKey = 'legacy-personal-key';
   config.tmdbApiBase = 'invalid-api-base'; // fails inside the optional metadata lookup
   const result = await resolveAllStreams(parseStremioId('movie', 'tmdb:6890'), config);
@@ -127,14 +130,12 @@ test('positive but unverified links never remain in the stream cache for thirty 
     res.writeHead(404).end();
   });
   let providerHits = 0;
-  const provider = await listen(t, (req, res) => {
-    if (req.url === '/e/movie/6970') {
-      providerHits++;
-      return res.end('<video src="https://cdn.example.com/unverified.mp4"></video>');
-    }
-    res.writeHead(404).end();
+  const provider = await listen(t, (_req, res) => res.writeHead(404).end());
+  mockMovieMaster(t, async () => {
+    providerHits++;
+    return [{ url: 'https://cdn.example.com/unverified.mp4', format: 'mp4', provider: 'MovieMaster' }];
   });
-  const config = videoAppOnly(metadata, provider);
+  const config = movieMasterOnly(metadata, provider);
   const target = parseStremioId('movie', 'tmdb:6970');
   const now = Date.now;
   let offset = 0;
@@ -168,14 +169,12 @@ test('partial positive stream results expire quickly so localized titles can rec
     res.writeHead(404).end();
   });
   let providerHits = 0;
-  const provider = await listen(t, (req, res) => {
-    if (req.url === '/e/movie/6889') {
-      providerHits++;
-      return res.end('<video src="https://cdn.example.com/partial-result.mp4"></video>');
-    }
-    res.writeHead(404).end();
+  const provider = await listen(t, (_req, res) => res.writeHead(404).end());
+  mockMovieMaster(t, async () => {
+    providerHits++;
+    return [{ url: 'https://cdn.example.com/partial-result.mp4', format: 'mp4', provider: 'MovieMaster' }];
   });
-  const config = videoAppOnly(metadata, provider);
+  const config = movieMasterOnly(metadata, provider);
   const target = parseStremioId('movie', 'tt1234567');
   const now = Date.now;
   let offset = 0;

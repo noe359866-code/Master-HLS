@@ -1,7 +1,9 @@
 import * as cheerio from 'cheerio';
-import { remainingBudgetMs } from '../utils/context.js';
+import { getRequestContext, remainingBudgetMs } from '../utils/context.js';
 import { buildTitleQueries, resolvePageStreams, scoreTitle } from '../utils/embeds.js';
 import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
+import { upstreamRequestGate } from '../utils/rate-limit.js';
+import { providerAllowUrl } from './media-candidate.js';
 import { resolveWpApiStreams } from './cuevana3.js';
 
 // These adapters use public, server-rendered catalog and player pages. No
@@ -82,7 +84,11 @@ function pickEpisode(html, pageUrl, { season, episode }) {
   return best?.url || null;
 }
 
-function catalogResolver(provider, baseKey, defaultBase, { detailPath = DETAIL_PATH, matchSlug = false } = {}) {
+function catalogResolver(provider, baseKey, defaultBase, {
+  detailPath = DETAIL_PATH, matchSlug = false,
+  maxQueries = 2, searchPaths = ['/?s=', '/buscar?q='], maxEmbeds = 5,
+  minRequestIntervalMs = 0,
+} = {}) {
   return async (media, config = {}, { observe } = {}) => {
     if (!media || !['movie', 'series'].includes(media.type)) return [];
     if (media.type === 'series' && (!Number.isSafeInteger(media.season) || media.season < 0 ||
@@ -92,24 +98,34 @@ function catalogResolver(provider, baseKey, defaultBase, { detailPath = DETAIL_P
 
     const base = String(config[baseKey] || defaultBase).replace(/\/+$/, '');
     const budget = config.providerTimeoutMs || 15_000;
-    const load = (url, referer, maximum) => fetchText(url, {
-      headers: buildBrowserHeaders({ Referer: referer }), timeoutMs: Math.min(budget, maximum), retries: 0,
-    });
+    const configuredInterval = Number(config.lamovieMinIntervalMs ?? minRequestIntervalMs);
+    const interval = Number.isFinite(configuredInterval) ? Math.max(0, Math.min(5000, configuredInterval)) : 0;
+    const acceptUrl = providerAllowUrl(config, base, ['catalog', 'player', 'api'], provider.toLowerCase());
+    const load = async (url, referer, maximum) => {
+      await upstreamRequestGate(new URL(url).origin, interval, { signal: getRequestContext()?.signal });
+      return fetchText(url, {
+        headers: buildBrowserHeaders({ Referer: referer }), timeoutMs: Math.min(budget, maximum), retries: 0,
+        maxBytes: 2_000_000, acceptUrl,
+      });
+    };
 
     let best = null;
-    // Try the HTML search convention, then a common /buscar fallback only
-    // when neither localized title found a matching card.
-    for (const path of ['/?s=', '/buscar?q=']) {
-      for (const query of queries) {
+    let upstreamBlocked = false;
+    // Keep HTML fallback to the observed same-origin search routes and an
+    // explicit query cap; a 401/403/429 is a stop signal, never a reason to fan out.
+    for (const path of searchPaths) {
+      for (const query of queries.slice(0, Math.max(1, Math.min(4, maxQueries)))) {
         const url = `${base}${path}${encodeURIComponent(query)}`;
         const result = await load(url, `${base}/`, 3500);
         const detail = result.ok && result.text ? pickDetail(result.text, result.url || url, media, { detailPath, matchSlug }) : null;
         observe?.({ stage: 'search', requestedUrl: url, response: result, matched: Boolean(detail) });
+        if ([401, 403, 429].includes(result.status)) upstreamBlocked = true;
         if (detail && (!best || detail.score > best.score)) best = detail;
-        if (best?.score >= (media.year ? 120 : 100)) break;
+        if (upstreamBlocked || best?.score >= (media.year ? 120 : 100)) break;
       }
-      if (best) break;
+      if (upstreamBlocked || best) break;
     }
+    if (upstreamBlocked) return [];
     if (!best) return [];
 
     let watch = await load(best.url, best.referer, 5000);
@@ -135,7 +151,7 @@ function catalogResolver(provider, baseKey, defaultBase, { detailPath = DETAIL_P
     }
     return resolvePageStreams(watch.text, watchUrl, {
       provider, referer: watchUrl, language: 'No identificado',
-      timeoutMs: Math.min(budget, 6000), maxEmbeds: 5, scanSameOrigin: false,
+      timeoutMs: Math.min(budget, 6000), maxEmbeds: Math.max(1, Math.min(8, maxEmbeds)), scanSameOrigin: false,
     });
   };
 }
@@ -169,4 +185,8 @@ export async function resolveCineCalidadStreams(media, config = {}, { observe } 
   return resolveCineCalidadHtmlStreams(media, config, { observe });
 }
 
-export const resolveLaMovieHtmlStreams = catalogResolver('LaMovie', 'lamovieBaseUrl', 'https://lamovie.org');
+export const resolveLaMovieHtmlStreams = catalogResolver('LaMovie', 'lamovieBaseUrl', 'https://lamovie.org', {
+  maxQueries: 2,
+  searchPaths: ['/?s='],
+  maxEmbeds: 3,
+});

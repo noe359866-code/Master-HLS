@@ -294,31 +294,18 @@ test('targeted series metadata finds an episode beyond the generic 2,000-entry c
   assert.equal((await fetchNuvioMeta('series', id, config, { season: 1, episode: 2001 })).videos.length, 1);
 });
 
-test('end-to-end: IMDb ID without a TMDB key reaches a Spanish-only Pelis182 result and verified HLS', async (t) => {
+test('end-to-end: IMDb ID without a TMDB key reaches MovieMaster and returns verified HLS', async (t) => {
   let base = '';
-  const searches = [];
-  const fixtureServer = await fixture(t, (url, req, res) => {
+  const fixtureServer = await fixture(t, (url, _req, res) => {
     if (url.pathname === `/${LOCALE}/meta/movie/tt0816692.json`) return { data: { meta: MOVIE } };
     if (url.pathname === '/meta/movie/tt0816692.json') return { data: { meta: ORIGINAL } };
-    if (url.pathname === '/' && url.searchParams.has('s')) {
-      const search = url.searchParams.get('s');
-      searches.push(search);
+    if (url.pathname === '/e/movie/157336') {
       res.writeHead(200, { 'Content-Type': 'text/html' });
-      res.end(search === 'Interestelar'
-        ? '<section class="catalog-shell"><article class="p182-card"><a href="/interestelar/"><h3>Interestelar</h3><div class="p182-card__meta"><span>2014</span></div></a></article></section>'
-        : '<section class="catalog-shell"></section>');
+      res.end('<script>window.PM_UI="fixture-ui"</script>');
       return null;
     }
-    if (url.pathname === '/interestelar/') {
-      res.writeHead(200, { 'Content-Type': 'text/html' });
-      res.end('<article class="watch-page"><h1 class="watch-title">Interestelar</h1><section id="p182-theater"><iframe data-uvpi-src="/player/movie/"></iframe></section></article>');
-      return null;
-    }
-    if (url.pathname === '/player/movie/') {
-      res.writeHead(200, { 'Content-Type': 'text/html' });
-      res.end(`<video src="${base}/cdn/master.m3u8"></video>`);
-      return null;
-    }
+    if (url.pathname === '/servers') return { data: { servers: [{ id: 'one', lang: 'LAT' }] } };
+    if (url.pathname === '/video') return { data: { url: `${base}/cdn/master.m3u8`, type: 'application/vnd.apple.mpegurl', lang: 'LAT' } };
     if (url.pathname === '/cdn/master.m3u8') {
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
       res.end('#EXTM3U\n#EXT-X-VERSION:3\n');
@@ -327,14 +314,22 @@ test('end-to-end: IMDb ID without a TMDB key reaches a Spanish-only Pelis182 res
     return null;
   });
   base = fixtureServer.base;
-  const config = keyless(base, { pelis182BaseUrl: base, verifyStreams: true, providerTimeoutMs: 8000 });
-  for (const key of Object.keys(config)) if (key.startsWith('enable') && key !== 'enablePelis182') config[key] = false;
-  config.enablePelis182 = true;
+  const config = keyless(base, {
+    movieMasterDemoUrl: base,
+    movieMasterApiUrl: base,
+    movieMasterMaxServerLookups: 1,
+    verifyStreams: true,
+    providerTimeoutMs: 8000,
+  });
+  for (const key of Object.keys(config)) if (key.startsWith('enable')) config[key] = false;
+  config.enableMovieMaster = true;
   const result = await resolveAllStreams(parseStremioId('movie', MOVIE.id), config, { bypassCache: true });
   assert.deepEqual(result.meta.titles, ['Interestelar', 'Interstellar']);
-  assert.deepEqual(searches, ['Interestelar']);
   assert.equal(result.diagnostics.verifiedCandidates, 1);
   assert.equal(result.streams[0].url, `${base}/cdn/master.m3u8`);
+  for (const path of ['/e/movie/157336', '/servers', '/video', '/cdn/master.m3u8']) {
+    assert.ok(fixtureServer.requests.includes(path), `expected local request to ${path}`);
+  }
 });
 
 test('personal locale changes internal stream lookups, not the manifest or public routes', async (t) => {

@@ -6,7 +6,7 @@ import {
   getClientApp,
   verifyBudgetFor,
 } from './clientapps.js';
-import { MEDIA_HOST_RULES } from './utils/allowlist.js';
+import { MEDIA_HOST_RULES, SHARED_VIDEO_HOST_RULES } from './utils/allowlist.js';
 import { isAudioFilter, normalizeAudioFilter } from './utils/languages.js';
 
 /**
@@ -15,9 +15,9 @@ import { isAudioFilter, normalizeAudioFilter } from './utils/languages.js';
  * declares its catalog/player/API origins and the ones that also serve media.
  */
 export function getMediaAllowlist(providerIds = []) {
-  const wanted = providerIds.length ? new Set(providerIds) : null;
-  return MEDIA_HOST_RULES
-    .filter((rule) => !wanted || wanted.has(rule.id))
+  const wanted = providerIds.length ? new Set(providerIds) : new Set(['moviemaster', 'lamovie', 'pelisjuanita']);
+  return [...MEDIA_HOST_RULES, ...SHARED_VIDEO_HOST_RULES]
+    .filter((rule) => wanted.has(rule.id) || rule.id === 'shared-direct-embed' || rule.id === 'videoapp' || rule.id === 'vimeos' || rule.id === 'vidcloud')
     .map((rule) => ({
       id: rule.id,
       hosts: rule.hosts.map((host) => ({ host: host.host, roles: [...(host.roles || [])], subdomains: Boolean(host.subdomains) })),

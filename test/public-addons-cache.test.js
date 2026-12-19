@@ -3,7 +3,7 @@ import http from 'node:http';
 import test from 'node:test';
 import { clearPublicAddonCaches } from '../src/public-addons.js';
 import { getBaseConfig, parseStremioId } from '../src/config.js';
-import { clearStreamCache, resolveAllStreams } from '../src/providers/index.js';
+import { clearStreamCache, PROVIDER_RESOLVERS, resolveAllStreams } from '../src/providers/index.js';
 import './helpers/hosts.js';
 
 async function serverFor(t, handler) {
@@ -34,22 +34,21 @@ test('internal metadata and stream caches isolate Nuvio language, region and sou
   };
   const first = await serverFor(t, source('Uno'));
   const second = await serverFor(t, source('Dos'));
-  const provider = await serverFor(t, (req, res) => {
-    const url = new URL(req.url, 'http://fixture.test');
+  const provider = await serverFor(t, (_req, res) => res.writeHead(404).end());
+  const entry = PROVIDER_RESOLVERS.find(([name]) => name === 'MovieMaster');
+  const originalResolver = entry[2];
+  entry[2] = async () => {
     hits.provider++;
-    res.setHeader('Content-Type', 'text/html');
-    if (url.searchParams.has('s')) {
-      const query = url.searchParams.get('s');
-      return res.end(`<section class="catalog-shell"><article class="p182-card"><a href="/film/"><h3>${query}</h3><div class="p182-card__meta"><span>2014</span></div></a></article></section>`);
-    }
-    if (url.pathname === '/film/') return res.end(`<article class="watch-page"><h1>Film</h1><section id="p182-theater"><iframe data-uvpi-src="${provider}/player/"></iframe></section></article>`);
-    if (url.pathname === '/player/') return res.end('<video src="https://cdn.9bg.net/movie/video.mp4"></video>');
-    res.writeHead(404).end();
+    return [{ url: 'https://cdn.9bg.net/movie/video.mp4', format: 'mp4', provider: 'MovieMaster', language: 'LAT' }];
+  };
+  t.after(() => { entry[2] = originalResolver; clearStreamCache(); });
+  const base = getBaseConfig({
+    NUVIO_BASE_URL: first, CINEMETA_BASE_URL: first,
+    MOVIEMASTER_DEMO_URL: provider, MOVIEMASTER_API_URL: provider,
   });
-  const base = getBaseConfig({ NUVIO_BASE_URL: first, CINEMETA_BASE_URL: first, PELIS182_BASE_URL: provider });
   const config = { ...base, verifyStreams: false, tmdbApiKey: '' };
-  for (const key of Object.keys(config)) if (key.startsWith('enable') && key !== 'enablePelis182') config[key] = false;
-  config.enablePelis182 = true;
+  for (const key of Object.keys(config)) if (key.startsWith('enable')) config[key] = false;
+  config.enableMovieMaster = true;
   const localeEs = { ...config, metadataLanguage: 'es-ES' };
   const regionMx = { ...config, metadataRegion: 'MX' };
   const originDos = { ...config, nuvioBase: second };
@@ -69,5 +68,5 @@ test('internal metadata and stream caches isolate Nuvio language, region and sou
   assert.deepEqual([a, cached, b, c, d, e].map((r) => r.diagnostics.cacheHit), [false, true, false, false, false, false]);
   assert.ok([a, cached, b, c, d, e].every((r) => r.streams.length === 1));
   assert.equal(hits.meta, 6, 'four localized Nuvio fichas plus two isolated Cinemeta originals');
-  assert.equal(hits.provider, 15, 'the provider is not contacted on a stream-cache hit');
+  assert.equal(hits.provider, 5, 'the provider is not contacted on a stream-cache hit');
 });

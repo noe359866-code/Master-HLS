@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildMovyUrl, candidateFromMovyUrl } from '../src/providers/movy.js';
 import { getBaseConfig } from '../src/config.js';
+import { enabledProviderNames } from '../src/providers/index.js';
 import { buildManifest } from '../src/server.js';
 
 test('Movy builds safe TMDB movie and episode playback URLs', () => {
@@ -24,28 +25,21 @@ test('Movy accepts direct media and ignores initialization or subtitle files', (
   assert.equal(candidateFromMovyUrl('https://moon.goldenkite.top/embed.html'), null);
 });
 
-test('core original-language sources and StreamFlix Spanish catalogs are enabled; legacy sources stay retired', () => {
+test('only MovieMaster, LaMovie, PelisJuanita and CinemaOS are active by default', () => {
   const config = getBaseConfig({});
-  assert.equal(config.enableMovy, true);
-  assert.equal(config.enableSevenMovies, true);
-  assert.equal(config.enableFlyStream, true);
-  assert.equal(config.enableAnimeLatam, true);
-  assert.equal(config.enableAnimeFLV, true);
-  assert.equal(config.enableFlixLatam, true);
-  assert.equal(config.enableLatanime, true);
-  for (const key of Object.keys(config)) {
-    if (key.startsWith('enable') && !['enableMovy', 'enableSevenMovies', 'enableFlyStream', 'enableAnimeLatam', 'enableAnimeFLV', 'enableFlixLatam', 'enableLatanime'].includes(key)) {
-      assert.equal(config[key], false);
-    }
+  assert.equal(config.enableMovieMaster, true);
+  assert.equal(config.enableLaMovie, true);
+  assert.equal(config.enablePelisJuanita, true);
+  assert.deepEqual(enabledProviderNames(config), ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']);
+  assert.deepEqual(enabledProviderNames(getBaseConfig({
+    ENABLE_MOVIEMASTER: '0', ENABLE_LAMOVIE: '0', ENABLE_PELISJUANITA: '0', ENABLE_CINEMAOS: '0',
+    ENABLE_MOVY: '1', ENABLE_7MOVIES: '1', ENABLE_TUNG_TUBE: '1',
+  })), []);
+  for (const key of ['enableMovy', 'enableSevenMovies', 'enableTungTube', 'enableCineCalidad']) {
+    assert.equal(Object.hasOwn(config, key), false, `${key} must not be exposed in config`);
   }
-  assert.equal(getBaseConfig({ ENABLE_ANIMELATAM: '0' }).enableAnimeLatam, false);
-  assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
-  assert.equal(getBaseConfig({ ENABLE_FLIXLATAM: '0' }).enableFlixLatam, false);
-  assert.equal(getBaseConfig({ ENABLE_LATANIME: '0' }).enableLatanime, false);
-  assert.equal(getBaseConfig({ ENABLE_PELIS182: '1' }).enablePelis182, false);
-  assert.equal(getBaseConfig({ ENABLE_FLYSTREAM: '0' }).enableFlyStream, false);
   const manifest = buildManifest(config);
-  assert.match(manifest.description, /7 fuentes de vídeo/);
-  const off = buildManifest({ ...config, enableMovy: false, enableSevenMovies: false, enableFlyStream: false, enableAnimeLatam: false, enableAnimeFLV: false, enableFlixLatam: false, enableLatanime: false });
+  assert.match(manifest.description, /4 fuentes de vídeo/);
+  const off = buildManifest({ ...config, enableMovieMaster: false, enableLaMovie: false, enablePelisJuanita: false, enableCinemaOS: false });
   assert.match(off.description, /0 fuentes de vídeo/);
 });

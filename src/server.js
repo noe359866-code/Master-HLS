@@ -65,8 +65,8 @@ function getPublicBaseUrl(req, config) {
 }
 
 export function buildManifest(config, baseUrl = '') {
-  // Keep the manifest derived from the same registry used for resolution. With
-  // the default config this remains exactly the original seven sources.
+  // Keep the manifest derived from the same fixed registry used for resolution;
+  // the default configuration exposes MovieMaster, LaMovie and PelisJuanita.
   const activeProviders = enabledProviderNames(config);
 
   // Nuvio and Cinemeta only help resolve IMDb/TMDB IDs to titles internally.
@@ -346,18 +346,10 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
       streamOnly: true,
       directStreamsOnly: true,
       providers: {
-        movy: baseConfig.enableMovy,
-        sevenMovies: baseConfig.enableSevenMovies,
-        flyStream: baseConfig.enableFlyStream,
-      },
-      optInProviders: {
-        vixSrc: baseConfig.enableVixSrc,
-        rgShows: baseConfig.enableRgShows,
-        vidZee: baseConfig.enableVidZee,
-        mp4Hydra: baseConfig.enableMP4Hydra,
-        cineHDPlus: baseConfig.enableCineHDPlus,
-        verHdLink: baseConfig.enableVerHdLink,
-        tungTube: baseConfig.enableTungTube,
+        movieMaster: baseConfig.enableMovieMaster,
+        laMovie: baseConfig.enableLaMovie,
+        pelisJuanita: baseConfig.enablePelisJuanita,
+        cinemaOS: baseConfig.enableCinemaOS,
       },
       limits: {
         maxStreams: baseConfig.maxStreams,

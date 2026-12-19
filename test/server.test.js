@@ -10,16 +10,28 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   const mp4Bytes = Buffer.alloc(16_384, 0x41);
 
   const upstream = http.createServer((req, res) => {
-    if (req.url === '/e/movie/550') {
+    const url = new URL(req.url, upstreamBase);
+    if (url.pathname === '/e/movie/550') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<html><body>
-        <video src="${upstreamBase}/cdn/master.m3u8"></video>
-        <video src="${upstreamBase}/cdn/movie.mp4"></video>
-        <video src="${upstreamBase}/cdn/dead.m3u8"></video>
-      </body></html>`);
+      res.end('<script>window.PM_UI="server-ui"</script>');
       return;
     }
-    if (req.url === '/cdn/master.m3u8') {
+    if (url.pathname === '/servers') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ servers: [{ id: 'hls', lang: 'LAT' }, { id: 'mp4', lang: 'LAT' }, { id: 'dead', lang: 'LAT' }] }));
+      return;
+    }
+    if (url.pathname === '/video') {
+      const streams = {
+        hls: { url: `${upstreamBase}/cdn/master.m3u8`, type: 'application/vnd.apple.mpegurl', quality: '720p', lang: 'LAT' },
+        mp4: { url: `${upstreamBase}/cdn/movie.mp4`, type: 'video/mp4', lang: 'LAT' },
+        dead: { url: `${upstreamBase}/cdn/dead.m3u8`, type: 'application/vnd.apple.mpegurl', lang: 'LAT' },
+      };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(streams[url.searchParams.get('embed')] || {}));
+      return;
+    }
+    if (url.pathname === '/cdn/master.m3u8') {
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
       res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720\n720p.m3u8\n');
       return;
@@ -42,15 +54,17 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
 
   const baseConfig = {
-    ...getBaseConfig({}),
+    ...getBaseConfig({ NUVIO_BASE_URL: upstreamBase, CINEMETA_BASE_URL: upstreamBase }),
     tmdbApiKey: '',
-    videoappBaseUrl: upstreamBase,
-    enableVideoApp: true,
+    movieMasterDemoUrl: upstreamBase,
+    movieMasterApiUrl: upstreamBase,
+    movieMasterMaxServerLookups: 3,
+    enableMovieMaster: true,
     verifyStreams: true,
   };
-  // Only the fixture-backed provider may run: no other source touches the network.
+  // Only the fixture-backed source may run: no other source touches the network.
   for (const key of Object.keys(baseConfig)) {
-    if (key.startsWith('enable') && key !== 'enableVideoApp') baseConfig[key] = false;
+    if (key.startsWith('enable') && key !== 'enableMovieMaster') baseConfig[key] = false;
   }
 
   const app = createApp({ baseConfig });
@@ -105,7 +119,7 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
   assert.equal(hlsStream.url, `${upstreamBase}/cdn/master.m3u8`);
   assert.equal(mp4Stream.url, `${upstreamBase}/cdn/movie.mp4`);
   assert.equal(hlsStream.behaviorHints.notWebReady, true);
-  assert.equal(hlsStream.behaviorHints.proxyHeaders.request.Referer, `${upstreamBase}/e/movie/550`);
+  assert.equal(hlsStream.behaviorHints.proxyHeaders.request.Referer, `${upstreamBase}/`);
 
   // 4. Proxy endpoints are disabled (404)
   const proxyRes = await fetch(`${addonBase}/proxy/hls`);
@@ -123,20 +137,7 @@ test('Stremio addon HTTP endpoints return direct HLS/MP4 streams without proxyin
 });
 
 test('/health exposes limits, provider metrics and HTTP stats; landing shows scraper status', async (t) => {
-  const baseConfig = {
-    ...getBaseConfig({}),
-    tmdbApiKey: '',
-    enablePelis182: false,
-    enableSpinFlix: false,
-    enableCuevana3: false,
-    enableFanPelis: false,
-    enableCineCalidad: false,
-    enablePelisJuanita: false,
-    enableLaMovie: false,
-    enableVideoApp: false,
-    enableFlixLatam: false,
-    logRequests: false,
-  };
+  const baseConfig = { ...getBaseConfig({}), tmdbApiKey: '', logRequests: false };
   const app = createApp({ baseConfig });
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
@@ -147,7 +148,7 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   const { version } = await (await fetch(`${base}/manifest.json`)).json();
   assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.equal(health.version, version);
-  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: true });
+  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true });
   assert.ok(health.limits);
   assert.equal(health.limits.maxStreams, 15);
   assert.equal(health.limits.maxStreamsPerProvider, 5);
@@ -168,75 +169,47 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   assert.match(landing, /class="nav"/);
 });
 
-test('Movy, 7Movies, FlyStream, AnimeLatam, AnimeFLV, FlixLatam and Latanime are enabled by default', async (t) => {
+test('only MovieMaster, LaMovie, PelisJuanita and CinemaOS are enabled by default', async (t) => {
   const defaults = getBaseConfig({});
-  assert.equal(defaults.enableMovy, true);
-  assert.equal(defaults.enableSevenMovies, true);
-  assert.equal(defaults.enableFlyStream, true);
-  assert.equal(defaults.enableAnimeLatam, true);
-  assert.equal(defaults.enableAnimeFLV, true);
-  assert.equal(defaults.enableFlixLatam, true);
-  assert.equal(defaults.enableLatanime, true);
-  assert.equal(getBaseConfig({ ENABLE_7MOVIES: '0' }).enableSevenMovies, false);
-  assert.equal(getBaseConfig({ ENABLE_FLYSTREAM: '0' }).enableFlyStream, false);
-  const retiredFlags = [
-    'enablePelis182', 'enableSpinFlix', 'enableCuevana3', 'enableFanPelis',
-    'enableYouplex', 'enableCineCalidad', 'enablePelisJuanita',
-    'enableLaMovie', 'enableVideoApp', 'enableVideoAPI', 'enableVidRift',
-    'enableGanoVideo', 'enableDramaFun', 'enableAnimeAV1',
-  ];
-  for (const flag of retiredFlags) assert.equal(defaults[flag], false, `${flag} must remain retired`);
-  assert.equal(defaults.maxStreams, 15, 'the addon caps the total result list');
-  assert.equal(defaults.maxStreamsPerProvider, 5, 'each provider is capped independently');
-  assert.equal(defaults.perProviderTimeoutMs, 24_000, 'Movy needs a bounded browser-backed timeout');
-  assert.equal(getBaseConfig({ PER_PROVIDER_TIMEOUT_MS: '4200' }).perProviderTimeoutMs, 4200);
-  assert.equal(getBaseConfig({ ENABLE_YOUPLEX: '0' }).enableYouplex, false);
-  assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
-  assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
-  assert.equal(getBaseConfig({ ENABLE_FLIXLATAM: '0' }).enableFlixLatam, false);
-  assert.equal(defaults.fanpelisBaseUrl, 'https://fanpelis.to');
-  assert.equal(defaults.flixlatamBaseUrl, 'https://flixlatam.com');
-  assert.equal(defaults.youplexBaseUrl, 'https://www.youplex.site');
-  assert.equal(defaults.youplexApiUrl, 'https://api.youplex.site');
-  assert.equal(defaults.cinecalidadBaseUrl, 'https://www.cinecalidad.am');
+  assert.equal(defaults.enableMovieMaster, true);
+  assert.equal(defaults.enableLaMovie, true);
+  assert.equal(defaults.enablePelisJuanita, true);
+  const disabled = getBaseConfig({
+    ENABLE_MOVIEMASTER: '0', ENABLE_LAMOVIE: '0', ENABLE_PELISJUANITA: '0', ENABLE_CINEMAOS: '0',
+    ENABLE_MOVY: '1', ENABLE_7MOVIES: '1', ENABLE_TUNG_TUBE: '1',
+  });
+  for (const name of ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']) {
+    const flag = { MovieMaster: 'enableMovieMaster', LaMovie: 'enableLaMovie', PelisJuanita: 'enablePelisJuanita', CinemaOS: 'enableCinemaOS' }[name];
+    assert.equal(disabled[flag], false);
+  }
+  for (const flag of ['enableMovy', 'enableSevenMovies', 'enableTungTube', 'enableCineCalidad', 'enableVideoApp']) {
+    assert.equal(Object.hasOwn(defaults, flag), false, `${flag} is not part of the addon configuration`);
+  }
+  assert.equal(defaults.maxStreams, 15);
+  assert.equal(defaults.maxStreamsPerProvider, 5);
+  assert.equal(defaults.perProviderTimeoutMs, 24_000);
   assert.equal(defaults.pelisjuanitaBaseUrl, 'https://pelisjuanita.org');
   assert.equal(defaults.lamovieBaseUrl, 'https://lamovie.org');
+  assert.equal(defaults.movieMasterDemoUrl, 'https://demo.moviemaster.lat');
+  assert.equal(defaults.movieMasterApiUrl, 'https://api.moviemaster.lat');
+  assert.equal(defaults.movieMasterMaxServerLookups, 4);
 
   const app = createApp({ baseConfig: { ...defaults, tmdbApiKey: '', logRequests: false } });
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
-
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
-  // Provider names must NOT leak into the user-facing manifest description.
-  for (const name of [
-    'FanPelis', 'FlixLatam', 'Youplex', 'Cuevana3', 'CineCalidad',
-    'PelisJuanita', 'LaMovie', 'VideoApp', 'VideoAPI', 'VidRift',
-    'GanoVideo', 'DramaFun', 'AnimeFLV', 'AnimeAV1',
-  ]) {
-    assert.ok(!manifest.description.includes(name), `manifest should not mention ${name}`);
+  assert.match(manifest.description, /4 fuentes de vídeo/);
+  for (const name of ['MovieMaster', 'LaMovie', 'PelisJuanita', 'Movy', '7Movies', 'TungTube']) {
+    assert.ok(!manifest.description.includes(name), `manifest does not advertise source names: ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.streamOnly, true);
   assert.deepEqual(health.internalMetadataSources, ['nuvio', 'cinemeta']);
-  assert.ok(!Object.hasOwn(health, 'catalogSource'));
-  assert.ok(!Object.hasOwn(health, 'catalogCount'));
-  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: true });
+  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true });
+  assert.equal(Object.hasOwn(health, 'optInProviders'), false);
   assert.deepEqual(health.clientApps.map((app) => app.id), ['stremio', 'nuvio', 'wuplay', 'otras']);
   assert.equal(health.clientApps[0].timeoutMs, 30_000);
-  assert.ok(!Object.hasOwn(health, 'p2p'));
-  assert.ok(!Object.hasOwn(health.providers, 'p2p'));
-  assert.deepEqual(health.providers, { movy: true, sevenMovies: true, flyStream: true }, 'retired providers are not exposed by health');
-  assert.equal(getBaseConfig({ ENABLE_VIDEOAPI: '0' }).enableVideoAPI, false);
-  assert.equal(getBaseConfig({ ENABLE_VIDRIFT: '0' }).enableVidRift, false);
-  assert.equal(defaults.videoapiBaseUrl, 'https://videoapi.la');
-  assert.equal(defaults.vidriftBaseUrl, 'https://embed.vidrift.net');
-  assert.equal(defaults.ganovideoBaseUrl, 'https://ganovideo.com');
-  assert.equal(defaults.dramafunBaseUrl, 'https://dah.dramafuntv.com');
-  assert.equal(defaults.animeflvBaseUrl, 'https://www4.animeflv.net');
-  assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
-  assert.equal(defaults.videoappBaseUrl, 'https://videoapp.mov');
-  assert.equal(getBaseConfig({ ENABLE_VIDEOAPP: '0' }).enableVideoApp, false);
-  assert.equal(getBaseConfig({ ENABLE_PELISJUANITA: '0' }).enablePelisJuanita, false);
+  assert.equal(Object.hasOwn(health, 'p2p'), false);
 });

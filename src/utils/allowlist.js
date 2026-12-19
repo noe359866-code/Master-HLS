@@ -18,141 +18,39 @@
  *   - `api`         the JSON API origin the extractor queries;
  *   - `video`       an origin that also serves the media (CDN, relay, stream).
  *   - `subtitle`    an origin that serves only subtitle tracks (not video).
- * `subdomains: true` matches `x.<host>` as well (needed for rotating hosts such
- * as `dah.dramafuntv.com` / `embed.vidrift.net` / `cdn.vidrift.net`).
+ * `subdomains: true` matches `x.<host>` as well for upstreams with rotating
+ * subdomains. The default rules intentionally list only registered sources
+ * and shared embed hosts used by their extractors.
  *
  * Live mirrors move, so every provider can override its hosts through config
  * (`*_BASE_URL`); the defaults here are the documented origins.
  */
 
 export const MEDIA_HOST_RULES = [
-  /* --------------------------------- Movy --------------------------------- */
+  /* --------------------- Requested MovieMaster / LaMovie / PelisJuanita --- */
   {
-    id: 'movy',
+    id: 'moviemaster',
     hosts: [
-      { host: 'movy.sx', roles: ['catalog', 'player', 'api'], subdomains: true },
-      { host: 'moon.goldenkite.top', roles: ['video'] },
-      { host: 'olivewave.top', roles: ['video'], subdomains: true },
-      { host: 'mildtrail.top', roles: ['video'], subdomains: true },
-    ],
-  },
-  /* ----------------------------- 7Movies / VidLink ----------------------- */
-  {
-    id: 'sevenmovies',
-    hosts: [
-      { host: '7movies.ac', roles: ['catalog', 'player', 'api'], subdomains: true },
-      { host: 'vidlink.pro', roles: ['player', 'api'], subdomains: true },
-      { host: 'enc-dec.app', roles: ['api'], subdomains: true },
-      { host: 'hakunaymatata.com', roles: ['video'], subdomains: true },
-    ],
-  },
-  /* ------------------------------- FlyStream ----------------------------- */
-  {
-    id: 'flystream',
-    hosts: [
-      { host: 'flystream.net', roles: ['catalog', 'player', 'api', 'video'], subdomains: true },
-    ],
-  },
-
-  /* ------------------------------- VideoAPI ------------------------------ */
-  {
-    id: 'videoapi',
-    hosts: [
-      { host: 'videoapi.la', roles: ['catalog', 'player', 'api', 'video'], subdomains: true },
-      // VideoAPI's public generator still hands out VideoApp's player origin.
-      { host: 'videoapp.zip', roles: ['player', 'video'], subdomains: true },
-      { host: 'videoapp.mov', roles: ['player', 'video'], subdomains: true },
-    ],
-  },
-
-  /* -------------------------------- VidRift ------------------------------ */
-  {
-    id: 'vidrift',
-    hosts: [
-      { host: 'vidrift.net', roles: ['catalog', 'player', 'api', 'video'], subdomains: true },
-      { host: 'vidrift.in', roles: ['catalog', 'player', 'api', 'video'], subdomains: true },
-      // Relays and pre-warmed video servers reported by live captures.
-      { host: 'milkyway.cymru', roles: ['video'], subdomains: true },
-      { host: 'hscow.com', roles: ['video'], subdomains: true },
-      { host: 'wetki450sit.com', roles: ['video'], subdomains: true },
-      { host: 'hakunaymatata.com', roles: ['video'], subdomains: true },
-      // Orion / Evion / Vexon / BigBang / self-host failover relays.
-      { host: 'orion-cdn.net', roles: ['video'], subdomains: true },
-      { host: 'orionstream.net', roles: ['video'], subdomains: true },
-    ],
-  },
-
-  /* ------------------------------- GanoVideo ----------------------------- */
-  {
-    id: 'ganovideo',
-    hosts: [
-      { host: 'ganovideo.com', roles: ['catalog', 'player', 'video'], subdomains: true },
-      { host: 'ganoapp.com', roles: ['video'], subdomains: true },
-    ],
-  },
-
-  /* -------------------------------- DramaFun ----------------------------- */
-  {
-    id: 'dramafun',
-    hosts: [
-      { host: 'dramafuntv.com', roles: ['catalog', 'player', 'video'], subdomains: true },
-      { host: 'dah.dramafuntv.com', roles: ['catalog', 'player', 'video'] },
-    ],
-  },
-
-  /* --------------------- Opt-in direct HTTP providers -------------------- */
-  {
-    id: 'vixsrc',
-    hosts: [
-      { host: 'vixsrc.to', roles: ['catalog', 'player', 'api', 'video'], subdomains: true },
-      { host: 'vixcloud.co', roles: ['player', 'video'], subdomains: true },
-      { host: 'vix-content.net', roles: ['video'], subdomains: true },
-      { host: 'scws-content.net', roles: ['video'], subdomains: true },
+      { host: 'demo.moviemaster.lat', roles: ['catalog', 'player'], subdomains: false },
+      { host: 'api.moviemaster.lat', roles: ['catalog', 'player', 'api', 'video'], subdomains: false },
     ],
   },
   {
-    id: 'rgshows',
-    hosts: [
-      { host: 'rgshows.ru', roles: ['catalog', 'player'], subdomains: true },
-      { host: 'api.rgshows.ru', roles: ['api'] },
-      { host: 'lethe399key.com', roles: ['video'], subdomains: true },
-      { host: 'khdiamondcdn.asia', roles: ['video'], subdomains: true },
-      { host: 'moriartis.store', roles: ['video'], subdomains: true },
-    ],
+    id: 'lamovie',
+    hosts: [{ host: 'lamovie.org', roles: ['catalog', 'player', 'api'], subdomains: true }],
   },
   {
-    id: 'vidzee',
-    hosts: [
-      { host: 'vidzee.wtf', roles: ['catalog', 'player', 'api', 'video'], subdomains: true },
-    ],
+    id: 'pelisjuanita',
+    hosts: [{ host: 'pelisjuanita.org', roles: ['catalog', 'player', 'api'], subdomains: true }],
   },
+  /* --------------------- CinemaOS (MegaPlay, GPLv3 adaptation) ----------- */
   {
-    id: 'mp4hydra',
+    id: 'cinemaos',
     hosts: [
-      { host: 'mp4hydra.org', roles: ['catalog', 'player', 'api', 'video'], subdomains: true },
+      { host: 'arm.haglund.dev', roles: ['api'], subdomains: false },
+      { host: 'megaplay.buzz', roles: ['catalog', 'player', 'api', 'video'], subdomains: true },
     ],
   },
-  {
-    id: 'cinehdplus',
-    hosts: [
-      { host: 'cinehdplus.gratis', roles: ['catalog', 'player', 'api'], subdomains: true },
-      { host: 'cinehdplus.cam', roles: ['catalog', 'player', 'api'], subdomains: true },
-    ],
-  },
-  {
-    id: 'verhdlink',
-    hosts: [
-      { host: 'verhdlink.cam', roles: ['catalog', 'player', 'api'], subdomains: true },
-    ],
-  },
-  {
-    id: 'tungtube',
-    hosts: [
-      { host: 'media.tung.download', roles: ['catalog', 'player', 'api', 'subtitle'], subdomains: false },
-      { host: 'v.tung.download', roles: ['video'], subdomains: false },
-    ],
-  },
-
   /* --------------------- Shared direct embed extractors ------------------ */
   {
     id: 'shared-direct-embed',
@@ -186,10 +84,18 @@ export const MEDIA_HOST_RULES = [
  * can downgrade), so an embed page can never leak through as a stream.
  */
 export const SHARED_VIDEO_HOST_RULES = [
-  { id: 'videoapp', hosts: [{ host: 'videoapp.mov', roles: ['player', 'video'], subdomains: true }] },
   {
-    id: 'vidrift',
-    hosts: [{ host: 'embed.vidrift.net', roles: ['player', 'api', 'video'], subdomains: true }],
+    id: 'videoapp',
+    hosts: [
+      { host: 'videoapp.mov', roles: ['player', 'video'], subdomains: true },
+      { host: 'videoapp.zip', roles: ['player'], subdomains: true },
+      { host: 'videoapi.la', roles: ['player'], subdomains: true },
+    ],
+  },
+  {
+    id: 'vimeos',
+    hosts: ['vimeos.net', 'vimeos.com', 'vimeos.zip', 'vimeos.xyz', 'vimeos.site', 'vimeos.org', 'lamovie.link']
+      .map((host) => ({ host, roles: ['player', 'video'], subdomains: true })),
   },
   {
     id: 'vidcloud',

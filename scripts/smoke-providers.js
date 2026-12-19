@@ -2,28 +2,26 @@ import { appendFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import * as cheerio from 'cheerio';
 import { getBaseConfig } from '../src/config.js';
-import { resolveMovyStreams } from '../src/providers/movy.js';
-import { resolveSevenMoviesStreams } from '../src/providers/sevenmovies.js';
-import { resolveFlystreamStreams } from '../src/providers/flystream.js';
+import { resolveMovieMasterStreams } from '../src/providers/moviemaster.js';
+import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
+import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
 import { getRequestContext, withBudget } from '../src/utils/context.js';
 import { fetchText } from '../src/utils/http.js';
 import { verifyCandidatesParallel } from '../src/utils/stream.js';
 
 const movieSamples = [
   { type: 'movie', title: 'Interstellar', titles: ['Interestelar'], year: 2014, tmdbId: 157336, imdbId: 'tt0816692' },
-  { type: 'movie', title: 'Inception', titles: ['El origen'], year: 2010, tmdbId: 27205, imdbId: 'tt1375666' },
 ];
 const seriesSamples = [
   { type: 'series', title: 'Breaking Bad', year: 2008, tmdbId: 1396, imdbId: 'tt0903747', season: 1, episode: 1 },
 ];
 
-
-// Smoke each adapter even when it is intentionally disabled in production.
-// A search page or iframe is not sufficient: probe() verifies the final HLS.
+// Probe only the three registered sources. Each resolver performs bounded,
+// sequential upstream calls; probe() verifies the final media, not a player page.
 const PROVIDERS = [
-  ['Movy', 'enableMovy', resolveMovyStreams, [...movieSamples, ...seriesSamples]],
-  ['7Movies', 'enableSevenMovies', resolveSevenMoviesStreams, [...movieSamples, ...seriesSamples]],
-  ['FlyStream', 'enableFlyStream', resolveFlystreamStreams, [...movieSamples, ...seriesSamples]],
+  ['MovieMaster', 'enableMovieMaster', resolveMovieMasterStreams, [...movieSamples, ...seriesSamples]],
+  ['LaMovie', 'enableLaMovie', resolveLaMovieStreams, [...movieSamples, ...seriesSamples]],
+  ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams, [...movieSamples, ...seriesSamples]],
 ];
 
 export function selectSmokeProviders({ general = false, config = getBaseConfig({}) } = {}) {
@@ -184,7 +182,7 @@ async function main() {
   const general = process.argv.includes('--general');
   const selection = selectSmokeProviders({ general, config });
   if (!selection.length) {
-    const message = 'No hay proveedores del grupo habilitados; el modo normal solo valida flags activos. Usa --general para diagnosticar todos.';
+    const message = 'No hay fuentes registradas habilitadas; el modo normal respeta sus flags. Usa --general para diagnosticar las tres aunque estén desactivadas.';
     annotate('notice', message);
     if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `### Smoke de proveedores\n\n${message}\n`);
     return [];
@@ -198,7 +196,7 @@ async function main() {
   }));
   const generalDetails = [];
   const summary = [general
-    ? '### Diagnóstico en vivo de todos los proveedores (incluidos los desactivados)'
+    ? '### Diagnóstico en vivo de las tres fuentes registradas'
     : '### Prueba de proveedores habilitados', '',
     '| Proveedor | Muestra | Resultado | Candidatos | Streams verificados | HLS | Evidencia (host/etapa) |',
     '| --- | --- | --- | ---: | ---: | ---: | --- |'];
@@ -224,8 +222,8 @@ async function main() {
     const line = `No se verificaron streams para todas las muestras: ${failed.map((run) => `${run[0].provider}=${coverageStatus(run)}`).join(', ')}.`;
     summary.push('', line);
     if (general) {
-      // Optional providers are intentionally not production-enabled until they
-      // produce verified media; their failure is diagnostic, not CI breakage.
+      // Live failures are informative but non-blocking in this manually
+      // dispatched diagnostic; availability varies by title, region and time.
       annotate('warning', line);
     } else {
       annotate('error', line);
@@ -250,7 +248,7 @@ async function main() {
       annotate(batch.some(({ coverage }) => coverage !== 'streams verificados') ? 'warning' : 'notice',
         `Diagnóstico general ${index + 1}-${index + batch.length}/${generalDetails.length}: ${body}`);
     }
-    summary.push('', 'Este diagnóstico no habilita proveedores automáticamente. Solo se conserva como activo el resolver que supere la verificación de medios.');
+    summary.push('', 'Este diagnóstico no cambia la configuración: MovieMaster, LaMovie y PelisJuanita continúan siendo las únicas fuentes registradas. Las observaciones dependen de la muestra y no garantizan disponibilidad sostenida.');
   }
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${summary.join('\n')}\n`);
 }

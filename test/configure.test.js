@@ -18,6 +18,7 @@ test('legacy installations keep stream preferences and locale but ignore retired
   const preferences = {
     tmdb: 'my-tmdb-key', lang: 'es-ES', region: 'MX', types: ['movie'],
     cats: ['estrenos', 'accion', 'netflix'], maxStreams: 8, maxStreamsPerProvider: 3,
+    enableMovy: true, enableVideoAPI: true, enableTungTube: true, enabledProviders: ['Movy'],
   };
   const parsed = parseUserConfig(encodeUserConfig({ ...preferences, ...legacyPreferences }));
   assert.deepEqual(parsed, {
@@ -85,7 +86,7 @@ test('audio preferences are independent, validated and exposed by configure/heal
   assert.doesNotThrow(() => new Script(page.match(/<script>([\s\S]+?)<\/script>/)[1]));
   const health = await (await fetch(`${origin}/health`)).json();
   assert.equal(health.limits.audioLanguage, 'tur');
-  assert.equal(health.optInProviders.tungTube, false);
+  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true });
 });
 
 test('configurator reflects deployment metadata defaults, not fixed es-MX/US values', async (t) => {
@@ -264,16 +265,24 @@ test('configured stream endpoint only returns direct results, even for old P2P-o
   const hits = { direct: 0, p2p: 0 };
   let upstreamUrl;
   const api = http.createServer((req, res) => {
-    const path = new URL(req.url, upstreamUrl).pathname;
-    if (path === '/e/movie/921234') {
+    const url = new URL(req.url, upstreamUrl);
+    if (url.pathname === '/e/movie/921234') {
       hits.direct++;
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      return res.end(`<html><body>${Array.from({ length: 4 }, (_, i) =>
-        `<video src="${upstreamUrl}/file/${i}/1080p.mp4"></video>`).join('')}</body></html>`);
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end('<script>window.PM_UI="fixture-ui"</script>');
     }
-    res.setHeader('Content-Type', 'application/json');
-    if (path.endsWith('/stream/movie/tt9212345.json')) {
+    if (url.pathname === '/servers') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ servers: [{ id: 'one', lang: 'LAT' }, { id: 'two', lang: 'LAT' }] }));
+    }
+    if (url.pathname === '/video') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      const index = url.searchParams.get('embed') === 'one' ? 0 : 1;
+      return res.end(JSON.stringify({ url: `${upstreamUrl}/file/${index}/1080p.mp4`, type: 'video/mp4', lang: 'LAT' }));
+    }
+    if (url.pathname === '/stream/movie/tt9212345.json') {
       hits.p2p++;
+      res.setHeader('Content-Type', 'application/json');
       return res.end(JSON.stringify({ streams: Array.from({ length: 4 }, (_, i) => ({
         name: 'Torrentio 1080p', title: 'Fixture 1080p WEB-DL Latino', infoHash: String(i + 1).repeat(40),
       })) }));
@@ -301,12 +310,13 @@ test('configured stream endpoint only returns direct results, even for old P2P-o
   const baseConfig = getBaseConfig({});
   for (const key of Object.keys(baseConfig)) if (key.startsWith('enable')) baseConfig[key] = false;
   Object.assign(baseConfig, {
-    enableVideoApp: true,
-    // Even legacy in-memory settings cannot reactivate the removed provider.
+    enableMovieMaster: true,
+    // Even legacy in-memory settings cannot reactivate a retired torrent source.
     enableP2P: true,
     tmdbApiKey: 'test-key',
-    videoappBaseUrl: upstreamUrl,
-    torrentioBaseUrl: upstreamUrl,
+    movieMasterDemoUrl: upstreamUrl,
+    movieMasterApiUrl: upstreamUrl,
+    movieMasterMaxServerLookups: 2,
     verifyStreams: false,
     logRequests: false,
   });

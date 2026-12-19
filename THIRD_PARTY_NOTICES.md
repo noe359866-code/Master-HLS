@@ -1,5 +1,21 @@
 # Avisos de terceros
 
+## CinemaOS — MegaPlay (GPL-3.0)
+
+`src/providers/cinemaos.js` adapta la lógica del scraper MegaPlay de CinemaOS TV App:
+
+- Proyecto: `cinema-os/CinemaOS-TV-App`, rama `cinemaos`
+- Archivo de referencia: `plugins/cinemaos/cinemaos-megaplay.js` (versión 1.1.2 según `plugins/cinemaos/manifest.json`)
+- Commit consultado: `467c30e4e70a696c8e564a715c336e8faf38861f`
+- Origen: https://github.com/cinema-os/CinemaOS-TV-App
+- Licencia: GNU General Public License v3.0 (texto completo en [LICENSE](LICENSE))
+
+Cambios respecto al original: el descifrado AES-256-CBC se hace localmente con `node:crypto` (no con `crypto-js` ni con el servicio remoto `enc-dec.app`); las peticiones usan los fetchers con presupuesto y las políticas de host de Master-HLS; el mapeo ARM, la selección de temporada y la salida se reescribieron para el contrato de resolvers; y solo se devuelven candidatos HLS directos que pasan la allowlist de medios. Esta adaptación no incluye los módulos Anikoto, AnimeWorld, KickAssAnime, AniZone ni Reanime de CinemaOS. La disponibilidad de MegaPlay y de sus datos no está garantizada, y no se han hecho pruebas live.
+
+El resto del código de Master-HLS conserva la dedicación CC0 1.0 de su autor original; la distribución del proyecto en conjunto se realiza bajo GPLv3 por la adaptación de CinemaOS.
+
+---
+
 ## TungTube — referencia de contrato
 
 La integración `src/providers/tungtube.js` se contrastó con el adaptador público de:

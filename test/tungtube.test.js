@@ -344,6 +344,7 @@ test('TungTube resolver performs bounded same-origin play and never emits torren
     providerTimeoutMs: 5000,
     audioLanguage: 'tur',
     verifyStreams: false,
+    mediaHostAllowlist: 'v.tung.download:video',
   };
   const streams = await resolveTungTubeStreams(SERIES, config);
   assert.equal(streams.length, 1);
@@ -408,7 +409,7 @@ test('TungTube applies the subtitle role to tracks discovered after play', async
     providerTimeoutMs: 5000,
     audioLanguage: 'tur',
     strictMediaHostAllowlist: true,
-    mediaHostAllowlist: 'localhost:api',
+    mediaHostAllowlist: 'localhost:api,v.tung.download:video',
     verifyStreams: false,
   };
   const restricted = await resolveTungTubeStreams(MOVIE, config);
@@ -418,17 +419,16 @@ test('TungTube applies the subtitle role to tracks discovered after play', async
 
   const separated = await resolveTungTubeStreams(MOVIE, {
     ...config,
-    mediaHostAllowlist: 'localhost:api|subtitle',
+    mediaHostAllowlist: 'localhost:api|subtitle,v.tung.download:video',
   });
   assert.equal(separated.length, 1);
   assert.deepEqual(separated[0].subtitles.map((track) => track.url), [`${base}/subs/es.vtt`]);
   assert.equal(subtitleHits, 1, 'the subtitle role admits the VTT without granting it a video role');
 });
 
-test('TungTube remains opt-in and does not change the seven default sources', () => {
-  const config = getBaseConfig({});
-  assert.equal(config.enableTungTube, false);
-  assert.equal(enabledProviderNames(config).includes('TungTube'), false);
-  assert.equal(enabledProviderNames(config).length, 7);
-  assert.equal(enabledProviderNames({ ...config, enableTungTube: true }).includes('TungTube'), true);
+test('TungTube is not exposed or registered as an addon provider', () => {
+  const config = getBaseConfig({ ENABLE_TUNG_TUBE: '1' });
+  assert.equal(Object.hasOwn(config, 'enableTungTube'), false);
+  assert.deepEqual(enabledProviderNames(config), ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']);
+  assert.equal(enabledProviderNames({ ...config, enableTungTube: true }).includes('TungTube'), false);
 });

@@ -1,5 +1,7 @@
 # Revisión live de proveedores — 17 de diciembre de 2026
 
+> **Archivo histórico, no estado vigente.** Esta revisión y sus recomendaciones describen la configuración del 17-12-2026. Desde la migración actual, solo MovieMaster, LaMovie y PelisJuanita están registradas y activas por defecto; las recomendaciones de mantener Pelis182 o AnimeAV1 activos ya no aplican. Consulta el [README vigente](../README.md). La migración actual no incluye validación en vivo.
+
 ## Método y límites
 
 Se ejecutó el workflow [Proveedores en vivo, run 49957548101](https://github.com/noe359866-code/Master-HLS/actions/runs/49957548101), sobre el commit `31ca4de`, contra los **16 adaptadores conservados**. Usó tres muestras de películas y series (`Interstellar`, `Inception`, `Breaking Bad S1E1`) y una de anime (`Dan Da Dan S1E2`, para AnimeFLV y AnimeAV1). Para cada candidato, la prueba intentó verificar una respuesta HLS real; una ficha, iframe o URL candidata no cuenta como reproducción probada. Las condiciones de una red de GitHub Actions pueden diferir de las del usuario o de Beamup.

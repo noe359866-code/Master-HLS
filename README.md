@@ -1,6 +1,6 @@
 # Fanpelis — Addon de Stremio
 
-Addon de Stremio **solo para resolver streams** de películas, series y anime: el manifiesto anuncia exclusivamente `stream` (HLS, MP4, MKV y DASH), sin `catalog` ni `meta`, y esas rutas públicas devuelven 404. [Nuvio](https://catalog.nuvio.tv/manifest.json) y [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) se consultan **solo internamente** para asociar IDs IMDb/TMDB a títulos, alias y episodios: no hace falta una clave TMDB personal. La reproducción depende de proveedores de vídeo independientes y de tu red; un título localizado o un enlace verificado en una muestra no garantiza disponibilidad general. Movy y FlyStream requieren Chromium en el servidor (Render y Docker lo instalan desde la configuración del proyecto); 7Movies usa endpoints HTTP.
+Addon de Stremio **solo para resolver streams** de películas y series: el manifiesto anuncia exclusivamente `stream` (HLS, MP4, MKV y DASH), sin `catalog` ni `meta`, y esas rutas públicas devuelven 404. [Nuvio](https://catalog.nuvio.tv/manifest.json) y [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) se consultan **solo internamente** para asociar IDs IMDb/TMDB a títulos, alias y episodios: no hace falta una clave TMDB personal. MovieMaster, LaMovie, PelisJuanita y CinemaOS (MegaPlay) son las únicas fuentes registradas y activas por defecto; la reproducción depende de esos upstreams y de tu red, por lo que una muestra no garantiza disponibilidad general.
 
 ## Marca
 
@@ -9,35 +9,22 @@ Addon de Stremio **solo para resolver streams** de películas, series y anime: e
 - **Fondo:** `public/hero.jpg`, hero cinematográfico negro/navy con destellos azul Prime (`#00A8E1`).
 - Los archivos se sirven en `/assets/*`. El manifiesto expone URLs absolutas y versionadas en `logo` y `background`. El cliente de Stremio decide en qué pantallas muestra el fondo.
 
-## Proveedores de vídeo
+## Fuentes de vídeo
 
-El addon mantiene **Movy, 7Movies y FlyStream** como fuentes de audio original, y activa también **AnimeLatam**, **AnimeFLV**, **FlixLatam** y **Latanime** como fuentes de catálogos en español. Latanime resuelve series de temporada 1; AnimeLatam se consulta para títulos de anime. Esto sigue siendo un resolvedor: no publica catálogos ni garantiza que haya una pista concreta disponible. FlyStream entrega al reproductor la cookie temporal de su challenge junto con la fila del stream para que pueda abrir el HLS. Por ese motivo, si el servicio es público o compartido, desactívalo con `ENABLE_FLYSTREAM=0`; el valor por defecto `1` cumple el modo solicitado y conviene usarlo solo si aceptas que los clientes que consulten el addon reciban esa sesión.
+MovieMaster, LaMovie, PelisJuanita y CinemaOS (MegaPlay) son las **únicas fuentes registradas y habilitadas por defecto**. Las cuatro pueden apagarse con sus flags `ENABLE_*`; ningún flag antiguo ni una preferencia personal puede registrar o reactivar los adaptadores históricos que aún permanecen en el repositorio.
 
-- **Movy**: abre el reproductor en Chromium y captura URLs directas HLS/MP4/MKV; películas usan `/movie/{tmdbId}?play=true` y episodios `/tv/{tmdbId}/{temporada}/{episodio}?play=true`. Configura `ENABLE_MOVY=0` para apagarlo y `MOVY_BASE_URL` para cambiar el origen.
-- **7Movies**: consulta el servicio de resolución de VidLink con el ID TMDB y, si no hay stream, prueba el endpoint de descargas directas del sitio. Solo se devuelven URLs HLS/MP4/MKV que pasan los filtros/verificación del addon. Configura `ENABLE_7MOVIES=0` para apagarlo.
-- **FlyStream**: usa Chromium para establecer una sesión del navegador y consultar `/api/streams`; acepta únicamente URLs HLS/MP4/MKV del propio dominio y envía la cookie de sesión al reproductor. Está activo por defecto (`ENABLE_FLYSTREAM=1`); `ENABLE_FLYSTREAM=0` lo desactiva. `FLYSTREAM_CHROMIUM_EXECUTABLE` puede indicar el binario (si no, usa `MOVY_CHROMIUM_EXECUTABLE`/`CHROME_PATH`).
-- **AnimeLatam**: consulta su endpoint público de Stremio, envía el ID del título/episodio y reenvía únicamente enlaces directos HTTP(S). Según su proyecto, agrega fuentes de anime identificadas como doblaje latino. Se activa por defecto (`ENABLE_ANIMELATAM=1`); puedes cambiar su base con `ANIMELATAM_BASE_URL`.
-- **AnimeFLV**: usa el adaptador local con atribución/licencia MIT que ya forma parte del proyecto; resuelve el catálogo del sitio en español a HLS/MP4/MKV directos. Se activa por defecto (`ENABLE_ANIMEFLV=1`) y se puede apagar con `ENABLE_ANIMEFLV=0`.
-- **FlixLatam**: adaptación propia e independiente del catálogo/reproductor utilizado por StreamFlix Reborn; se activa por defecto (`ENABLE_FLIXLATAM=1`). El sitio requiere resolver sus reproductores y su disponibilidad puede variar.
-- **Latanime**: adaptación propia e independiente del sitio de anime en español que StreamFlix Reborn incluye; se activa por defecto (`ENABLE_LATANIME=1`) y resuelve episodios de temporada 1. El sitio usa IDs propios, así que solo se busca por títulos/metadatos y la coincidencia puede no existir.
+| Fuente | Resolución | Variables específicas | Límites upstream |
+| --- | --- | --- | --- |
+| **MovieMaster** | API por ID, con consulta secuencial de servidores de player | `MOVIEMASTER_DEMO_URL`, `MOVIEMASTER_API_URL`, `MOVIEMASTER_MAX_SERVER_LOOKUPS`, `MOVIEMASTER_MIN_INTERVAL_MS` | 4 servidores por defecto (máximo 8); mínimo 1 s entre consultas |
+| **LaMovie** | API primero; fallback HTML limitado para búsqueda y selección exacta de episodio | `LAMOVIE_BASE_URL`, `LAMOVIE_API_URL`, `LAMOVIE_MIN_INTERVAL_MS` | Consultas/páginas/embeds acotados; mínimo 1 s entre peticiones |
+| **PelisJuanita** | API de catálogo paginada y player asociado a la ficha/episodio exacto | `PELISJUANITA_BASE_URL`, `PELISJUANITA_MIN_INTERVAL_MS` | Hasta dos páginas de episodio; máximo 3 embeds; mínimo 1 s entre peticiones |
+| **CinemaOS (MegaPlay)** | Adaptación GPLv3 del scraper MegaPlay de CinemaOS: ID anime → ARM → `megaplay.buzz`; descifrado AES local | `CINEMAOS_ARM_BASE_URL`, `CINEMAOS_MEGAPLAY_BASE_URL`, `ENABLE_CINEMAOS` | Solo anime (MAL/AniList/Kitsu o TMDB mapeado por ARM); SUB y DUB como HLS directo; sin descifrado remoto. Puede no devolver streams. |
 
-### Fuentes HTTP directas opcionales
+Los intervalos configurables se limitan a **1–5 segundos** y comparten una compuerta FIFO por origen. Los timeouts, topes de resultados, protección SSRF, validación de cada redirect y verificación de HLS/MP4/MKV se aplican además a las tres fuentes. Sus resolvers usan HTTP; la reproducción final depende del CDN, del cliente y de la red y no se garantiza por título.
 
-Estas incorporaciones usan HTTP directo, sin Chromium ni MediaFlow, y **están desactivadas por defecto**. Su presencia en el código no significa que el mirror esté disponible hoy; hay que activarlos únicamente después de validar HLS/MP4/MKV desde la red de despliegue.
+Los extractores compartidos de reproductores (incluidos Vimeos, VideoApp y otros embeds directos) son componentes de parsing, **no fuentes registradas adicionales**. Solo se invocan cuando una de las fuentes activas devuelve un player compatible. Los adaptadores históricos pueden permanecer para pruebas o consulta, pero sus flags/variables antiguas se ignoran y el registro fijo impide volver a activarlos desde el entorno o la configuración del usuario.
 
-| Proveedor | Activación y origen | Contrato implementado |
-| --- | --- | --- |
-| **VixSrc** | `ENABLE_VIXSRC=1`, `VIXSRC_BASE_URL` | Películas `/movie/{tmdb}` y episodios `/tv/{tmdb}/{s}/{e}`; conserva la query firmada, exige token y expiración futura y no inventa audio inglés. |
-| **RgShows** | `ENABLE_RGSHOWS=1`, `RGSHOWS_BASE_URL`, `RGSHOWS_REFERER_URL` | API `/main/movie/{tmdb}` y `/main/tv/{tmdb}/{s}/{e}`; acepta HLS/MP4/MKV explícitos y rechaza destinos VidZee para evitar bucles. |
-| **VidZee** | `ENABLE_VIDZEE=1`, `VIDZEE_BASE_URL`, `VIDZEE_REFERER_URL` | Consulta los servidores 3/4/5 con ID TMDB y `ss`/`ep` exactos; cada fuente debe ser HLS/MP4/MKV y pasar la allowlist. |
-| **MP4Hydra** | `ENABLE_MP4HYDRA=1`, `MP4HYDRA_BASE_URL` | POST multipart acotado con slugs localized/originales; exige ID, título/año en películas y `SxxEyy` exacto en series. No contiene una clave TMDB embebida. |
-| **CineHDPlus** | `ENABLE_CINEHDPLUS=1`, `CINEHDPLUS_BASE_URL` | Series: búsqueda por TMDB, comparación de título/año y mirrors del episodio exacto; no toma la primera tarjeta ni sustituye otro capítulo. |
-| **VerHdLink** | `ENABLE_VERHDLINK=1`, `VERHDLINK_BASE_URL` | Películas por IMDb `/movie/{imdb}`; separa Latino, Castellano y Subtitulado, limita mirrors y excluye enlaces internos/fullhd. |
-| **TungTube** | `ENABLE_TUNG_TUBE=1`, `TUNGTUBE_BASE_URL` (default `https://media.tung.download`) | TMDB en `/api/streams/movie|tv/{id}` y `/api/title/...`; POST same-origin `/api/play` con temporada/episodio exactos. Solo acepta el archivo servido si coincide con título/episodio y es MP4/HLS/MKV; rechaza magnets y races ambiguos. Subtítulos VTT opcionales por IMDb/episodio, con allowlist y sonda propia. |
-
-Los extractores compartidos **Dropload, SuperVideo, SaveFiles, Vidora, Fsst y StreamEmbed** se invocan desde esos catálogos cuando aparece un embed compatible. Conservan las URLs literales (incluidas las rutas con `,.urlset/`), las calidades MP4 declaradas y los encabezados propios del host; rechazan archivos borrados, caducados, bloqueados o en procesamiento. StreamEmbed parsea JSON acotado y nunca ejecuta JavaScript ni sustituye plantillas `${...}`.
-
-Todas estas rutas exigen IDs y temporada/episodio exactos, idiomas declarados —`No identificado` cuando no hay evidencia—, formatos reproducibles, timeouts, allowlist de embeds y de cada redirect, y protección SSRF. Las URLs firmadas se descartan al entrar en su margen de seguridad; la caché se limita a su expiración y a cinco minutos cuando el nuevo adaptador no reconoce una expiración. Las siete fuentes activas por defecto no cambian.
+El smoke externo de proveedores es manual (`workflow_dispatch`) para no contactar upstreams en cada push. En esta migración no se validó ningún proveedor en vivo. El máximo del addon es **15 resultados** (`MAX_STREAMS`) y **5 por fuente** (`MAX_STREAMS_PER_PROVIDER`).
 
 ### Filtro de audio por instalación
 
@@ -45,23 +32,19 @@ Todas estas rutas exigen IDs y temporada/episodio exactos, idiomas declarados �
 
 Solo se etiqueta un audio cuando hay evidencia en campos de audio o en el nombre de release. Subtítulos, `contentLanguage`, códecs (HEVC/AAC/AV1), el título de la película o una pista HLS de subtítulos **no** se usan para inferirla. `Dual`/`Multi` pueden coincidir con cada idioma que declaran; `unknown` significa precisamente que no hay evidencia suficiente. Los alias históricos de proveedores se conservan para no romper instalaciones anteriores.
 
-El contrato TungTube se contrastó con [justemir84/justiesel-84](https://github.com/justemir84/justiesel-84), commit `9cddf92109a4cb56086d09c90f3c021490afec11`, cuyo `LICENSE` declara MIT (Copyright (c) 2026 justemir84); la atribución está en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). La implementación de este repositorio es propia y no copia el adaptador Nuvio/Hermes. **No se ha validado una respuesta JSON real ni reproducción desde el despliegue**: las fixtures locales prueban rutas, parsers, límites y seguridad, pero no certifican disponibilidad, idiomas, HLS/MKV/multi-audio/4K ni reproducción actual del servicio.
+La atribución de TungTube se conserva en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) porque su adaptador histórico permanece en el repositorio, pero no está registrado ni se activa mediante configuración.
 
-- Las filas de estos tres proveedores se marcan **Audio original** en la interfaz. Si un manifiesto declara una pista de idioma identificable, la verificación puede sustituir esa etiqueta por el idioma detectado; el rótulo de proveedor no garantiza que cada título tenga pista VO disponible.
-- Docker instala Chromium; Render lo instala mediante `apt.txt`. Los resolvers se implementaron independientemente a partir de los contratos de API descritos en [direct-streams-providers](https://github.com/phuanh004/direct-streams-providers); ese repositorio indica MIT en su README, pero no publica un archivo `LICENSE`, y no se copió su código.
-- Las 16 fuentes históricas permanecen retiradas; sus antiguos flags no se leen ni se reactivan.
+Las etiquetas de idioma proceden de los metadatos que aporten el servidor o el player; cuando no hay evidencia suficiente se usa **No identificado**. Ninguna de las cuatro fuentes garantiza audio original, doblaje concreto ni una pista de idioma para cada título. CinemaOS asigna JPN a SUB y ENG a DUB. Los resolvers activos usan HTTP; Chromium no es requisito para MovieMaster, LaMovie, PelisJuanita ni CinemaOS.
 
-El smoke de GitHub Actions prueba películas y episodios con los tres resolvers y verifica el medio final. En la última revisión de Movy, las muestras entregaron MP4 verificados, pero la resolución end-to-end del addon expiró; no se debe interpretar una muestra aislada como garantía de disponibilidad, cobertura general, HLS, región o compatibilidad en todos los reproductores. El máximo es **15 resultados** (`MAX_STREAMS`) y **5 por proveedor** (`MAX_STREAMS_PER_PROVIDER`).
-
-Las auditorías anteriores de proveedores se conservan como historial; no describen las fuentes habilitadas en esta versión.
+Los informes anteriores de proveedores se conservan como historial, pero describen configuraciones ya retiradas. Esta migración no realizó consultas en vivo. Los adaptadores históricos y sus variables antiguas no forman parte del registro ni pueden reactivarse desde `.env` o URLs personales.
 
 ## Hosts de video soportados
 
 Los extractores convierten embeds de terceros en URLs directas `.m3u8`/`.mp4`/`.mkv`/`.mpd` que además deben pasar el **allowlist de hosts** (ver más abajo):
 
 - **VidHide**, **StreamWish**, **VOE** (payload F7 + ALTCHA), **Filemoon/Byse** (AES-GCM), **MixDrop**, **MP4Upload**, **Doodstream**, **Streamtape**, **Paulinito** (JuicyCodes), **Vimeos** (HLS inline, formulario `#playback` POST de un solo uso limitado al mismo origen y grants `XVSPlaybackGuard` con `X-XVS-Playback` para manifiesto, variantes y segmentos).
-- **Uqload**, **Vidmoly**, **LuluStream**, **Vidguard**, **Ok.ru** y **YourUpload** (AnimeFLV).
-- **Dropload**, **SuperVideo**, **SaveFiles**, **Vidora**, **Fsst** y **StreamEmbed** para los proveedores HTTP opt-in; el dispatch nuevo compara hostnames exactos y no activa un extractor por una marca presente en la query.
+- **Uqload**, **Vidmoly**, **LuluStream**, **Vidguard**, **Ok.ru** y **YourUpload** cuando aparezcan en embeds compatibles.
+- **Dropload**, **SuperVideo**, **SaveFiles**, **Vidora**, **Fsst** y **StreamEmbed** como extractores compartidos para los embeds de las fuentes registradas; el dispatch compara hostnames exactos y no activa un extractor por una marca presente en la query.
 - Extractor genérico para players empaquetados (Dean Edwards / base64 / JuicyCodes), etiquetas `<video>`/`<source>` y páginas "jump" con un nivel de iframe.
 - **Subtítulos** `.srt`/`.vtt` extraídos de JWPlayer `tracks`, Playerjs y `<track>` en todos los hosts compatibles (se descartan thumbnails/sprites).
 
@@ -69,7 +52,7 @@ Los extractores convierten embeds de terceros en URLs directas `.m3u8`/`.mp4`/`.
 
 Este addon no crea filas, pósters ni fichas de Stremio. Requiere un catálogo de **otro addon** instalado en el cliente para que Stremio le envíe IDs IMDb `tt...` o TMDB `tmdb:...` al endpoint `stream`. Acepta `tmdb:movie:<id>` para películas y `tmdb:tv:<id>`/`tmdb:series:<id>` para series; los episodios necesitan `:<temporada>:<episodio>`. Rechaza IDs de otros esquemas o episodios mal formados y responde `{ "streams": [] }`, sin adivinar ni reproducir un título distinto. Si el addon que aporta el catálogo usa IDs propios (p. ej. `kitsu:...`), hace falta definir una equivalencia segura antes de poder prometer compatibilidad. Nuvio y Cinemeta ayudan internamente a encontrar nombres localizados, originales, equivalencias de IDs y títulos de episodios; **no proporcionan vídeo**. Los scrapers de reproducción buscan después URLs finales por ID o por título.
 
-Los adaptadores históricos de VideoAPI, VidRift, GanoVideo y DramaFun permanecen en el código para pruebas y consulta, pero sus flags están fijados en `false`: no son fuentes opt-in ni pueden reactivarse mediante variables de entorno. Las 16 fuentes históricas retiradas conservan esa restricción.
+Los adaptadores históricos que aún permanecen en el repositorio no forman parte de `PROVIDER_RESOLVERS`. Sus variables antiguas no se leen y no pueden registrar ni reactivar una fuente por entorno, configuración personal o allowlist.
 
 ### Allowlist de hosts y formatos entregados
 
@@ -78,7 +61,7 @@ El addon consulta títulos en fuentes públicas internas, pero **solo entrega `h
 1. **Formato**: una primera barrera conserva la allowlist histórica de extensiones (`m3u8|mp4|mkv|mpd|m4v|mov|webm|m4a|aac`), pero no la convierte en una promesa de reproducción: el clasificador solo puede emitir `hls`, `mp4`, `mkv` o `dash`. No se ha añadido soporte para AVI, WebM u otros contenedores con este cambio. Se descartan imágenes, JSON de `/ajax`, páginas HTML/embed y descargas; en la verificación se rechazan respuestas con `Content-Disposition: attachment` o páginas HTML/JSON disfrazadas de vídeo. HLS/DASH requieren un manifiesto válido, los MP4 requieren un `Content-Type` de medios y MKV exige además la firma EBML en una sonda Range de solo 16 bytes. Que Stremio reciba un MKV no garantiza que todos sus clientes lo reproduzcan: también dependen de los códecs y del dispositivo.
 2. **Host**: los orígenes de catálogos/players se documentan en `GET /health` (`mediaAllowlist`). Para los enlaces finales de vídeo, por defecto se aceptan los CDN rotativos de los extractores si pasan el filtro de formato y verificación. Con `STRICT_MEDIA_HOST_ALLOWLIST=1`, tanto el enlace inicial como **cada salto de redirección** y el destino final deben figurar en `MEDIA_HOST_RULES` + `MEDIA_HOST_ALLOWLIST` con el rol **`video`** (un host que solo tenga `catalog`/`player` no basta). Se bloquea el acceso saliente a loopback, IPs privadas y respuestas DNS privadas incluso en modo no estricto.
 
-Hosts incluidos por defecto: `movy.sx` y sus CDNs conocidos; `7movies.ac`, `vidlink.pro`, `enc-dec.app`, `hakunaymatata.com`; `flystream.net`; además de los hosts históricos de VideoAPI/VidRift. La lista efectiva se publica en `GET /health` (`mediaAllowlist`) junto con `mediaFormats`.
+Hosts incluidos por defecto: `demo.moviemaster.lat`, `api.moviemaster.lat`, `lamovie.org` y `pelisjuanita.org`, más los hosts de players/CDNs compartidos usados por sus extractores (Vimeos, VideoApp, VidCloud y los embeds directos). La lista efectiva se publica en `GET /health` (`mediaAllowlist`) junto con `mediaFormats`; los hosts de player compartidos no son fuentes de catálogo registradas.
 
 Para añadir tu propio CDN o espejo, usa `MEDIA_HOST_ALLOWLIST` (solo suma hosts; nunca quita los oficiales):
 
@@ -91,7 +74,7 @@ Los manifiestos **DASH** se aceptan, pero si el `.mpd` declara una rendición HL
 
 ### Presupuesto y cachés
 
-`PROVIDER_TIMEOUT_MS` limita **toda** la resolución (metadatos, proveedores, verificación y revalidación). El **10 % final del presupuesto** (mínimo 250 ms) se reserva para la latencia de red y el proceso del cliente: la respuesta se entrega como máximo a los ~90 % del tiempo configurado, de modo que una app estricta (Nuvio, Wuplay) que corta justo en el límite todavía recibe el resultado. Cuando se agota el plazo de una fuente, esta se **excluye del resultado** (marcada como `timedOut` en los diagnósticos) sin descartar los enlaces que las demás fuentes ya entregaron: una fuente que no responde nunca vacía la respuesta completa. Las búsquedas PoW de Embed69/Anubis/VOE se ejecutan en un worker con cola y tiempo limitados: no bloquean el event loop. Las cachés en memoria (por proceso, no persistentes ni compartidas entre instancias) separan credenciales, idioma, región y orígenes (incluido el origen TMDB legado) mediante huellas SHA-256, sin poner la clave personal en la clave de caché. Los metadatos completos se guardan hasta 6 h; si falta una fuente consultada o falla su petición, los datos parciales expiran en **30 s**. Un stream positivo con metadatos parciales o **sin verificación** (`VERIFY_STREAMS=0`) también caduca en 30 s como máximo; las cookies/grants temporales de FlyStream y Vimeos tienen ese mismo límite de caché. Los enlaces verificados se comprueban **de nuevo en cada acierto** de la caché de streams: se entregan únicamente los que pasen la comprobación, se descartan los fallidos y, si se redujo la lista, se repite la búsqueda en la próxima petición. Una respuesta vacía con metadatos incompletos no se guarda; las respuestas vacías completas duran como máximo 30 s. Los errores reportados por proveedores, timeouts o verificaciones fallidas no se almacenan como resultados negativos. `/stream` responde con `Cache-Control: no-store` para que ningún proxy entregue un enlace firmado ya caducado. Si una fuente de metadatos falla, los proveedores que aceptan el ID directamente aún pueden resolver un stream; un alias ausente no garantiza que los buscadores por título encuentren resultados.
+`PROVIDER_TIMEOUT_MS` limita **toda** la resolución (metadatos, proveedores, verificación y revalidación). El **10 % final del presupuesto** (mínimo 250 ms) se reserva para la latencia de red y el proceso del cliente: la respuesta se entrega como máximo a los ~90 % del tiempo configurado, de modo que una app estricta (Nuvio, Wuplay) que corta justo en el límite todavía recibe el resultado. Cuando se agota el plazo de una fuente, esta se **excluye del resultado** (marcada como `timedOut` en los diagnósticos) sin descartar los enlaces que las demás fuentes ya entregaron: una fuente que no responde nunca vacía la respuesta completa. Las búsquedas PoW de Embed69/Anubis/VOE se ejecutan en un worker con cola y tiempo limitados: no bloquean el event loop. Las cachés en memoria (por proceso, no persistentes ni compartidas entre instancias) separan credenciales, idioma, región y orígenes (incluido el origen TMDB legado) mediante huellas SHA-256, sin poner la clave personal en la clave de caché. Los metadatos completos se guardan hasta 6 h; si falta una fuente consultada o falla su petición, los datos parciales expiran en **30 s**. Un stream positivo con metadatos parciales o **sin verificación** (`VERIFY_STREAMS=0`) también caduca en 30 s como máximo; los grants temporales de Vimeos tienen ese mismo límite de caché. Los enlaces verificados se comprueban **de nuevo en cada acierto** de la caché de streams: se entregan únicamente los que pasen la comprobación, se descartan los fallidos y, si se redujo la lista, se repite la búsqueda en la próxima petición. Una respuesta vacía con metadatos incompletos no se guarda; las respuestas vacías completas duran como máximo 30 s. Los errores reportados por proveedores, timeouts o verificaciones fallidas no se almacenan como resultados negativos. `/stream` responde con `Cache-Control: no-store` para que ningún proxy entregue un enlace firmado ya caducado. Si una fuente de metadatos falla, los proveedores que aceptan el ID directamente aún pueden resolver un stream; un alias ausente no garantiza que los buscadores por título encuentren resultados.
 
 Solo para **pruebas locales**, `ALLOW_PRIVATE_NETWORK=1` permite servidores HTTP en red privada; **no actives esta opción en un despliegue público**, pues deshabilita la protección de salida de red.
 
@@ -167,7 +150,7 @@ El archivo se conserva fuera de la raíz para que Dokku use el buildpack. No lo 
 
 ## Alternativa: despliegue en Render.com
 
-> **Estado actual:** Movy, 7Movies, FlyStream, AnimeLatam, AnimeFLV, FlixLatam y Latanime se consultan por defecto; desactiva FlyStream en servicios públicos/compartidos si no quieres entregar su cookie temporal al cliente. Las demás fuentes permanecen retiradas. La respuesta se limita a 15 streams en total y 5 por fuente.
+> **Estado actual:** MovieMaster, LaMovie, PelisJuanita y CinemaOS (MegaPlay) son las únicas fuentes registradas y activas por defecto; las cuatro se pueden desactivar por separado. No se ha validado su disponibilidad en vivo desde Render. La respuesta se limita a 15 streams en total y 5 por fuente.
 
 ### Opción A: Blueprint (`render.yaml`)
 1. Sube este repositorio a GitHub.
@@ -213,9 +196,13 @@ Abre el `manifest.json` de tu instalación y prueba las URLs de `logo` y `backgr
 
 El addon **no publica** recursos `catalog` ni `meta`, independientemente de `TMDB_API_KEY`, `ENABLE_CATALOGS` heredado o de una URL personal anterior. Para explorar contenido, utiliza un catálogo de Stremio instalado por separado. Al pedir un stream con ID IMDb o TMDB, el servidor consulta internamente los metadatos públicos de [Nuvio](https://catalog.nuvio.tv/manifest.json) y [Cinemeta](https://v3-cinemeta.strem.io/manifest.json) para asociar «Interestelar»/«Interstellar», equivalencias de IDs y el nombre del episodio solicitado. El idioma/región se envía a Nuvio mediante un segmento JSON codificado en la ruta (`es-MX`/`US` por defecto); Cinemeta puede responder en inglés. La traducción no está garantizada para todos los títulos.
 
-Movy, 7Movies y FlyStream usan esos alias/IDs para buscar enlaces independientes. **Nuvio y Cinemeta no suministran vídeo**: recibir una ficha o un HTTP 200 no demuestra que exista un HLS/MP4/MKV reproducible. Una clave `TMDB_API_KEY` de despliegues anteriores, si existe, se usa solo para completar títulos y equivalencias internas. No hace falta añadirla, y nunca crea filas, fichas o nuevas rutas públicas.
+MovieMaster, LaMovie, PelisJuanita y CinemaOS usan esos alias/IDs para buscar enlaces independientes. **Nuvio y Cinemeta no suministran vídeo**: recibir una ficha o un HTTP 200 no demuestra que exista un HLS/MP4/MKV reproducible. Una clave `TMDB_API_KEY` de despliegues anteriores, si existe, se usa solo para completar títulos y equivalencias internas. No hace falta añadirla, y nunca crea filas, fichas o nuevas rutas públicas.
 
-> Histórico previo a esta integración: las pruebas locales y Actions de diciembre de 2026 dieron resultados distintos según título, ruta y tiempo disponible; el último smoke de Movy encontró MP4 verificados en probes directos, pero la llamada end-to-end expiró. Es evidencia acotada, no una garantía para todos los títulos/redes ni un despliegue verificado en Beamup.
+> Los resultados de proveedores publicados en informes/Actions anteriores corresponden a registros retirados y no validan las fuentes actuales. Esta migración se probó con fixtures locales; no se hizo un sondeo live ni se verificó un despliegue en Beamup o Render.
+
+## Licencia
+
+Este proyecto se distribuye bajo la **GNU General Public License v3.0** (ver [LICENSE](LICENSE)). El código adaptado del scraper MegaPlay de CinemaOS TV App (GPL-3.0) obliga a distribuir el resultado bajo GPLv3. Las atribuciones y avisos de terceros están en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Configuración por usuario (`/configure`)
 
@@ -241,6 +228,7 @@ El configurador genera `https://tu-dominio/{config}/manifest.json` sin credencia
 | `TMDB_API_KEY` | — | Opcional/legado: solo metadatos internos para streams; no publica filas ni fichas |
 | `METADATA_LANGUAGE` | `es-MX` | Idioma de títulos internos solicitado a Nuvio; `CATALOG_LANGUAGE` antiguo sirve de respaldo |
 | `METADATA_REGION` | `US` | Región de títulos internos en Nuvio; `CATALOG_REGION` antiguo sirve de respaldo |
+| `AUDIO_LANGUAGE_FILTER` | `all` | Filtro de idioma de audio aplicado a streams; independiente del idioma de metadatos |
 | `NUVIO_BASE_URL` | `https://catalog.nuvio.tv` | Origen público de Nuvio; cambiar solo por el administrador |
 | `CINEMETA_BASE_URL` | `https://v3-cinemeta.strem.io` | Respaldo interno de títulos/IDs IMDb; cambiar solo por el administrador |
 | `TMDB_API_BASE` | `https://api.themoviedb.org/3` | Base TMDB solo si utilizas clave personal/proxy propio |
@@ -254,14 +242,18 @@ El configurador genera `https://tu-dominio/{config}/manifest.json` sin credencia
 | `HTTP_GLOBAL_CONCURRENCY` | `32` | Peticiones HTTP simultáneas globales |
 | `HTTP_HOST_CONCURRENCY` | `6` | Peticiones HTTP simultáneas por host |
 | `LOG_REQUESTS` | `1` | Log de una línea por cada resolución |
-| `ENABLE_MOVY` | `1` | Activa/desactiva Movy |
-| `ENABLE_7MOVIES` | `1` | Activa/desactiva 7Movies |
-| `ENABLE_FLYSTREAM` | `1` | Activa FlyStream; pon `0` en servicios públicos/compartidos porque su cookie temporal pasa al reproductor |
-| `MOVY_BASE_URL` / `MOVY_CHROMIUM_EXECUTABLE` | `www.movy.sx` / Chromium del sistema | Origen de Movy y ruta opcional del navegador |
-| `SEVENMOVIES_BASE_URL` | `https://7movies.ac` | Origen del fallback de descargas de 7Movies |
-| `SEVENMOVIES_ENCRYPT_URL` | `https://enc-dec.app/api/enc-vidlink` | Endpoint de generación de hash usado por VidLink |
-| `SEVENMOVIES_VIDLINK_API` | `https://vidlink.pro/api/b` | API de streams de VidLink |
-| `FLYSTREAM_BASE_URL` / `FLYSTREAM_CHROMIUM_EXECUTABLE` | `https://flystream.net` / Chromium del sistema | Origen y ejecutable para la sesión de FlyStream |
+| `ENABLE_MOVIEMASTER` / `ENABLE_LAMOVIE` / `ENABLE_PELISJUANITA` / `ENABLE_CINEMAOS` | `1` | Activa/desactiva las cuatro fuentes registradas; flags históricos se ignoran |
+| `MOVIEMASTER_DEMO_URL` / `MOVIEMASTER_API_URL` | Orígenes oficiales | Orígenes del player/API MovieMaster |
+| `MOVIEMASTER_MAX_SERVER_LOOKUPS` | `4` (máximo `8`) | Tope de servidores de MovieMaster consultados por título |
+| `MOVIEMASTER_MIN_INTERVAL_MS` | `1000` | Cadencia upstream MovieMaster (se limita a 1000–5000 ms) |
+| `LAMOVIE_BASE_URL` / `LAMOVIE_API_URL` | `https://lamovie.org` / vacío | Página de LaMovie y API; si la API queda vacía, usa `/wp-api/v1` en el origen base |
+| `LAMOVIE_MIN_INTERVAL_MS` | `1000` | Cadencia upstream LaMovie (se limita a 1000–5000 ms) |
+| `PELISJUANITA_BASE_URL` | `https://pelisjuanita.org` | Origen API/player PelisJuanita |
+| `PELISJUANITA_MIN_INTERVAL_MS` | `1000` | Cadencia upstream PelisJuanita (se limita a 1000–5000 ms) |
+| `CINEMAOS_ARM_BASE_URL` | `https://arm.haglund.dev/api/v2` | API de mapeo de IDs usada por CinemaOS/MegaPlay |
+| `CINEMAOS_MEGAPLAY_BASE_URL` | `https://megaplay.buzz` | Origen MegaPlay para páginas y `getSources` |
+| `STRICT_MEDIA_HOST_ALLOWLIST` | `0` | Exige rol `video` para cada URL de reproducción y redirect |
+| `MEDIA_HOST_ALLOWLIST` | — | Añade hosts de CDN con formato `host:roles`, sin eliminar reglas oficiales |
 
 ## Desarrollo local y pruebas
 
@@ -285,8 +277,5 @@ Las pruebas usan HTML, JSON y servidores HTTP locales para comprobar extractores
 ### GitHub Actions
 
 - **CI** ejecuta `npm ci`, `npm audit --audit-level=moderate`, `npm test`, el contrato Beamup y el smoke HTTP en Node 22 y 24; también prueba el Docker opcional en Node 22. El proyecto requiere Node ≥20.19: `css-what@^8.1.0` se fuerza en la cadena `cheerio-select`/`css-select` para corregir avisos moderados mientras esa cadena se actualiza; la prueba de selectores y la suite de scrapers detectan incompatibilidades. No necesita claves ni proveedores externos.
-- **Nuevos proveedores en vivo** prueba Movy, 7Movies y FlyStream con películas/episodios y verifica HLS/MP4. El workflow exige al menos un stream verificado de 7Movies; Movy/FlyStream quedan como diagnósticos no bloqueantes porque sus upstreams aplican límites/challenges variables. Después prueba la ruta completa del addon con las fuentes activas por defecto. Una muestra pasada no demuestra cobertura general ni disponibilidad en todas las redes; el smoke live no sustituye pruebas en el dispositivo de destino.
-
-**Resultado desde GitHub Actions, 15-12-2026:** [sondeo de fuentes, reproductores y ruta completa](https://github.com/noe359866-code/Master-HLS/actions/runs/49671538001). En las muestras del conjunto por defecto, **Pelis182** verificó 1/1 stream para *Interstellar* **cuando recibió también `Interestelar`** (no para *Breaking Bad S1E1*) y **AnimeAV1** verificó 2/7 candidatos para *Dan Da Dan S1E2*. **SpinFlix, Cuevana3 y FanPelis** devolvieron JSON 200 con búsqueda y reproductores/embeds, pero **0 candidatos finales**; eso localiza el problema después del catálogo, no prueba por sí solo si el extractor o el host de vídeo cambió. **FlixLatam** obtuvo HTML 200 de Embed69 e interpretó nueve servidores, pero las subpáginas le dieron «Loading»/«Redirecting» sin vídeo directo; en otra ejecución Embed69 respondió 403 (restricción intermitente). **CineCalidad, PelisJuanita, LaMovie, VideoApp y VideoAPI** no verificaron ninguno de los títulos probados; VideoApp y VideoAPI alcanzaron HTML 200 cuyo iframe `vimeos.net` también respondió 200 con «Loading video» pero sin HLS/MP4 estático. Además, la **resolución completa sin clave TMDB entregó 0 streams antes de integrar Nuvio**: Cinemeta dio solo un título inglés y Pelis182 tampoco encontró candidatos al recibir exactamente esos metadatos; los seis resolutores terminaron sin timeout. Son resultados históricos acotados a **ese runner, esos títulos y la configuración anterior**, no una verificación del despliegue Render ni de todos los reproductores. La nueva comprobación con Nuvio figura a continuación; estos resultados históricos no certifican disponibilidad externa actual.
-
-**Sondeo anterior (v0.13.0):** [CI Node 22/24 correcto para esa revisión](https://github.com/noe359866-code/Master-HLS/actions/runs/49685223703). En el [sondeo externo del PR de esa versión](https://github.com/noe359866-code/Master-HLS/actions/runs/49685214574), la ruta completa sin clave personal TMDB informó `titulo=español`, dos alias, seis candidatos, **uno verificado y entregado** para IMDb *Interstellar*; Pelis182 encontró el enlace. **El job general falló**, porque SpinFlix, Cuevana3, FanPelis y FlixLatam no verificaron sus muestras (otros proveedores optativos tampoco). Es un resultado acotado al runner y a ese título, no demuestra que esos reproductores funcionen en todas las redes ni que Beamup ya esté desplegado.
+- **Diagnóstico de proveedores** (`provider-smoke.yml`) se ejecuta solo a demanda (`workflow_dispatch`). Consulta las tres fuentes registradas con muestras acotadas y verifica medios finales; después ejercita la resolución completa. Sus resultados son informativos, no cambian configuración y no garantizan disponibilidad en otras redes o títulos.
+- Las auditorías y resultados de las revisiones anteriores se conservan en [`docs/auditoria-contratos-proveedores-2026-12-15.md`](docs/auditoria-contratos-proveedores-2026-12-15.md) y [`docs/revision-proveedores-2026-12-17.md`](docs/revision-proveedores-2026-12-17.md). Esos archivos están marcados como históricos: sus proveedores, flags, recomendaciones y resultados no describen el registro vigente.

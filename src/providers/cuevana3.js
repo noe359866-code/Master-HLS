@@ -1,7 +1,7 @@
 import * as cheerio from 'cheerio';
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
 import { fulfilledValues, mapLimit } from '../utils/async.js';
-import { remainingBudgetMs } from '../utils/context.js';
+import { getRequestContext, remainingBudgetMs } from '../utils/context.js';
 import {
   buildApiHeaders,
   buildBrowserHeaders,
@@ -13,6 +13,7 @@ import {
   withHttpResponse,
 } from '../utils/http.js';
 import { classifyMediaUrl, detectQuality, isBlacklistedUrl } from '../utils/stream.js';
+import { upstreamRequestGate } from '../utils/rate-limit.js';
 import { resolveVideoAppPlayer } from './videoapp.js';
 
 const DEFAULT_BASE_URL = 'https://cuevanas3.pro';
@@ -744,7 +745,12 @@ export async function resolveCuevana3Streams(media, config = {}, { observe } = {
 // Public JSON protocol used by several separately hosted catalog frontends.
 export async function resolveWpApiStreams(
   media,
-  { baseUrl, apiUrl: apiBase, provider, timeoutMs = 15_000, observe, allowHtmlFallback = false },
+  {
+    baseUrl, apiUrl: apiBase, provider, timeoutMs = 15_000, observe, allowHtmlFallback = false,
+    maxSearchQueries = 4, maxSearchPages = 2, maxEpisodePages = 4,
+    searchPageSize = 24, episodePageSize = 100, retries = 1,
+    minRequestIntervalMs = 0, acceptUrl, maxEmbeds = 6, embedConcurrency = 3,
+  },
 ) {
   if (!media || !['movie', 'series'].includes(media.type)) return [];
   if (
@@ -762,14 +768,21 @@ export async function resolveWpApiStreams(
   if (!queries.length) return [];
 
   let anyApiRespondedOk = false;
+  let apiBlocked = false;
+  const interval = Number.isFinite(Number(minRequestIntervalMs))
+    ? Math.max(0, Math.min(5000, Number(minRequestIntervalMs))) : 0;
+  const getJson = async (url, requestTimeout, requestRetries = retries) => {
+    await upstreamRequestGate(new URL(url).origin, interval, { signal: getRequestContext()?.signal });
+    return fetchJson(url, {
+      headers: getHeaders(), timeoutMs: requestTimeout, retries: requestRetries,
+      acceptUrl, maxBytes: 1024 * 1024,
+    });
+  };
 
   const search = async (q, page) => {
-    const url = `${apiUrl}/search?${new URLSearchParams({ q, page: String(page), postType: 'any', postsPerPage: '24' })}`;
-    const response = await fetchJson(url, {
-      headers: getHeaders(),
-      timeoutMs: Math.min(timeoutMs, 6000),
-      retries: page === 1 ? 1 : 0,
-    });
+    const url = `${apiUrl}/search?${new URLSearchParams({ q, page: String(page), postType: 'any', postsPerPage: String(searchPageSize) })}`;
+    const response = await getJson(url, Math.min(timeoutMs, 6000), page === 1 ? retries : 0);
+    if ([401, 403, 429].includes(response.status)) apiBlocked = true;
     if (response.ok && response.data && typeof response.data === 'object') {
       anyApiRespondedOk = true;
       // Adapt automatically if the Cuevana domain redirected to a new mirror host
@@ -793,23 +806,23 @@ export async function resolveWpApiStreams(
   };
 
   let matchedPost = null;
-  for (const query of queries.slice(0, 4)) {
+  for (const query of queries.slice(0, Math.max(1, Math.min(6, maxSearchQueries)))) {
     matchedPost = await search(query, 1);
-    if (matchedPost) break;
-    // If the API endpoint itself failed (403/404/timeout), stop burning budget on more queries
+    if (matchedPost || apiBlocked) break;
+    // If the API endpoint itself failed, stop burning the provider budget.
     if (!anyApiRespondedOk) {
-      if (allowHtmlFallback) {
+      if (allowHtmlFallback && !apiBlocked) {
         return resolveCuevanaHtmlFallback(media, { baseUrl: activeBaseUrl, provider, timeoutMs });
       }
       return [];
     }
   }
-  if (!matchedPost && anyApiRespondedOk) {
+  if (!matchedPost && anyApiRespondedOk && !apiBlocked && maxSearchPages > 1) {
     matchedPost = await search(queries[0], 2);
   }
 
-  if (!matchedPost) {
-    if (allowHtmlFallback && remainingBudgetMs() >= 2500) {
+  if (!matchedPost || apiBlocked) {
+    if (allowHtmlFallback && !apiBlocked && remainingBudgetMs() >= 2500) {
       return resolveCuevanaHtmlFallback(media, { baseUrl: activeBaseUrl, provider, timeoutMs });
     }
     return [];
@@ -818,14 +831,15 @@ export async function resolveWpApiStreams(
   let targetPost = matchedPost;
   if (media.type === 'series') {
     let epPost = null;
-    for (let page = 1; page <= 4 && !epPost; page++) {
+    for (let page = 1; page <= Math.max(1, Math.min(4, maxEpisodePages)) && !epPost && !apiBlocked; page++) {
       const url = `${apiUrl}/single/episodes/list?${new URLSearchParams({
         _id: String(matchedPost._id),
         season: String(media.season),
         page: String(page),
-        postsPerPage: '100',
+        postsPerPage: String(episodePageSize),
       })}`;
-      const response = await fetchJson(url, { headers: getHeaders(), timeoutMs: Math.min(timeoutMs, 6500), retries: 1 });
+      const response = await getJson(url, Math.min(timeoutMs, 6500), retries);
+      if ([401, 403, 429].includes(response.status)) apiBlocked = true;
       const payload = response.ok ? response.data?.data : null;
       const posts = Array.isArray(payload) ? payload : Array.isArray(payload?.posts) ? payload.posts : [];
       epPost = pickCuevanaEpisode(posts, media.season, media.episode);
@@ -837,7 +851,7 @@ export async function resolveWpApiStreams(
         matched: Boolean(epPost),
         entries: posts.length,
       });
-      if (posts.length < 100) break;
+      if (posts.length < episodePageSize) break;
     }
     if (!epPost) {
       observe?.({ stage: 'episode-missing' });
@@ -846,12 +860,10 @@ export async function resolveWpApiStreams(
     targetPost = epPost;
   }
 
+  if (apiBlocked) return [];
   const playerUrl = `${apiUrl}/player?postId=${encodeURIComponent(targetPost._id)}`;
-  const playerRes = await fetchJson(playerUrl, {
-    headers: getHeaders(),
-    timeoutMs: Math.min(timeoutMs, 7000),
-    retries: 1,
-  });
+  const playerRes = await getJson(playerUrl, Math.min(timeoutMs, 7000), retries);
+  if ([401, 403, 429].includes(playerRes.status)) apiBlocked = true;
 
   const rawEmbeds = Array.isArray(playerRes.ok ? playerRes.data?.data?.embeds : null)
     ? playerRes.data.data.embeds
@@ -881,14 +893,17 @@ export async function resolveWpApiStreams(
     .sort((a, b) => scoreCuevanaEmbed(b, activeBaseUrl) - scoreCuevanaEmbed(a, activeBaseUrl));
 
   observe?.({ stage: 'player', format: 'json', requestedUrl: playerUrl, response: playerRes, entries: rawEmbeds.length });
-  if (!embeds.length) {
-    if (allowHtmlFallback && remainingBudgetMs() >= 2500) {
+  if (!embeds.length || apiBlocked) {
+    if (allowHtmlFallback && !apiBlocked && remainingBudgetMs() >= 2500) {
       return resolveCuevanaHtmlFallback(media, { baseUrl: activeBaseUrl, provider, timeoutMs });
     }
     return [];
   }
 
-  const groups = await mapLimit(embeds.slice(0, 6), 3, async (emb) => {
+  const groups = await mapLimit(
+    embeds.slice(0, Math.max(1, Math.min(8, maxEmbeds))),
+    Math.max(1, Math.min(4, embedConcurrency)),
+    async (emb) => {
     const lang = normalizeCuevanaLanguage(emb);
     const hostHint = extractCuevanaServerName(emb, activeBaseUrl);
     const qualityLabel = [emb.quality, emb.qualityLabel, emb.resolution].filter(Boolean).join(' ');

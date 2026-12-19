@@ -93,9 +93,9 @@ function isAllowedChallengeHost(host) {
 }
 
 /**
- * FlyStream's API is protected by a browser challenge and playback requires
- * short-lived session cookies. The provider is opt-in; callers must understand
- * that Stremio receives the session headers with the stream row.
+ * Historical resolver retained for offline fixtures and reference, not part of
+ * `PROVIDER_RESOLVERS`. Playback requires short-lived session cookies, so do not
+ * re-register this source without a separate security review.
  */
 export async function resolveFlystreamStreams(media, config = {}) {
   const origin = String(config.flystreamBaseUrl || DEFAULT_ORIGIN).replace(/\/+$/, '');

@@ -2,24 +2,24 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import { coverageStatus, describePage, probe, selectSmokeProviders } from '../scripts/smoke-providers.js';
-import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
+import { resolveMovieMasterStreams } from '../src/providers/moviemaster.js';
 import { clearVerifyCache } from '../src/utils/stream.js';
 
 const origin = 'https://provider.example';
 const request = `${origin}/?s=fixture`;
 
-test('live diagnostics include the three investigated sources, enabled by default', () => {
+test('live diagnostics select only the three requested sources, enabled by default', () => {
   const providers = selectSmokeProviders({ general: true, config: {} });
-  assert.deepEqual(providers.map(([name]) => name), ['Movy', '7Movies', 'FlyStream']);
+  assert.deepEqual(providers.map(([name]) => name), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
   assert.deepEqual(selectSmokeProviders({ config: {} }), []);
-  assert.deepEqual(selectSmokeProviders().map(([name]) => name), ['Movy', '7Movies', 'FlyStream']);
-  assert.deepEqual(selectSmokeProviders({ config: { enableFlyStream: false, enableMovy: true } }).map(([name]) => name), ['Movy']);
+  assert.deepEqual(selectSmokeProviders().map(([name]) => name), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
+  assert.deepEqual(selectSmokeProviders({ config: { enableMovieMaster: false, enableLaMovie: true, enablePelisJuanita: true } }).map(([name]) => name), ['LaMovie', 'PelisJuanita']);
 });
 
 test('coverage labels count verified HLS and MP4 for movies and series', () => {
   const movieAndSeries = (movie, series) => [
-    { provider: 'Movy', media: { type: 'movie' }, ...movie },
-    { provider: 'Movy', media: { type: 'series' }, ...series },
+    { provider: 'MovieMaster', media: { type: 'movie' }, ...movie },
+    { provider: 'MovieMaster', media: { type: 'series' }, ...series },
   ];
   assert.equal(coverageStatus(movieAndSeries({ hls: 1 }, { verified: 0 })), 'cobertura parcial');
   assert.equal(coverageStatus(movieAndSeries({ verified: 0 }, { verified: 0 })), 'sin streams verificados');
@@ -45,22 +45,40 @@ test('page diagnosis captures only same-origin search form method/action, never 
   assert.doesNotMatch(JSON.stringify(info), /secret|evil\.example|steal/);
 });
 
-test('the live probe tests the actual HLS response, not just search or extraction', async (t) => {
+test('the live probe tests MovieMaster final HLS, not only its player or API response', async (t) => {
   let valid = true;
   let base;
   const server = http.createServer((req, res) => {
     const path = new URL(req.url, base).pathname;
-    if (path === '/' || path === '/buscar') return res.end('<title>Catálogo</title><a href="/pelicula/fixture/">Fixture (2024)</a>');
-    if (path === '/pelicula/fixture/') return res.end(`<video src="${base}/index.m3u8?secret=not-in-summary"></video>`);
-    if (path === '/index.m3u8') return res.end(valid ? '#EXTM3U\n#EXTINF:3,\nsegment.ts' : '<html>Bloqueado</html>');
+    if (path === '/e/movie/123') {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      return res.end('<script>window.PM_UI="smoke-ui"</script>');
+    }
+    if (path === '/servers') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ servers: [{ id: 'one', lang: 'LAT' }] }));
+    }
+    if (path === '/video') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ url: `${base}/index.m3u8?secret=not-in-summary`, type: 'application/vnd.apple.mpegurl' }));
+    }
+    if (path === '/index.m3u8') {
+      return res.end(valid ? '#EXTM3U\n#EXTINF:3,\nsegment.ts' : '<html>Bloqueado</html>');
+    }
     res.writeHead(404).end();
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
+  t.after(() => { server.closeAllConnections(); server.close(); });
   base = `http://127.0.0.1:${server.address().port}`;
-  const media = { type: 'movie', title: 'Fixture', year: 2024 };
-  const config = { cinecalidadBaseUrl: base };
-  const first = await probe(resolveCineCalidadStreams, media, config);
+  const media = { type: 'movie', title: 'Fixture', year: 2024, tmdbId: '123' };
+  const config = {
+    movieMasterDemoUrl: base,
+    movieMasterApiUrl: base,
+    movieMasterMinIntervalMs: 1000,
+    movieMasterMaxServerLookups: 1,
+    providerTimeoutMs: 12_000,
+  };
+  const first = await probe(resolveMovieMasterStreams, media, config);
   assert.equal(first.reason, 'hls-verificado');
   assert.equal(first.verified, 1);
   assert.equal(first.hls, 1);
@@ -69,11 +87,11 @@ test('the live probe tests the actual HLS response, not just search or extractio
 
   valid = false;
   clearVerifyCache();
-  const second = await probe(resolveCineCalidadStreams, media, config);
+  const second = await probe(resolveMovieMasterStreams, media, config);
   assert.equal(second.reason, 'enlaces-no-verificados');
   assert.equal(second.found, 1);
   assert.equal(second.verified, 0);
-  const missed = await probe(resolveCineCalidadStreams, { ...media, title: 'No está' }, config);
-  assert.equal(missed.reason, 'sin-coincidencia-en-busqueda');
-  assert.ok(missed.trace.every((entry) => !entry.matched));
+  const missing = await probe(resolveMovieMasterStreams, { ...media, tmdbId: '' }, config);
+  assert.equal(missing.reason, 'sin-candidatos');
+  assert.equal(missing.trace.length, 0, 'missing TMDB IDs are rejected before upstream requests');
 });
