@@ -72,6 +72,7 @@ export function getBaseConfig(env = process.env) {
     enableCinemaOS: envBool(env.ENABLE_CINEMAOS, true),
     cinemaOsArmBaseUrl: normalizeOrigin(env.CINEMAOS_ARM_BASE_URL, 'https://arm.haglund.dev/api/v2'),
     cinemaOsMegaPlayBaseUrl: normalizeOrigin(env.CINEMAOS_MEGAPLAY_BASE_URL, 'https://megaplay.buzz'),
+    cinemaOsMinIntervalMs: Math.min(envInt(env.CINEMAOS_MIN_INTERVAL_MS, 500, 0), 5000),
     enableMovieMaster: envBool(env.ENABLE_MOVIEMASTER, true),
     pelisjuanitaBaseUrl: normalizeOrigin(env.PELISJUANITA_BASE_URL, 'https://pelisjuanita.org'),
     pelisjuanitaMinIntervalMs: Math.min(envInt(env.PELISJUANITA_MIN_INTERVAL_MS, 1000, 1000), 5000),

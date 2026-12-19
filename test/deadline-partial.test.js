@@ -155,3 +155,49 @@ test('a source with candidates answers promptly instead of waiting for a slow so
   assert.equal(result.diagnostics.providers.PelisJuanita.timedOut, true, 'the cut-off source is excluded and reported');
   assert.ok(elapsed < 3500, `must not wait for the slow source (took ${elapsed} ms)`);
 });
+
+test('an ad-CDN playlist is dropped outright, unlike a merely unverified candidate', async (t) => {
+  clearStreamCache();
+  clearVerifyCache();
+  resetProviderMetrics();
+
+  const adMedia = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n'
+    + '#EXTINF:6.0,\nhttps://v16m-default.tiktokcdn.com/ad/seg1.ts\n#EXT-X-ENDLIST\n';
+  const goodMedia = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg1.ts\n#EXT-X-ENDLIST\n';
+  const mediaServer = await listen((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+    res.end(req.url === '/ad.m3u8' ? adMedia : goodMedia);
+  });
+  t.after(() => { mediaServer.closeAllConnections(); mediaServer.close(); });
+  const metadataServer = await listen((_req, res) => res.writeHead(404).end());
+  t.after(() => { metadataServer.closeAllConnections(); metadataServer.close(); });
+  const mediaBase = `http://127.0.0.1:${mediaServer.address().port}`;
+
+  const provider = PROVIDER_RESOLVERS.find(([name]) => name === 'MovieMaster');
+  const original = provider[2];
+  provider[2] = async () => [
+    { url: `${mediaBase}/ad.m3u8`, format: 'hls', provider: 'MovieMaster', language: 'LAT', quality: '1080p' },
+    { url: `${mediaBase}/good.m3u8`, format: 'hls', provider: 'MovieMaster', language: 'CAST', quality: '1080p' },
+  ];
+  t.after(() => {
+    provider[2] = original;
+    clearStreamCache();
+  });
+
+  const metadata = `http://127.0.0.1:${metadataServer.address().port}`;
+  const config = {
+    ...getBaseConfig({ NUVIO_BASE_URL: metadata, CINEMETA_BASE_URL: metadata }),
+    tmdbApiKey: '',
+    verifyStreams: true,
+    logRequests: false,
+    providerTimeoutMs: 8000,
+  };
+  for (const key of Object.keys(config)) {
+    if (key.startsWith('enable') && key !== 'enableMovieMaster') config[key] = false;
+  }
+
+  const result = await resolveAllStreams(parseStremioId('movie', 'tmdb:550'), config);
+  assert.equal(result.candidates.length, 1, 'the ad playlist must not survive as an unverified candidate');
+  assert.match(result.candidates[0].url, /good\.m3u8/);
+  assert.equal(result.candidates[0].verified, true);
+});

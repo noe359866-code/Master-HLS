@@ -337,6 +337,18 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
   let cacheHit = Boolean(cached);
   let cachePruned = false;
   const failedCachedIdentities = new Set();
+  // Playlists whose segments are an ad (see hlsPlaylistHasAdSegments) verify
+  // as dead, but dead-but-allowlisted candidates are normally still offered
+  // as unverified. An ad is not a failed probe, though: it must be dropped
+  // outright. Verification reports them through onAdPlaylist (matched by URL
+  // so cache-hit copies with a resolved finalUrl still line up).
+  const adCandidateUrls = new Set();
+  const noteAdPlaylist = (candidate) => {
+    if (candidate?.url) adCandidateUrls.add(candidate.url);
+    if (candidate?.finalUrl) adCandidateUrls.add(candidate.finalUrl);
+  };
+  const isAdCandidate = (candidate) =>
+    adCandidateUrls.has(candidate?.url) || adCandidateUrls.has(candidate?.finalUrl);
   // A cached signed link may have expired since its first check. Re-verify on
   // every cache hit (bypassing the short verification cache). Never return a
   // previously verified-but-now-dead URL; keep independently verified healthy
@@ -350,7 +362,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
           url: candidate.finalUrl || candidate.url,
           format: classifyMediaUrl(candidate.finalUrl || candidate.url, candidate.format),
         })),
-        { timeoutMs: Math.min(config.verifyTimeoutMs || 5500, available), concurrency: 8, bypassCache: true, allowUrl },
+        { timeoutMs: Math.min(config.verifyTimeoutMs || 5500, available), concurrency: 8, bypassCache: true, allowUrl, onAdPlaylist: noteAdPlaylist },
       ), { enforce: true }).catch((error) => {
         if (error instanceof BudgetExceededError) return [];
         throw error;
@@ -360,7 +372,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
     const liveIdentities = new Set(live.map(candidateIdentity).filter(Boolean));
     const previousUnverified = strictHosts ? [] : cached.candidates
       .filter((candidate) => !candidate.verified)
-      .filter((candidate) => !liveIdentities.has(candidateIdentity(candidate)))
+      .filter((candidate) => !liveIdentities.has(candidateIdentity(candidate)) && !isAdCandidate(candidate))
       .map((candidate) => ({ ...candidate, verified: false }));
     for (const candidate of cached.candidates) {
       const identity = candidateIdentity(candidate);
@@ -529,6 +541,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
           // from another user's config after a signed URL has expired.
           bypassCache: true,
           allowUrl,
+          onAdPlaylist: noteAdPlaylist,
           onIncomplete: () => { verificationIncomplete = true; },
         }), { enforce: true }).catch((error) => {
           if (error instanceof BudgetExceededError) {
@@ -545,7 +558,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
       // Strict-host mode requires the redirect chain itself to verify against
       // the video allowlist, so only that mode suppresses failed probes.
       const unverifiedCandidates = strictHosts ? [] : working
-        .filter((candidate) => !verifiedIdentities.has(candidateIdentity(candidate)))
+        .filter((candidate) => !verifiedIdentities.has(candidateIdentity(candidate)) && !isAdCandidate(candidate))
         .map((candidate) => ({ ...candidate, verified: false }));
       finalCandidates = [...verifiedCandidates, ...unverifiedCandidates].filter(allowedFinal);
       verifiedCount = verifiedCandidates.filter(allowedFinal).length;

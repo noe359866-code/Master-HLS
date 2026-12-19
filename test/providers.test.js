@@ -12,6 +12,7 @@ import {
   parseCuevanaHtmlSearch,
   pickCuevanaPost,
   resolveCuevana3Streams,
+  selectCuevanaEmbeds,
 } from '../src/providers/cuevana3.js';
 import { parseCatalogCards, parseDetailPage, resolvePelis182Streams } from '../src/providers/pelis182.js';
 import { extractLatanimePlayerUrls, parseLatanimeSearch, resolveLatanimeStreams } from '../src/providers/latanime.js';
@@ -534,6 +535,66 @@ test('Cuevana3 only rejects explicit conflicting episode hints on the episode pl
     'https://cdn.fixture.test/season-only.m3u8',
     'https://cdn.fixture.test/episode-only.m3u8',
   ]);
+});
+
+test('pickCuevanaPost rejects weak look-alike titles instead of delivering the wrong post', () => {
+  // Token overlap 2/3 scores ~43: previously any score > 0 was accepted, so
+  // a catalog without the requested title could still yield a same-year
+  // look-alike whose embeds would be delivered as the requested movie.
+  assert.equal(pickCuevanaPost(
+    [{ _id: '9', title: 'Alpha Bravo Delta', type: 'movies', release_date: '2020-01-01' }],
+    { type: 'movie', title: 'Alpha Bravo Charlie', year: 2020 },
+  ), null);
+  // A substring/exact match (score >= 60) still wins, year or not.
+  assert.ok(pickCuevanaPost(
+    [{ _id: '10', title: 'Alpha Bravo Charlie Returns', type: 'movies', release_date: '2020-01-01' }],
+    { type: 'movie', title: 'Alpha Bravo Charlie', year: 2020 },
+  ));
+});
+
+test('WP-API episode scan continues past a short first page (server-capped page size)', async (t) => {
+  // The API may cap its page size far below the requested postsPerPage
+  // (LaMovie requests 80). The requested episode lives on page 2; a short
+  // page 1 must not end the scan.
+  const base = await withFixture(t, (req, res) => {
+    const { pathname, searchParams } = new URL(req.url, 'http://fixture.test');
+    const json = (data) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
+    if (pathname === '/wp-api/v1/search') return json({ posts: [{ _id: 'show', type: 'tvshows', title: 'Serie Pagina' }] });
+    if (pathname === '/wp-api/v1/single/episodes/list') {
+      if (searchParams.get('page') === '1') {
+        return json({ posts: [
+          { _id: 'e5', season_number: 1, episode_number: 5 },
+          { _id: 'e6', season_number: 1, episode_number: 6 },
+        ] });
+      }
+      return json({ posts: [{ _id: 'exact', season_number: '1', episode_number: '1' }] });
+    }
+    if (pathname === '/wp-api/v1/player' && searchParams.get('postId') === 'exact') {
+      return json({ embeds: [{ url: 'https://cdn.fixture.test/ep1.m3u8', language: 'Latino' }] });
+    }
+    res.writeHead(404).end();
+  });
+  const streams = await resolveCuevana3Streams(
+    { type: 'series', title: 'Serie Pagina', season: 1, episode: 1 },
+    { cuevana3BaseUrl: base },
+  );
+  assert.deepEqual(streams.map((stream) => stream.url), ['https://cdn.fixture.test/ep1.m3u8']);
+});
+
+test('embed selection round-robins across languages instead of slicing by host rank only', () => {
+  const embeds = [
+    { url: 'https://a.test/eng1', language: 'Inglés' },
+    { url: 'https://a.test/eng2', language: 'Inglés' },
+    { url: 'https://a.test/eng3', language: 'Inglés' },
+    { url: 'https://a.test/lat1', language: 'Latino' },
+    { url: 'https://a.test/lat2', language: 'Latino' },
+  ];
+  assert.deepEqual(
+    selectCuevanaEmbeds(embeds, 3).map((e) => e.url),
+    ['https://a.test/eng1', 'https://a.test/lat1', 'https://a.test/eng2'],
+    'the Latino embed must be resolved within the cap, not sliced out by three English ones',
+  );
+  assert.equal(selectCuevanaEmbeds(embeds, 10).length, 5);
 });
 
 test('SpinFlix does not return blocked URLs through either fallback', async (t) => {

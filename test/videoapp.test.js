@@ -5,10 +5,13 @@ import { isOfficialVideoAppHost, resolveVideoAppPlayer } from '../src/providers/
 import './helpers/hosts.js';
 
 test('the official-host predicate matches only canonical VideoApp and VideoAPI hosts', () => {
-  for (const host of ['videoapp.mov', 'www.videoapp.mov', 'videoapp.zip', 'www.videoapp.zip', 'videoapi.la', 'www.videoapi.la']) {
+  // .lat/.org/.site are in the same player-host set cuevana3.js recognizes;
+  // excluding them meant the authorized-referer retry never fired for
+  // players published on those domains (e.g. by PelisJuanita).
+  for (const host of ['videoapp.mov', 'www.videoapp.mov', 'videoapp.zip', 'www.videoapp.zip', 'videoapp.lat', 'videoapp.org', 'videoapp.site', 'videoapi.la', 'www.videoapi.la']) {
     assert.equal(isOfficialVideoAppHost(host), true, `${host} should be official`);
   }
-  for (const host of ['videoapp.lat', 'videoapp.org', 'videoapp.site', 'cdn.videoapp.mov', 'videoapp.mov.example']) {
+  for (const host of ['cdn.videoapp.mov', 'videoapp.mov.example', 'videoapp.example', 'notvideoapp.mov']) {
     assert.equal(isOfficialVideoAppHost(host), false, `${host} should not be official`);
   }
 });

@@ -18,7 +18,7 @@ MovieMaster, LaMovie, PelisJuanita y CinemaOS (MegaPlay) son las **únicas fuent
 | **MovieMaster** | API por ID, con consulta secuencial de servidores de player | `MOVIEMASTER_DEMO_URL`, `MOVIEMASTER_API_URL`, `MOVIEMASTER_MAX_SERVER_LOOKUPS`, `MOVIEMASTER_MIN_INTERVAL_MS` | 4 servidores por defecto (máximo 8); mínimo 1 s entre consultas |
 | **LaMovie** | API primero; fallback HTML limitado para búsqueda y selección exacta de episodio | `LAMOVIE_BASE_URL`, `LAMOVIE_API_URL`, `LAMOVIE_MIN_INTERVAL_MS` | Consultas/páginas/embeds acotados; mínimo 1 s entre peticiones |
 | **PelisJuanita** | API de catálogo paginada y player asociado a la ficha/episodio exacto | `PELISJUANITA_BASE_URL`, `PELISJUANITA_MIN_INTERVAL_MS` | Hasta dos páginas de episodio; máximo 3 embeds; mínimo 1 s entre peticiones |
-| **CinemaOS (MegaPlay)** | Adaptación GPLv3 del scraper MegaPlay de CinemaOS: ID anime → ARM → `megaplay.buzz`; descifrado AES local | `CINEMAOS_ARM_BASE_URL`, `CINEMAOS_MEGAPLAY_BASE_URL`, `ENABLE_CINEMAOS` | Solo anime (MAL/AniList/Kitsu o TMDB mapeado por ARM); SUB y DUB como HLS directo; sin descifrado remoto. Puede no devolver streams. |
+| **CinemaOS (MegaPlay)** | Adaptación GPLv3 del scraper MegaPlay de CinemaOS: ID anime → ARM → `megaplay.buzz`; descifrado AES local | `CINEMAOS_ARM_BASE_URL`, `CINEMAOS_MEGAPLAY_BASE_URL`, `CINEMAOS_MIN_INTERVAL_MS`, `ENABLE_CINEMAOS` | Solo anime (MAL/AniList/Kitsu o TMDB mapeado por ARM); SUB y DUB como HLS directo; sin descifrado remoto. Puede no devolver streams. |
 
 Los intervalos configurables se limitan a **1–5 segundos** y comparten una compuerta FIFO por origen. Los timeouts, topes de resultados, protección SSRF, validación de cada redirect y verificación de HLS/MP4/MKV se aplican además a las tres fuentes. Sus resolvers usan HTTP; la reproducción final depende del CDN, del cliente y de la red y no se garantiza por título.
 
@@ -252,6 +252,7 @@ El configurador genera `https://tu-dominio/{config}/manifest.json` sin credencia
 | `PELISJUANITA_MIN_INTERVAL_MS` | `1000` | Cadencia upstream PelisJuanita (se limita a 1000–5000 ms) |
 | `CINEMAOS_ARM_BASE_URL` | `https://arm.haglund.dev/api/v2` | API de mapeo de IDs usada por CinemaOS/MegaPlay |
 | `CINEMAOS_MEGAPLAY_BASE_URL` | `https://megaplay.buzz` | Origen MegaPlay para páginas y `getSources` |
+| `CINEMAOS_MIN_INTERVAL_MS` | `500` | Cadencia upstream CinemaOS/MegaPlay (0–5000 ms) |
 | `STRICT_MEDIA_HOST_ALLOWLIST` | `0` | Exige rol `video` para cada URL de reproducción y redirect |
 | `MEDIA_HOST_ALLOWLIST` | — | Añade hosts de CDN con formato `host:roles`, sin eliminar reglas oficiales |
 

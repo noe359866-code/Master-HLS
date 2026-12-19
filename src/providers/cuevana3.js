@@ -151,6 +151,35 @@ function scoreCuevanaEmbed(embed, baseUrl = '') {
   return 50;
 }
 
+/**
+ * Pick which ranked embeds are worth resolving under the embed cap.
+ * Ranking is by host reliability only (Vimeos > VOE > VideoApp...), so a
+ * plain slice could spend the whole budget on English embeds and never even
+ * try the Latino one. Round-robin across languages (best-ranked embed of
+ * each language first) keeps every offered language in play.
+ */
+export function selectCuevanaEmbeds(embeds, max) {
+  const cap = Math.max(0, Math.floor(Number(max)) || 0);
+  if (!Array.isArray(embeds) || cap === 0) return [];
+  if (embeds.length <= cap) return [...embeds];
+  const buckets = new Map();
+  for (const embed of embeds) {
+    const lang = normalizeCuevanaLanguage(embed);
+    if (!buckets.has(lang)) buckets.set(lang, []);
+    buckets.get(lang).push(embed);
+  }
+  const queues = [...buckets.values()];
+  const out = [];
+  while (out.length < cap && queues.some((q) => q.length > 0)) {
+    for (const queue of queues) {
+      if (out.length >= cap) break;
+      const next = queue.shift();
+      if (next) out.push(next);
+    }
+  }
+  return out;
+}
+
 export function pickCuevanaPost(posts, media) {
   if (!Array.isArray(posts)) return null;
   const allowedTypes = media.type === 'movie' ? ['movies'] : ['tvshows', 'animes', 'novelas'];
@@ -189,9 +218,13 @@ export function pickCuevanaPost(posts, media) {
         }
       }
     }
-    if (titleScore === 0) continue;
-
+    // Require a real title match unless a weaker token overlap is backed by
+    // an exact year. Previously any score > 0 (a 0.55 token overlap scores
+    // ~36) was accepted, so a search with no true result could silently
+    // deliver a look-alike title's embeds as if they were the requested one.
     const postYear = extractYear(post);
+    const yearMatches = Boolean(media.year && postYear && Number(media.year) === postYear);
+    if (titleScore < 60 && !(titleScore >= 45 && yearMatches)) continue;
     if (media.year && postYear && Math.abs(Number(media.year) - postYear) >= 2) continue;
 
     const rank =
@@ -755,7 +788,9 @@ export async function resolveWpApiStreams(
   if (!media || !['movie', 'series'].includes(media.type)) return [];
   if (
     media.type === 'series' &&
-    (!Number.isSafeInteger(media.season) || media.season < 1 || !Number.isSafeInteger(media.episode) || media.episode < 1)
+    // Season 0 (specials) is valid here, matching PelisJuanita/MovieMaster;
+    // this resolver was the outlier rejecting it before any API call.
+    (!Number.isSafeInteger(media.season) || media.season < 0 || !Number.isSafeInteger(media.episode) || media.episode < 1)
   ) {
     return [];
   }
@@ -851,7 +886,15 @@ export async function resolveWpApiStreams(
         matched: Boolean(epPost),
         entries: posts.length,
       });
-      if (posts.length < episodePageSize) break;
+      // Do not stop at a short page: the server may cap its page size below
+      // what we requested (LaMovie asks for 80) and the episode can still be
+      // on page 2. Only an empty page or an explicit pagination hint ends
+      // the scan; the loop bound still caps the extra requests.
+      if (!posts.length) break;
+      const pag = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+      const totalPages = Number(pag.totalPages ?? pag.total_pages ?? pag.pages ?? NaN);
+      const hasNext = pag.has_next ?? pag.hasNext ?? null;
+      if (hasNext === false || (Number.isFinite(totalPages) && totalPages > 0 && page >= totalPages)) break;
     }
     if (!epPost) {
       observe?.({ stage: 'episode-missing' });
@@ -901,7 +944,7 @@ export async function resolveWpApiStreams(
   }
 
   const groups = await mapLimit(
-    embeds.slice(0, Math.max(1, Math.min(8, maxEmbeds))),
+    selectCuevanaEmbeds(embeds, Math.max(1, Math.min(8, maxEmbeds))),
     Math.max(1, Math.min(4, embedConcurrency)),
     async (emb) => {
     const lang = normalizeCuevanaLanguage(emb);
