@@ -2,9 +2,9 @@ import { appendFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { getBaseConfig, parseStremioId } from '../src/config.js';
 import { resolveAllStreams } from '../src/providers/index.js';
-import { resolveMovyStreams } from '../src/providers/movy.js';
-import { resolveSevenMoviesStreams } from '../src/providers/sevenmovies.js';
-import { resolveFlystreamStreams } from '../src/providers/flystream.js';
+import { resolveMovieMasterStreams } from '../src/providers/moviemaster.js';
+import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
+import { resolvePelisJuanitaStreams } from '../src/providers/pelisjuanita.js';
 import { compact, probe } from './smoke-providers.js';
 
 // Known titles, no deployment secrets or TMDB key. This tests extraction plus
@@ -13,13 +13,10 @@ const movie = { type: 'movie', title: 'Interstellar', titles: ['Interestelar'], 
   tmdbId: 157336, imdbId: 'tt0816692' };
 const series = { type: 'series', title: 'Breaking Bad', year: 2008, tmdbId: 1396,
   imdbId: 'tt0903747', season: 1, episode: 1 };
-const anime = { type: 'series', title: 'Dan Da Dan', titles: ['Dandadan'], year: 2024,
-  season: 1, episode: 2 };
-
 const providers = [
-  ['Movy', 'enableMovy', resolveMovyStreams, [movie, series]],
-  ['7Movies', 'enableSevenMovies', resolveSevenMoviesStreams, [movie, series]],
-  ['FlyStream', 'enableFlyStream', resolveFlystreamStreams, [movie, series]],
+  ['MovieMaster', 'enableMovieMaster', resolveMovieMasterStreams, [movie, series]],
+  ['LaMovie', 'enableLaMovie', resolveLaMovieStreams, [movie, series]],
+  ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams, [movie, series]],
 ];
 
 function annotate(level, message) {
@@ -82,10 +79,10 @@ export async function main() {
   if (!result.streams.length) process.exitCode = 1;
   let metadataComparison = '';
   if (result.meta && !result.streams.length) {
-    // Retry Movy with the actual Nuvio/Cinemeta metadata to separate title
-    // identification from the browser-backed resolver.
-    const withMetadata = await probe(resolveMovyStreams, result.meta, config);
-    metadataComparison = `Movy con metadatos de la ruta real: ${withMetadata.reason}, ` +
+    // Retry MovieMaster with the actual Nuvio/Cinemeta metadata to separate
+    // title identification from its ID-driven API resolution.
+    const withMetadata = await probe(resolveMovieMasterStreams, result.meta, config);
+    metadataComparison = `MovieMaster con metadatos de la ruta real: ${withMetadata.reason}, ` +
       `${withMetadata.found} candidatos, ${withMetadata.verified} verificados`;
     lines.push(metadataComparison);
   }

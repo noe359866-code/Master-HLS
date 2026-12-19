@@ -145,7 +145,7 @@ test('custom provider bases do not implicitly gain video role in strict mode', (
   assert.equal(providerAllowUrl(strict, base, ['video'])(`${base}/movie.mp4`), false);
   assert.equal(providerAllowUrl({ ...strict, mediaHostAllowlist: 'catalog.strict-example.test:video' }, base, ['video'])(`${base}/movie.mp4`), true);
   assert.equal(providerAllowUrl({}, base, ['video'])(`${base}/movie.mp4`), true);
-  assert.equal(providerAllowUrl(strict, 'https://player.vidzee.wtf', ['video'])('https://player.vidzee.wtf/master.m3u8'), true);
+  assert.equal(providerAllowUrl(strict, 'https://api.moviemaster.lat', ['video'])('https://api.moviemaster.lat/master.m3u8'), true);
 });
 
 test('VixSrc builds exact TMDB routes and preserves signed playlist parameters', () => {
@@ -511,17 +511,14 @@ test('VerHdLink caps the total number of mirrors while retaining language labels
   assert.ok(streams.every((stream) => stream.url.startsWith(player)));
 });
 
-test('new providers are opt-in and the manifest uses the resolver registry', () => {
-  const config = getBaseConfig({});
-  for (const key of ['enableVixSrc', 'enableRgShows', 'enableVidZee', 'enableMP4Hydra', 'enableCineHDPlus', 'enableVerHdLink']) {
-    assert.equal(config[key], false, key);
+test('legacy direct-source flags do not add providers to the addon registry', () => {
+  const config = getBaseConfig({ ENABLE_VIXSRC: '1', ENABLE_VERHDLINK: 'yes', ENABLE_TUNG_TUBE: '1' });
+  assert.deepEqual(enabledProviderNames(config), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
+  for (const key of ['enableVixSrc', 'enableVerHdLink', 'enableTungTube']) {
+    assert.equal(Object.hasOwn(config, key), false, key);
   }
-  assert.equal(enabledProviderNames(config).length, 7);
-  assert.match(buildManifest(config).description, /7 fuentes de vídeo/);
-  const enabled = { ...config, enableVixSrc: true, enableVerHdLink: true };
-  assert.ok(enabledProviderNames(enabled).includes('VixSrc'));
-  assert.ok(enabledProviderNames(enabled).includes('VerHdLink'));
-  assert.match(buildManifest(enabled).description, /9 fuentes de vídeo/);
-  assert.equal(getBaseConfig({ ENABLE_VIXSRC: '1', ENABLE_VERHDLINK: 'yes' }).enableVixSrc, true);
-  assert.equal(getBaseConfig({ ENABLE_VIXSRC: '1', ENABLE_VERHDLINK: 'yes' }).enableVerHdLink, true);
+  assert.match(buildManifest(config).description, /3 fuentes de vídeo/);
+  const legacyFlags = { ...config, enableVixSrc: true, enableVerHdLink: true, enableTungTube: true };
+  assert.deepEqual(enabledProviderNames(legacyFlags), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
+  assert.match(buildManifest(legacyFlags).description, /3 fuentes de vídeo/);
 });

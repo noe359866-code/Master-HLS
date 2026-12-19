@@ -15,41 +15,20 @@ import {
   verifyCandidatesParallel,
   vimeosPlaybackCredential,
 } from '../utils/stream.js';
-import { resolveMovyStreams } from './movy.js';
-import { resolveSevenMoviesStreams } from './sevenmovies.js';
-import { resolveFlystreamStreams } from './flystream.js';
-import { resolveAnimeLatamStreams } from './animelatam.js';
-import { resolveAnimeAV1Streams } from './animeav1.js';
-import { resolveAnimeFLVStreams } from './animeflv.js';
-import { resolveCuevana3Streams } from './cuevana3.js';
-import { resolveFanPelisStreams } from './fanpelis.js';
-import { resolveFlixLatamStreams } from './flixlatam.js';
-import { resolveLatanimeStreams } from './latanime.js';
-import { resolvePelis182Streams } from './pelis182.js';
 import { resolvePelisJuanitaStreams } from './pelisjuanita.js';
 import { resolveLaMovieStreams } from './lamovie.js';
-import { resolveCineCalidadStreams } from './spanish-catalogs.js';
-import { resolveSpinFlixStreams } from './spinflix.js';
-import { resolveVideoAppStreams } from './videoapp.js';
-import { resolveVideoAPIStreams } from './videoapi.js';
-import { resolveVidRiftStreams } from './vidrift.js';
-import { resolveGanoVideoStreams } from './ganovideo.js';
-import { resolveDramaFunStreams } from './dramafun.js';
-import { resolveYouplexStreams } from './youplex.js';
-import { resolveRgShowsStreams, resolveVidZeeStreams, resolveVixSrcStreams } from './direct-providers.js';
-import { resolveMP4HydraStreams } from './mp4hydra.js';
-import { resolveCineHDPlusStreams, resolveVerHdLinkStreams } from './spanish-mirrors.js';
+import { resolveMovieMasterStreams } from './moviemaster.js';
 import { SIGNED_URL_SAFETY_MARGIN_MS, isSignedUrlExpired, signedUrlCacheTtlMs, signedUrlExpiryMs } from '../utils/signed-url.js';
 import { filterCandidatesByAudioLanguage, matchesAudioLanguage, normalizeAudioFilter } from '../utils/languages.js';
-import { resolveTungTubeStreams } from './tungtube.js';
 
 const streamCache = new TtlCache({ maxEntries: 500, defaultTtlMs: 30 * 60 * 1000 });
 
 /**
  * Allowlist decision for one extracted candidate: playable format (HLS/MP4/MKV/DASH)
  * and, when `strictHosts` is enabled, a host on the media allowlist (see
- * `utils/allowlist.js`). Movy's rotating CDN hosts pass format checks in the
- * default mode without requiring every dynamic hostname to be pre-registered.
+ * `utils/allowlist.js`). The default mode still checks URL safety and media
+ * format but allows unlisted rotating media hosts; strict mode requires an
+ * explicit `video` role for the initial URL and every redirect.
  */
 export function allowlistCandidate(candidate, { rules = buildMediaHostRules(), strictHosts = true } = {}) {
   const urls = [...new Set([candidate?.url, candidate?.finalUrl].filter(Boolean))];
@@ -138,7 +117,7 @@ function recordProviderMetric(name, { ok, found, error, timedOut, elapsedMs }) {
  */
 export function safeProviderError(error, config = {}) {
   let message = String(error?.message || error || 'Unknown error');
-  for (const credential of [config.tmdbApiKey, config.youplexScraperSecret, config.configSecret]) {
+  for (const credential of [config.tmdbApiKey, config.configSecret]) {
     if (typeof credential === 'string' && credential.length >= 3) {
       message = message.replaceAll(credential, '[redacted]');
       message = message.replaceAll(encodeURIComponent(credential), '[redacted]');
@@ -252,35 +231,9 @@ export function clearStreamCache() {
 }
 
 export const PROVIDER_RESOLVERS = [
-  ['Movy', 'enableMovy', resolveMovyStreams],
-  ['7Movies', 'enableSevenMovies', resolveSevenMoviesStreams],
-  ['FlyStream', 'enableFlyStream', resolveFlystreamStreams],
-  ['AnimeLatam', 'enableAnimeLatam', resolveAnimeLatamStreams],
-  ['FlixLatam', 'enableFlixLatam', resolveFlixLatamStreams],
-  ['Latanime', 'enableLatanime', resolveLatanimeStreams],
-  ['Pelis182', 'enablePelis182', resolvePelis182Streams],
-  ['SpinFlix', 'enableSpinFlix', resolveSpinFlixStreams],
-  ['Cuevana3', 'enableCuevana3', resolveCuevana3Streams],
-  ['FanPelis', 'enableFanPelis', resolveFanPelisStreams],
-  ['Youplex', 'enableYouplex', resolveYouplexStreams],
-  ['CineCalidad', 'enableCineCalidad', resolveCineCalidadStreams],
-  ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
+  ['MovieMaster', 'enableMovieMaster', resolveMovieMasterStreams],
   ['LaMovie', 'enableLaMovie', resolveLaMovieStreams],
-  ['VideoApp', 'enableVideoApp', resolveVideoAppStreams],
-  ['VideoAPI', 'enableVideoAPI', resolveVideoAPIStreams],
-  ['VidRift', 'enableVidRift', resolveVidRiftStreams],
-  ['GanoVideo', 'enableGanoVideo', resolveGanoVideoStreams],
-  ['DramaFun', 'enableDramaFun', resolveDramaFunStreams],
-  ['AnimeFLV', 'enableAnimeFLV', resolveAnimeFLVStreams],
-  ['AnimeAV1', 'enableAnimeAV1', resolveAnimeAV1Streams],
-  // Direct HTTP additions are opt-in until their current mirrors are validated.
-  ['VixSrc', 'enableVixSrc', resolveVixSrcStreams],
-  ['RgShows', 'enableRgShows', resolveRgShowsStreams],
-  ['VidZee', 'enableVidZee', resolveVidZeeStreams],
-  ['MP4Hydra', 'enableMP4Hydra', resolveMP4HydraStreams],
-  ['CineHDPlus', 'enableCineHDPlus', resolveCineHDPlusStreams],
-  ['VerHdLink', 'enableVerHdLink', resolveVerHdLinkStreams],
-  ['TungTube', 'enableTungTube', resolveTungTubeStreams],
+  ['PelisJuanita', 'enablePelisJuanita', resolvePelisJuanitaStreams],
 ];
 
 export function enabledProviderNames(config = {}) {
@@ -348,7 +301,7 @@ async function resolveAllStreamsWithinBudget(target, config, { bypassCache, star
   // the same process. Keep those results isolated without storing credentials
   // or signed provider URLs as plaintext cache keys.
   const sources = Object.entries(config)
-    .filter(([name]) => /(?:BaseUrl|ApiUrl|Api|EncryptUrl)$/.test(name) || name === 'youplexScraperSecret')
+    .filter(([name]) => /(?:BaseUrl|ApiUrl|Api|EncryptUrl|DemoUrl|MinIntervalMs|MaxServerLookups)$/.test(name))
     .sort(([a], [b]) => a.localeCompare(b));
   const cacheKey = JSON.stringify({
     raw: target.rawId,

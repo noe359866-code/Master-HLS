@@ -1,5 +1,8 @@
 import { buildTitleQueries, scoreTitle } from '../utils/embeds.js';
+import { getRequestContext } from '../utils/context.js';
 import { buildApiHeaders, fetchJson, resolveUrl } from '../utils/http.js';
+import { upstreamRequestGate } from '../utils/rate-limit.js';
+import { providerAllowUrl } from './media-candidate.js';
 import { resolveVideoAppPlayer } from './videoapp.js';
 
 const PROVIDER = 'PelisJuanita';
@@ -34,18 +37,27 @@ export async function resolvePelisJuanitaStreams(media, config = {}, { observe }
   if (!media || !['movie', 'series'].includes(media.type)) return [];
   if (media.type === 'series' && (!Number.isSafeInteger(media.season) || media.season < 0 ||
     !Number.isSafeInteger(media.episode) || media.episode < 1)) return [];
-  const queries = buildTitleQueries(media, 3).filter((q) => !/^(?:tt\d+|tmdb\s*\d+)$/i.test(q));
+  const queries = buildTitleQueries(media, 2).filter((q) => !/^(?:tt\d+|tmdb\s*\d+)$/i.test(q));
   if (!queries.length) return [];
 
   const base = new URL(config.pelisjuanitaBaseUrl || 'https://pelisjuanita.org');
   const homepage = new URL('/', base);
   const timeout = Math.min(config.providerTimeoutMs || 15_000, 5000);
-  const get = (url, referer = homepage) => fetchJson(url.href, {
-    headers: buildApiHeaders({ Referer: referer.href }), timeoutMs: timeout, retries: 0,
-  });
+  const configuredInterval = Number(config.pelisjuanitaMinIntervalMs ?? 1000);
+  const minIntervalMs = Number.isFinite(configuredInterval) ? Math.max(1000, Math.min(5000, configuredInterval)) : 1000;
+  const apiAllow = providerAllowUrl(config, base.href, ['catalog', 'player', 'api'], 'pelisjuanita');
+  const playerAllow = providerAllowUrl(config, base.href, ['catalog', 'player', 'api'], 'pelisjuanita');
+  const get = async (url, referer = homepage) => {
+    await upstreamRequestGate(url.origin, minIntervalMs, { signal: getRequestContext()?.signal });
+    return fetchJson(url.href, {
+      headers: buildApiHeaders({ Referer: referer.href }), timeoutMs: timeout, retries: 0,
+      maxBytes: 1024 * 1024, acceptUrl: apiAllow,
+    });
+  };
   const note = (stage, url, response, other) => observe?.({ stage, format: 'json', requestedUrl: url.href, response, ...other });
   const pageKind = media.type === 'movie' ? 'pelicula' : 'serie';
   let candidate = null;
+  let upstreamBlocked = false;
   for (const q of queries) {
     const url = new URL(`${API}/search`, base);
     url.search = new URLSearchParams({ q, limit: '12' });
@@ -59,9 +71,13 @@ export async function resolvePelisJuanitaStreams(media, config = {}, { observe }
       if (!candidate || score > candidate.score) candidate = { slug: item.slug, score };
     }
     note('search', url, response, { entries: rows?.length, matched });
+    if ([401, 403, 429].includes(response.status)) {
+      upstreamBlocked = true;
+      break;
+    }
     if (candidate?.score >= (media.year ? 120 : 100)) break;
   }
-  if (!candidate) return [];
+  if (!candidate || upstreamBlocked) return [];
 
   const watch = new URL(`/${pageKind}/${candidate.slug}`, base);
   const pathKind = media.type === 'movie' ? 'movie' : 'serie';
@@ -69,7 +85,8 @@ export async function resolvePelisJuanitaStreams(media, config = {}, { observe }
   const detail = await get(detailUrl, watch);
   const item = detail.ok ? detail.data?.item : null;
   note('detail', detailUrl, detail, { matched: Boolean(item && matchScore(item, media)), entries: item ? 1 : 0 });
-  if (!item || !matchScore(item, media) || (item.slug && item.slug !== candidate.slug) || detail.data.features?.player === false) return [];
+  if ([401, 403, 429].includes(detail.status) || !item || !matchScore(item, media)
+      || (item.slug && item.slug !== candidate.slug) || detail.data.features?.player === false) return [];
 
   let target = item;
   if (media.type === 'series') {
@@ -78,7 +95,9 @@ export async function resolvePelisJuanitaStreams(media, config = {}, { observe }
     const url = publicUrl(watch, detail.data.episode_loader?.episodes_url);
     if (!target && url?.origin === base.origin && url.pathname === `${API}/episodes` &&
       item.catalog_item_id && url.searchParams.get('item_id') === String(item.catalog_item_id)) {
-      for (let page = 1; page <= 4 && !target; page++) {
+      // One 80-row page normally covers a season; allow a single continuation
+      // only when the API explicitly advertises more rows, avoiding broad sweeps.
+      for (let page = 1; page <= 2 && !target; page++) {
         url.searchParams.set('season', String(media.season));
         url.searchParams.set('limit', '80');
         url.searchParams.set('page', String(page));
@@ -98,6 +117,11 @@ export async function resolvePelisJuanitaStreams(media, config = {}, { observe }
   }
 
   const player = publicUrl(watch, target.player_url);
-  if (!player) return [];
-  return resolveVideoAppPlayer(player.href, { provider: PROVIDER, referer: watch.href, timeoutMs: timeout, observe });
+  // Player URLs come from API data, so only request the provider site itself
+  // or a known shared player origin; never use the API as an arbitrary fetch proxy.
+  if (!player || !playerAllow(player.href)) return [];
+  return resolveVideoAppPlayer(player.href, {
+    provider: PROVIDER, referer: watch.href, timeoutMs: timeout, observe,
+    maxEmbeds: 3, minIntervalMs, acceptUrl: playerAllow, maxBytes: 2_000_000,
+  });
 }

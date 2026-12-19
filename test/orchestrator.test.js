@@ -18,21 +18,28 @@ function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 }
 
-function onlyVideoApp(base, extra = {}) {
+function onlyMovieMaster(base, extra = {}) {
   const config = {
-    ...getBaseConfig({}),
+    ...getBaseConfig({ NUVIO_BASE_URL: base, CINEMETA_BASE_URL: base }),
     tmdbApiKey: '',
-    videoappBaseUrl: base,
-    enableVideoApp: true,
+    movieMasterDemoUrl: base,
+    movieMasterApiUrl: base,
     verifyStreams: false,
     logRequests: false,
     providerTimeoutMs: 5000,
     ...extra,
   };
-  for (const key of Object.keys(config)) {
-    if (key.startsWith('enable') && key !== 'enableVideoApp') config[key] = false;
-  }
+  for (const key of Object.keys(config)) if (key.startsWith('enable')) config[key] = false;
+  config.enableMovieMaster = true;
   return config;
+}
+
+function useMovieMasterResolver(t, resolver) {
+  const entry = PROVIDER_RESOLVERS.find(([name]) => name === 'MovieMaster');
+  const original = entry[2];
+  entry[2] = resolver;
+  t.after(() => { entry[2] = original; clearStreamCache(); });
+  return entry;
 }
 
 test('provider errors redact credentials, signed queries and playback headers', () => {
@@ -52,20 +59,20 @@ test('resolveAllStreams applies per-provider and total caps and records metrics'
   clearVerifyCache();
   resetProviderMetrics();
 
-  const server = http.createServer((req, res) => {
-    if (req.url === '/e/movie/550') {
-    const videos = Array.from({ length: 6 }, (_, i) =>
-      `<video src="https://cdn.example.com/${i}/master.m3u8"></video>${i === 0 ? '<track kind="captions" src="https://subs.example/es.vtt" srclang="es">' : ''}`).join('');
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<html><body>${videos}</body></html>`);
-      return;
-    }
-    res.writeHead(404).end();
-  });
+  const server = http.createServer((_req, res) => res.writeHead(404).end());
   const port = await listen(server);
   t.after(() => server.close());
+  const base = `http://127.0.0.1:${port}`;
+  useMovieMasterResolver(t, async () => Array.from({ length: 6 }, (_, i) => ({
+    url: `https://cdn.example.com/${i}/master.m3u8`,
+    format: 'hls',
+    provider: 'MovieMaster',
+    language: 'LAT',
+    quality: '1080p',
+    ...(i === 0 ? { subtitles: [{ url: 'https://subs.example/es.vtt', lang: 'spa' }] } : {}),
+  })));
 
-  const config = onlyVideoApp(`http://127.0.0.1:${port}`, {
+  const config = onlyMovieMaster(base, {
     maxStreams: 10,
     maxStreamsPerProvider: 2,
   });
@@ -76,17 +83,17 @@ test('resolveAllStreams applies per-provider and total caps and records metrics'
   assert.ok(result.streams.some((stream) => stream.subtitles?.[0]?.url === 'https://subs.example/es.vtt'),
     'subtitle policy must not mistake a VTT file for an invalid media format');
   assert.equal(result.diagnostics.rawCandidates, 6);
-  assert.equal(result.diagnostics.providers.VideoApp.found, 6);
+  assert.equal(result.diagnostics.providers.MovieMaster.found, 6);
 
   const metrics = getProviderMetrics();
-  assert.equal(metrics.VideoApp.calls, 1);
-  assert.equal(metrics.VideoApp.ok, 1);
-  assert.ok(metrics.VideoApp.avgMs >= 0);
+  assert.equal(metrics.MovieMaster.calls, 1);
+  assert.equal(metrics.MovieMaster.ok, 1);
+  assert.ok(metrics.MovieMaster.avgMs >= 0);
 
   // Second call hits the stream cache (no extra provider call).
   const again = await resolveAllStreams(target, config);
   assert.equal(again.diagnostics.cacheHit, true);
-  assert.equal(getProviderMetrics().VideoApp.calls, 1);
+  assert.equal(getProviderMetrics().MovieMaster.calls, 1);
 });
 
 test('candidate and Stremio boundaries apply the same subtitle policy for every provider', async (t) => {
@@ -94,12 +101,12 @@ test('candidate and Stremio boundaries apply the same subtitle policy for every 
   clearVerifyCache();
   resetMediaHosts();
   t.after(registerFixtureHosts);
-  const entry = PROVIDER_RESOLVERS.find(([name]) => name === 'VideoApp');
+  const entry = PROVIDER_RESOLVERS.find(([name]) => name === 'MovieMaster');
   const originalResolver = entry[2];
   entry[2] = async () => [{
     url: 'https://cdn.example.com/movie.mp4',
     format: 'mp4',
-    provider: 'VideoApp',
+    provider: 'MovieMaster',
     language: 'ENG',
     audioLanguages: ['ENG'],
     quality: '1080p',
@@ -127,7 +134,7 @@ test('candidate and Stremio boundaries apply the same subtitle policy for every 
     : previousFetch(url, options);
   t.after(() => { globalThis.fetch = previousFetch; });
 
-  const result = await resolveAllStreams(parseStremioId('movie', 'tmdb:550'), onlyVideoApp(base, {
+  const result = await resolveAllStreams(parseStremioId('movie', 'tmdb:550'), onlyMovieMaster(base, {
     tmdbApiKey: 'fixture-key',
     tmdbApiBase: base,
     strictMediaHostAllowlist: true,
@@ -144,15 +151,15 @@ test('audio filtering precedes result caps and is isolated in the stream cache',
   clearStreamCache();
   clearVerifyCache();
   resetProviderMetrics();
-  const entry = PROVIDER_RESOLVERS.find(([name]) => name === 'VideoApp');
+  const entry = PROVIDER_RESOLVERS.find(([name]) => name === 'MovieMaster');
   const originalResolver = entry[2];
   let calls = 0;
   entry[2] = async () => {
     calls += 1;
     return [
-      { url: 'https://cdn.example.com/english-1.mp4', format: 'mp4', provider: 'VideoApp', language: 'ENG', audioLanguages: ['ENG'], quality: '1080p' },
-      { url: 'https://cdn.example.com/english-2.mp4', format: 'mp4', provider: 'VideoApp', language: 'ENG', audioLanguages: ['ENG'], quality: '1080p' },
-      { url: 'https://cdn.example.com/turkish.mp4', format: 'mp4', provider: 'VideoApp', language: 'TUR', audioLanguages: ['TUR'], quality: '1080p' },
+      { url: 'https://cdn.example.com/english-1.mp4', format: 'mp4', provider: 'MovieMaster', language: 'ENG', audioLanguages: ['ENG'], quality: '1080p' },
+      { url: 'https://cdn.example.com/english-2.mp4', format: 'mp4', provider: 'MovieMaster', language: 'ENG', audioLanguages: ['ENG'], quality: '1080p' },
+      { url: 'https://cdn.example.com/turkish.mp4', format: 'mp4', provider: 'MovieMaster', language: 'TUR', audioLanguages: ['TUR'], quality: '1080p' },
     ];
   };
   t.after(() => { entry[2] = originalResolver; clearStreamCache(); });
@@ -176,7 +183,7 @@ test('audio filtering precedes result caps and is isolated in the stream cache',
   t.after(() => server.close());
   const base = `http://127.0.0.1:${port}`;
   const target = parseStremioId('movie', 'tmdb:550');
-  const config = onlyVideoApp(base, {
+  const config = onlyMovieMaster(base, {
     tmdbApiKey: 'fixture-key',
     tmdbApiBase: base,
     maxStreams: 1,
@@ -215,10 +222,13 @@ test('same CDN URL with distinct playback headers survives deduplication and ver
   t.after(() => { appServer.close(); apiServer.close(); });
   const appBase = `http://127.0.0.1:${appPort}`;
   const apiBase = `http://127.0.0.1:${apiPort}`;
-  const config = onlyVideoApp(appBase, { videoapiBaseUrl: apiBase, verifyStreams: true });
-  config.enableVideoAPI = true;
-  // The fixture's VideoApp and VideoAPI pages each return the same CDN URL but
-  // use different Referer values, as real mirrors can require different access.
+  useMovieMasterResolver(t, async () => [
+    { url: 'https://cdn.example.com/shared/master.m3u8', format: 'hls', provider: 'MovieMaster', headers: { Referer: `${appBase}/e/movie/551` } },
+    { url: 'https://cdn.example.com/shared/master.m3u8', format: 'hls', provider: 'MovieMaster', headers: { Referer: `${apiBase}/e/movie/551` } },
+  ]);
+  const config = onlyMovieMaster(appBase, { verifyStreams: true });
+  // The same CDN URL can require different referers; candidate identity and
+  // verification must preserve those independent playback grants.
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (url, options) => {
     if (String(url) === 'https://cdn.example.com/shared/master.m3u8') {
@@ -258,7 +268,7 @@ test('provider timeout cancels pending work and is reported in diagnostics', asy
   const port = await listen(server);
   t.after(() => server.close());
 
-  const config = onlyVideoApp(`http://127.0.0.1:${port}`, {
+  const config = onlyMovieMaster(`http://127.0.0.1:${port}`, {
     providerTimeoutMs: 5000,
     perProviderTimeoutMs: 300,
   });
@@ -269,12 +279,12 @@ test('provider timeout cancels pending work and is reported in diagnostics', asy
   const elapsed = Date.now() - started;
 
   assert.deepEqual(result.streams, []);
-  assert.equal(result.diagnostics.providers.VideoApp.timedOut, true);
-  assert.match(result.diagnostics.providers.VideoApp.error, /Timeout/);
+  assert.equal(result.diagnostics.providers.MovieMaster.timedOut, true);
+  assert.match(result.diagnostics.providers.MovieMaster.error, /Timeout/);
   assert.ok(elapsed < 1500, `provider timeout should bound the request, took ${elapsed}ms`);
 
   const metrics = getProviderMetrics();
-  assert.equal(metrics.VideoApp.timeouts, 1);
+  assert.equal(metrics.MovieMaster.timeouts, 1);
 });
 
 test('resolveAllStreams resolves rotating CDN hosts by default and enforces strictMediaHostAllowlist when enabled', async (t) => {
@@ -284,44 +294,38 @@ test('resolveAllStreams resolves rotating CDN hosts by default and enforces stri
   resetMediaHosts();
   t.after(() => registerFixtureHosts());
 
-  const server = http.createServer((req, res) => {
-    if (req.url === '/e/movie/550') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end('<html><body>'
-        + '<video src="https://cdn.strwish.com/hls2/01/550/master.m3u8"></video>'
-        + '<video src="https://cdn.vidrift.net/relay/550/master.m3u8"></video>'
-        + '</body></html>');
-      return;
-    }
-    res.writeHead(404).end();
-  });
+  const server = http.createServer((_req, res) => res.writeHead(404).end());
   const port = await listen(server);
   t.after(() => server.close());
+  useMovieMasterResolver(t, async () => [
+    { url: 'https://cdn.strwish.com/hls2/01/550/master.m3u8', format: 'hls', provider: 'MovieMaster' },
+    { url: 'https://cdn.vimeos.net/relay/550/master.m3u8', format: 'hls', provider: 'MovieMaster' },
+  ]);
 
   const target = parseStremioId('movie', 'tmdb:550');
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (url, options) => String(url).startsWith('https://cdn.vidrift.net/')
+  globalThis.fetch = (url, options) => String(url).startsWith('https://cdn.vimeos.net/')
     ? Promise.resolve(new Response('#EXTM3U\n#EXTINF:10,\nsegment.ts\n', {
       status: 200, headers: { 'Content-Type': 'application/vnd.apple.mpegurl' },
     }))
     : originalFetch(url, options);
   t.after(() => { globalThis.fetch = originalFetch; });
 
-  // Default: rotating CDN hosts (like StreamWish/Vimeos/Cuevana3/SpinFlix) are accepted.
+  // Default mode accepts safe rotating CDN hosts, even when not pre-listed.
   const defaultRes = await resolveAllStreams(
     target,
-    onlyVideoApp(`http://127.0.0.1:${port}`),
+    onlyMovieMaster(`http://127.0.0.1:${port}`),
   );
   assert.equal(defaultRes.streams.length, 2);
-  assert.equal(defaultRes.diagnostics.providers.VideoApp.found, 2);
+  assert.equal(defaultRes.diagnostics.providers.MovieMaster.found, 2);
 
   // Opt-in strict mode: only MEDIA_HOST_RULES / MEDIA_HOST_ALLOWLIST hosts pass.
   const strictRes = await resolveAllStreams(
     target,
-    onlyVideoApp(`http://127.0.0.1:${port}`, { strictMediaHostAllowlist: true }),
+    onlyMovieMaster(`http://127.0.0.1:${port}`, { strictMediaHostAllowlist: true }),
   );
   assert.equal(strictRes.streams.length, 1);
   assert.equal(strictRes.candidates[0].verified, true, 'strict mode must verify redirects even when VERIFY_STREAMS=0');
-  assert.equal(strictRes.streams[0].url, 'https://cdn.vidrift.net/relay/550/master.m3u8');
-  assert.equal(strictRes.diagnostics.providers.VideoApp.rejectedHosts, 1);
+  assert.equal(strictRes.streams[0].url, 'https://cdn.vimeos.net/relay/550/master.m3u8');
+  assert.equal(strictRes.diagnostics.providers.MovieMaster.rejectedHosts, 1);
 });

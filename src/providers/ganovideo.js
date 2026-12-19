@@ -12,9 +12,8 @@ import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
  * only to locate the player for a title TMDB already identified — the addon
  * never publishes this site's catalog.
  *
- * The layout is a moving target (and Cloudflare fronts the site), so the
- * adapter ships disabled by default; enable it with ENABLE_GANOVIDEO=1 or set
- * GANOVIDEO_BASE_URL to a working mirror.
+ * Historical adapter retained for offline fixtures and reference. It is not in
+ * `PROVIDER_RESOLVERS`, and environment or user configuration cannot activate it.
  */
 
 const PROVIDER = 'GanoVideo';

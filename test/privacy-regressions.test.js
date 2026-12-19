@@ -124,18 +124,32 @@ test('cross-origin config-link preflight allows POST and simple text/plain JSON 
 test('unauthenticated /debug cannot re-scrape; configured token works only as a header', async (t) => {
   clearStreamCache();
   let calls = 0;
-  const upstream = http.createServer((_req, res) => {
-    calls++;
-    res.writeHead(200, { 'Content-Type': 'text/html' })
-      .end('<video src="https://cdn.example.com/movie.mp4"></video>');
+  const upstream = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://fixture.test');
+    if (url.pathname === '/e/movie/884') {
+      calls++;
+      return res.writeHead(200, { 'Content-Type': 'text/html' })
+        .end('<script>window.PM_UI="debug-ui"</script>');
+    }
+    if (url.pathname === '/servers') {
+      return res.writeHead(200, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ servers: [{ id: 'one', lang: 'LAT' }] }));
+    }
+    if (url.pathname === '/video') {
+      return res.writeHead(200, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ url: 'https://cdn.example.com/movie.mp4', type: 'video/mp4', lang: 'LAT' }));
+    }
+    res.writeHead(404).end();
   });
   await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
   t.after(() => upstream.close());
+  const providerBase = `http://127.0.0.1:${upstream.address().port}`;
   const cfg = withoutProviders({
     debugToken: 'test-admin-token', verifyStreams: false,
-    videoappBaseUrl: `http://127.0.0.1:${upstream.address().port}`,
+    movieMasterDemoUrl: providerBase,
+    movieMasterApiUrl: providerBase,
   });
-  cfg.enableVideoApp = true;
+  cfg.enableMovieMaster = true;
   const base = await start(t, cfg);
   const path = '/debug/movie/tmdb:884.json?nocache=1';
   for (const [suffix, headers] of [

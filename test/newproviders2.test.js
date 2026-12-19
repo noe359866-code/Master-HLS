@@ -23,7 +23,7 @@ import {
   resolveVidRiftStreams,
   vidRiftCandidates,
 } from '../src/providers/vidrift.js';
-import { clearStreamCache, resolveAllStreams } from '../src/providers/index.js';
+import { enabledProviderNames, PROVIDER_RESOLVERS } from '../src/providers/index.js';
 import { clearVerifyCache, toStremioStream, verifyCandidateStream } from '../src/utils/stream.js';
 import './helpers/hosts.js';
 
@@ -277,7 +277,8 @@ test('parseGanoVideoCards / parseGanoVideoSources read the Spanish catalog', () 
     <a href="https://ganovideo.com/peliculas/la-odisea-2026/"><img alt="La Odisea"><h3>La Odisea 2026 Película</h3></a>
     <a href="https://ganovideo.com/series/visionquest/"><h3>VisionQuest 2026 SERIE</h3></a>
   `;
-  const cards = parseGanoVideoCards(html, 'https://ganovideo.com');
+  const hostRules = [{ id: 'fixture-legacy-provider', hosts: [{ host: 'ganovideo.com', roles: ['catalog', 'player'], subdomains: true }] }];
+  const cards = parseGanoVideoCards(html, 'https://ganovideo.com', { hostRules });
   assert.equal(cards.length, 2);
   assert.equal(cards[0].title, 'La Odisea');
   assert.equal(cards[0].year, 2026);
@@ -287,6 +288,7 @@ test('parseGanoVideoCards / parseGanoVideoSources read the Spanish catalog', () 
   const sources = parseGanoVideoSources(
     '<a href="/play/la-odisea-2026/opcion-1/">Pelicula (opcion 1)</a><a href="/play/la-odisea-2026/opcion-1/">dup</a>',
     'https://ganovideo.com',
+    { hostRules },
   );
   assert.deepEqual(sources, ['https://ganovideo.com/play/la-odisea-2026/opcion-1/']);
 });
@@ -464,42 +466,19 @@ test('resolveDramaFunStreams matches the series, picks the chapter and resolves 
 
 /* ------------------------------ orchestration ----------------------------- */
 
-test('the orchestrator runs VideoAPI and VidRift and records metrics', async (t) => {
-  clearStreamCache();
-  clearVerifyCache();
-  const { base } = await fixture(t, (req, res) => {
-    if (req.url === '/e/movie/550') {
-      res.writeHead(200, HTML);
-      res.end('<video src="/hls/550/master.m3u8"></video>');
-      return;
-    }
-    if (req.url === '/embed/movie/550') {
-      res.writeHead(200, HTML);
-      res.end(`<script>var embedMeta = ${JSON.stringify(VIDRIFT_META)};</script>`);
-      return;
-    }
-    res.writeHead(404).end();
-  });
-
-  const config = {
-    ...getBaseConfig({}),
-    tmdbApiKey: '',
-    enableVideoAPI: true,
-    enableVidRift: true,
-    videoapiBaseUrl: base,
-    vidriftBaseUrl: base,
-    mediaHostAllowlist: '127.0.0.1:catalog|player|api|video',
-    verifyStreams: false,
-    logRequests: false,
-    providerTimeoutMs: 5000,
-  };
-  for (const key of Object.keys(config)) {
-    if (key.startsWith('enable') && !['enableVideoAPI', 'enableVidRift'].includes(key)) config[key] = false;
-  }
-
-  const result = await resolveAllStreams(parseStremioId('movie', 'tmdb:550'), config, { bypassCache: true });
-  assert.equal(result.diagnostics.providers.VideoAPI.found, 1);
-  assert.equal(result.diagnostics.providers.VidRift.found, 2);
-  assert.ok(result.streams.length >= 3);
-  assert.ok(result.streams.some((stream) => stream.url.startsWith(`${base}/hls/550/`)));
+test('only MovieMaster, LaMovie and PelisJuanita are registered with the orchestrator', () => {
+  assert.deepEqual(PROVIDER_RESOLVERS.map(([name]) => name), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
+  assert.deepEqual(enabledProviderNames(getBaseConfig({
+    ENABLE_MOVIEMASTER: '1', ENABLE_LAMOVIE: '1', ENABLE_PELISJUANITA: '1',
+    ENABLE_MOVY: '1', ENABLE_7MOVIES: '1', ENABLE_FLYSTREAM: '1',
+    ENABLE_ANIMELATAM: '1', ENABLE_ANIMEFLV: '1', ENABLE_FLIXLATAM: '1', ENABLE_LATANIME: '1',
+    ENABLE_PELIS182: '1', ENABLE_SPINFLIX: '1', ENABLE_CUEVANA3: '1', ENABLE_FANPELIS: '1',
+    ENABLE_YOUPLEX: '1', ENABLE_CINECALIDAD: '1', ENABLE_VIDEOAPP: '1', ENABLE_VIDEOAPI: '1',
+    ENABLE_VIDRIFT: '1', ENABLE_GANOVIDEO: '1', ENABLE_DRAMAFUN: '1', ENABLE_ANIMEAV1: '1',
+    ENABLE_VIXSRC: '1', ENABLE_RGSHOWS: '1', ENABLE_VIDZEE: '1', ENABLE_MP4HYDRA: '1',
+    ENABLE_CINEHDPLUS: '1', ENABLE_VERHDLINK: '1', ENABLE_TUNG_TUBE: '1',
+  })), ['MovieMaster', 'LaMovie', 'PelisJuanita']);
+  assert.deepEqual(PROVIDER_RESOLVERS.map(([, flag]) => flag), [
+    'enableMovieMaster', 'enableLaMovie', 'enablePelisJuanita',
+  ]);
 });

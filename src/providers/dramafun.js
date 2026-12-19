@@ -16,8 +16,8 @@ import { buildBrowserHeaders, fetchText, resolveUrl } from '../utils/http.js';
  * a chapter player for a title identified internally via Nuvio/Cinemeta or TMDB.
  *
  * Its numbering is "Capítulo N" — not TMDB seasons/episodes — so the mapping is
- * heuristic: title match first, then chapter number. That is why the provider
- * ships disabled by default (`ENABLE_DRAMAFUN=1` to turn it on).
+ * heuristic: title match first, then chapter number. This historical adapter is
+ * not registered and cannot be activated through environment or user config.
  */
 
 const PROVIDER = 'DramaFun';

@@ -139,12 +139,12 @@ test('provider-specific format gates retain direct MKV candidates', () => {
 test('orchestrator verifies MKV and serializes a direct Stremio stream', async (t) => {
   clearStreamCache();
   clearVerifyCache();
-  const entry = PROVIDER_RESOLVERS.find(([name]) => name === 'VideoApp');
+  const entry = PROVIDER_RESOLVERS.find(([name]) => name === 'MovieMaster');
   const originalResolver = entry[2];
   entry[2] = async () => [{
     url: 'https://cdn.example.com/movie.mkv',
     format: 'mkv',
-    provider: 'VideoApp',
+    provider: 'MovieMaster',
     language: 'LAT',
   }];
   t.after(() => { entry[2] = originalResolver; clearStreamCache(); });
@@ -182,14 +182,15 @@ test('orchestrator verifies MKV and serializes a direct Stremio stream', async (
     ...getBaseConfig({}),
     tmdbApiKey: 'fixture-key',
     tmdbApiBase: base,
-    videoappBaseUrl: base,
-    enableVideoApp: true,
+    movieMasterDemoUrl: base,
+    movieMasterApiUrl: base,
+    enableMovieMaster: true,
     verifyStreams: true,
     providerTimeoutMs: 5000,
     logRequests: false,
   };
   for (const key of Object.keys(config)) {
-    if (key.startsWith('enable') && key !== 'enableVideoApp') config[key] = false;
+    if (key.startsWith('enable') && key !== 'enableMovieMaster') config[key] = false;
   }
   const result = await resolveAllStreams(parseStremioId('movie', 'tmdb:550'), config);
   assert.equal(result.streams.length, 1);

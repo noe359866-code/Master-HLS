@@ -20,13 +20,42 @@ async function listen(t, handler, host = '127.0.0.1') {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-function videoAppOnly(base, overrides = {}) {
-  const config = { ...getBaseConfig({}), videoappBaseUrl: base, verifyStreams: false, logRequests: false, ...overrides };
+function movieMasterOnly(base, overrides = {}) {
+  const config = {
+    ...getBaseConfig({ NUVIO_BASE_URL: base, CINEMETA_BASE_URL: base }),
+    movieMasterDemoUrl: base,
+    movieMasterApiUrl: base,
+    movieMasterMinIntervalMs: 1000,
+    movieMasterMaxServerLookups: 4,
+    verifyStreams: false,
+    logRequests: false,
+    ...overrides,
+  };
   for (const key of Object.keys(config)) {
-    if (key.startsWith('enable') && key !== 'enableVideoApp') config[key] = false;
+    if (key.startsWith('enable')) config[key] = key === 'enableMovieMaster';
   }
-  config.enableVideoApp = true;
   return config;
+}
+
+function serveMovieMaster(req, res, base, { servers = [{ id: 'one', lang: 'LAT' }], video = {} } = {}) {
+  const url = new URL(req.url, base);
+  if (url.pathname.startsWith('/e/')) {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<script>window.PM_UI="security-fixture"</script>');
+    return true;
+  }
+  if (url.pathname === '/servers') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ servers }));
+    return true;
+  }
+  if (url.pathname === '/video') {
+    const payload = typeof video === 'function' ? video(url.searchParams.get('embed')) : video;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(payload));
+    return true;
+  }
+  return false;
 }
 
 test('nested budgets inherit the deadline and can race an uncooperative task', async () => {
@@ -107,29 +136,32 @@ test('strict verification checks every redirect before fetching the target host'
   clearStreamCache();
   let finalHits = 0;
   let originHits = 0;
-  const base = await listen(t, (req, res) => {
-    if (req.url === '/e/movie/770') {
-      originHits++;
-      res.end(`<video src="${base}/redirect.mp4"></video>`);
-    } else if (req.url === '/redirect.mp4') {
+  let base = '';
+  base = await listen(t, (req, res) => {
+    const url = new URL(req.url, base || 'http://fixture.test');
+    if (url.pathname === '/e/movie/770') originHits++;
+    if (serveMovieMaster(req, res, base || 'http://fixture.test', {
+      video: () => ({ url: `${base}/redirect.mp4`, type: 'video/mp4' }),
+    })) return;
+    if (url.pathname === '/redirect.mp4') {
       res.writeHead(302, { Location: `http://localhost:${new URL(base).port}/final.mp4` }).end();
-    } else if (req.url === '/final.mp4') {
+    } else if (url.pathname === '/final.mp4') {
       finalHits++;
       res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': '24000' }).end();
     } else res.writeHead(404).end();
   }, '::');
   const target = parseStremioId('movie', 'tmdb:770');
-  const restricted = videoAppOnly(base, {
+  const restricted = movieMasterOnly(base, {
     verifyStreams: true,
     strictMediaHostAllowlist: true,
-    mediaHostAllowlist: '127.0.0.1:video,localhost:catalog|player',
+    mediaHostAllowlist: '127.0.0.1:catalog|player|api|video,localhost:catalog|player',
   });
   const blocked = await resolveAllStreams(target, restricted);
-  assert.equal(blocked.diagnostics.providers.VideoApp.found, 1);
+  assert.equal(blocked.diagnostics.providers.MovieMaster.found, 1);
   assert.deepEqual(blocked.streams, []);
   assert.equal(finalHits, 0, 'must not contact a redirect target with only a player role');
 
-  const permitted = await resolveAllStreams(target, { ...restricted, mediaHostAllowlist: '127.0.0.1:video,localhost:video' });
+  const permitted = await resolveAllStreams(target, { ...restricted, mediaHostAllowlist: '127.0.0.1:catalog|player|api|video,localhost:video' });
   assert.equal(permitted.streams.length, 1);
   assert.match(permitted.streams[0].url, /\/final\.mp4$/);
   assert.equal(finalHits, 1);
@@ -262,8 +294,24 @@ test('stream cache isolates the TMDB key and the provider origin', async (t) => 
   clearStreamCache();
   let firstHits = 0;
   let secondHits = 0;
-  const first = await listen(t, (req, res) => { firstHits++; res.end('<video src="https://cdn.example.com/first.mp4"></video>'); });
-  const second = await listen(t, (req, res) => { secondHits++; res.end('<video src="https://cdn.example.com/second.mp4"></video>'); });
+  let firstBase = '';
+  let secondBase = '';
+  firstBase = await listen(t, (req, res) => {
+    const url = new URL(req.url, firstBase || 'http://fixture.test');
+    if (url.pathname === '/e/movie/882') firstHits++;
+    if (serveMovieMaster(req, res, firstBase || 'http://fixture.test', {
+      video: () => ({ url: `${firstBase}/first.mp4`, type: 'video/mp4' }),
+    })) return;
+    res.writeHead(404).end();
+  });
+  secondBase = await listen(t, (req, res) => {
+    const url = new URL(req.url, secondBase || 'http://fixture.test');
+    if (url.pathname === '/e/movie/882') secondHits++;
+    if (serveMovieMaster(req, res, secondBase || 'http://fixture.test', {
+      video: () => ({ url: `${secondBase}/second.mp4`, type: 'video/mp4' }),
+    })) return;
+    res.writeHead(404).end();
+  });
   const previousFetch = globalThis.fetch;
   const tmdbKeys = [];
   globalThis.fetch = (url, options) => {
@@ -275,11 +323,15 @@ test('stream cache isolates the TMDB key and the provider origin', async (t) => 
   };
   t.after(() => { globalThis.fetch = previousFetch; });
   const target = parseStremioId('movie', 'tmdb:882');
-  const config = (base, key) => videoAppOnly(base, { tmdbApiKey: key });
-  const a = await resolveAllStreams(target, config(first, 'user-A'));
-  const b = await resolveAllStreams(target, config(first, 'user-B'));
-  const c = await resolveAllStreams(target, config(second, 'user-A'));
-  const cached = await resolveAllStreams(target, config(first, 'user-A'));
+  const config = (base, key) => movieMasterOnly(base, {
+    tmdbApiKey: key,
+    nuvioBase: 'https://catalog.nuvio.tv',
+    cinemetaBase: 'https://v3-cinemeta.strem.io',
+  });
+  const a = await resolveAllStreams(target, config(firstBase, 'user-A'));
+  const b = await resolveAllStreams(target, config(firstBase, 'user-B'));
+  const c = await resolveAllStreams(target, config(secondBase, 'user-A'));
+  const cached = await resolveAllStreams(target, config(firstBase, 'user-A'));
   assert.equal(a.meta.title, 'Title user-A');
   assert.equal(b.meta.title, 'Title user-B');
   assert.match(c.streams[0].url, /second\.mp4/);
@@ -294,18 +346,21 @@ test('signed HLS links are rechecked on a stream-cache hit; expired ones are nev
   clearVerifyCache();
   let providerHits = 0;
   let mediaHits = 0;
-  const base = await listen(t, (req, res) => {
-    if (req.url === '/e/movie/883') {
-      providerHits++;
-      res.end(`<video src="${base}/signed.m3u8?token=short-lived"></video>`);
-    } else if (req.url.startsWith('/signed.m3u8')) {
+  let base = '';
+  base = await listen(t, (req, res) => {
+    const url = new URL(req.url, base || 'http://fixture.test');
+    if (url.pathname === '/e/movie/883') providerHits++;
+    if (serveMovieMaster(req, res, base || 'http://fixture.test', {
+      video: () => ({ url: `${base}/signed.m3u8?token=short-lived`, type: 'application/vnd.apple.mpegurl' }),
+    })) return;
+    if (url.pathname === '/signed.m3u8') {
       mediaHits++;
       if (mediaHits > 1) res.writeHead(403).end();
       else res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })
         .end('#EXTM3U\n#EXTINF:10,\nsegment.ts\n#EXT-X-ENDLIST\n');
     } else res.writeHead(404).end();
   });
-  const config = videoAppOnly(base, { verifyStreams: true });
+  const config = movieMasterOnly(base, { verifyStreams: true });
   const target = parseStremioId('movie', 'tmdb:883');
   const initial = await resolveAllStreams(target, config);
   assert.equal(initial.streams.length, 1);
@@ -322,17 +377,20 @@ test('a stream-cache miss does not reuse a still-cached positive verification of
   clearVerifyCache();
   let alive = true;
   let mediaHits = 0;
-  const base = await listen(t, (req, res) => {
-    if (req.url === '/e/movie/885') {
-      res.end(`<video src="${base}/signed.m3u8"></video>`);
-    } else if (req.url === '/signed.m3u8') {
+  let base = '';
+  base = await listen(t, (req, res) => {
+    const url = new URL(req.url, base || 'http://fixture.test');
+    if (serveMovieMaster(req, res, base || 'http://fixture.test', {
+      video: () => ({ url: `${base}/signed.m3u8`, type: 'application/vnd.apple.mpegurl' }),
+    })) return;
+    if (url.pathname === '/signed.m3u8') {
       mediaHits++;
       if (alive) res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })
         .end('#EXTM3U\n#EXTINF:10,\nsegment.ts\n');
       else res.writeHead(403).end();
     } else res.writeHead(404).end();
   });
-  const config = videoAppOnly(base, { verifyStreams: true });
+  const config = movieMasterOnly(base, { verifyStreams: true });
   const target = parseStremioId('movie', 'tmdb:885');
   assert.equal((await resolveAllStreams(target, config)).streams.length, 1);
   alive = false;
@@ -355,12 +413,17 @@ test('stream cache separates the TMDB API origin used by an older personal key',
   };
   const first = await listen(t, tmdb('first'));
   const second = await listen(t, tmdb('second'));
-  const provider = await listen(t, (req, res) => {
-    hits.provider++;
-    res.end('<video src="https://cdn.example.com/origin-fixture.mp4"></video>');
+  let providerBase = '';
+  providerBase = await listen(t, (req, res) => {
+    const url = new URL(req.url, providerBase || 'http://fixture.test');
+    if (url.pathname === '/e/movie/886') hits.provider++;
+    if (serveMovieMaster(req, res, providerBase || 'http://fixture.test', {
+      video: () => ({ url: `${providerBase}/origin-fixture.mp4`, type: 'video/mp4' }),
+    })) return;
+    res.writeHead(404).end();
   });
   const target = parseStremioId('movie', 'tmdb:886');
-  const config = videoAppOnly(provider, { tmdbApiKey: 'legacy-key', tmdbApiBase: first });
+  const config = movieMasterOnly(providerBase, { tmdbApiKey: 'legacy-key', tmdbApiBase: first });
   const a = await resolveAllStreams(target, config);
   const b = await resolveAllStreams(target, { ...config, tmdbApiBase: second });
   assert.equal(a.meta.title, 'Title from first');
@@ -375,19 +438,24 @@ test('rechecking a cache hit keeps healthy streams and evicts an expired sibling
   clearVerifyCache();
   let providerHits = 0;
   let dead = false;
-  const base = await listen(t, (req, res) => {
-    if (req.url === '/e/movie/887') {
-      providerHits++;
-      return res.end(`<video src="${base}/dead.m3u8"></video><video src="${base}/good.m3u8"></video>`);
-    }
-    if (req.url === '/dead.m3u8' && dead) return res.writeHead(403).end();
-    if (req.url.endsWith('.m3u8')) {
+  let base = '';
+  base = await listen(t, (req, res) => {
+    const url = new URL(req.url, base || 'http://fixture.test');
+    if (url.pathname === '/e/movie/887') providerHits++;
+    if (serveMovieMaster(req, res, base || 'http://fixture.test', {
+      video: () => ({ sources: [
+        { url: `${base}/dead.m3u8`, type: 'application/vnd.apple.mpegurl' },
+        { url: `${base}/good.m3u8`, type: 'application/vnd.apple.mpegurl' },
+      ] }),
+    })) return;
+    if (url.pathname === '/dead.m3u8' && dead) return res.writeHead(403).end();
+    if (url.pathname.endsWith('.m3u8')) {
       return res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })
         .end('#EXTM3U\n#EXTINF:10,\nsegment.ts\n');
     }
     res.writeHead(404).end();
   });
-  const config = videoAppOnly(base, { verifyStreams: true });
+  const config = movieMasterOnly(base, { verifyStreams: true });
   const target = parseStremioId('movie', 'tmdb:887');
   const first = await resolveAllStreams(target, config);
   assert.equal(first.streams.length, 2);

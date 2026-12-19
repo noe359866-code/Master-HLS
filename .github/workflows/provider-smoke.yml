@@ -1,28 +1,8 @@
-name: Nuevos proveedores en vivo
+name: Diagnóstico en vivo de proveedores
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - '.github/workflows/provider-smoke.yml'
-      - 'apt.txt'
-      - 'docker/Dockerfile'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'scripts/smoke-providers.js'
-      - 'scripts/smoke-defaults.js'
-      - 'src/config.js'
-      - 'src/providers/index.js'
-      - 'src/providers/movy.js'
-      - 'src/providers/sevenmovies.js'
-      - 'src/providers/flystream.js'
-      - 'src/clientapps.js'
-      - 'src/utils/context.js'
-      - 'src/server.js'
-      - 'src/tmdb.js'
-      - 'src/utils/allowlist.js'
-      - 'src/utils/outbound.js'
-      - 'src/utils/stream.js'
+  # External catalog/player requests are deliberately manual. This avoids
+  # sending upstream traffic for every push and keeps live probes predictable.
   workflow_dispatch:
 
 permissions:
@@ -30,7 +10,7 @@ permissions:
 
 jobs:
   smoke:
-    name: Movy, 7Movies y FlyStream en vivo
+    name: MovieMaster, LaMovie y PelisJuanita
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -42,14 +22,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Probar proveedores nuevos contra fuentes reales
-        env:
-          ENABLE_FLYSTREAM: '1'
-          FLYSTREAM_CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
-          MOVY_CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
-        run: node scripts/smoke-providers.js --general --require-provider=7Movies
-      - name: Verificar resolución completa del addon
+      - name: Diagnóstico acotado de las tres fuentes registradas
+        run: node scripts/smoke-providers.js --general
+      - name: Diagnóstico de la resolución completa del addon
         if: success() || failure()
-        run: |
-          export MOVY_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
-          node scripts/smoke-defaults.js
+        run: node scripts/smoke-defaults.js
