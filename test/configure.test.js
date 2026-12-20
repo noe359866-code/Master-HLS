@@ -233,22 +233,24 @@ test('the client app sets the time budget and never exceeds the server limit', (
   const base = getBaseConfig({});
   const merged = (prefs, from = base) => mergeConfig(from, parseUserConfig(encodeUserConfig(prefs)));
 
-  // Stremio keeps the server budget; the shorter apps shrink it (and the link check with it).
-  assert.equal(merged({ app: 'stremio' }).providerTimeoutMs, base.providerTimeoutMs);
-  assert.equal(merged({ app: 'nuvio' }).providerTimeoutMs, 12_000);
-  assert.equal(merged({ app: 'wuplay' }).providerTimeoutMs, 10_000);
-  assert.equal(merged({ app: 'otras' }).providerTimeoutMs, 15_000);
+  // Every app is capped by the hard 6.5 s response deadline, whatever the
+  // legacy PROVIDER_TIMEOUT_MS ceiling says; verification shrinks with it.
+  assert.equal(base.responseDeadlineMs, 6_500);
+  assert.equal(merged({ app: 'stremio' }).providerTimeoutMs, 6_500);
+  assert.equal(merged({ app: 'nuvio' }).providerTimeoutMs, 6_500);
+  assert.equal(merged({ app: 'wuplay' }).providerTimeoutMs, 6_500);
+  assert.equal(merged({ app: 'otras' }).providerTimeoutMs, 6_500);
   for (const app of ['nuvio', 'wuplay', 'otras']) {
     assert.ok(merged({ app }).verifyTimeoutMs < base.verifyTimeoutMs, `${app} must shrink verification`);
   }
 
-  // Seconds fine-tune the preset, clamped to the server ceiling.
-  assert.equal(merged({ app: 'nuvio', timeout: 8 }).providerTimeoutMs, 8_000);
-  assert.equal(merged({ timeout: 9 }).providerTimeoutMs, 9_000);
-  assert.equal(merged({ timeout: 30 }).providerTimeoutMs, base.providerTimeoutMs);
+  // Seconds fine-tune the preset, clamped to the response cap.
+  assert.equal(merged({ app: 'nuvio', timeout: 8 }).providerTimeoutMs, 6_500);
+  assert.equal(merged({ timeout: 9 }).providerTimeoutMs, 6_500);
+  assert.equal(merged({ timeout: 30 }).providerTimeoutMs, 6_500);
   const short = getBaseConfig({ PROVIDER_TIMEOUT_MS: '7000' });
-  assert.equal(merged({ app: 'stremio' }, short).providerTimeoutMs, 7_000);
-  assert.equal(merged({ timeout: 20 }, short).providerTimeoutMs, 7_000);
+  assert.equal(merged({ app: 'stremio' }, short).providerTimeoutMs, 6_500);
+  assert.equal(merged({ timeout: 20 }, short).providerTimeoutMs, 6_500);
 
   // Unknown apps and out-of-range seconds are ignored, so old URLs keep working.
   assert.deepEqual(parseUserConfig(encodeUserConfig({ app: 'kodi', timeout: 300 })), {});

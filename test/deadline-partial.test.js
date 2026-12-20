@@ -201,3 +201,74 @@ test('an ad-CDN playlist is dropped outright, unlike a merely unverified candida
   assert.match(result.candidates[0].url, /good\.m3u8/);
   assert.equal(result.candidates[0].verified, true);
 });
+
+/**
+ * Hard response cap: even with a huge provider budget, the answer lands
+ * inside RESPONSE_DEADLINE_MS and only carries content resolved in time.
+ */
+test('the 6.5s response cap wins over a larger provider budget', async (t) => {
+  clearStreamCache();
+  clearVerifyCache();
+  resetProviderMetrics();
+
+  const metadataServer = await listen((_req, res) => res.writeHead(404).end());
+  t.after(() => { metadataServer.closeAllConnections(); metadataServer.close(); });
+
+  const fast = PROVIDER_RESOLVERS.find(([name]) => name === 'MovieMaster');
+  const slow = PROVIDER_RESOLVERS.find(([name]) => name === 'PelisJuanita');
+  const originalFast = fast[2];
+  const originalSlow = slow[2];
+  let slowTimer = null;
+  fast[2] = async () => [{
+    url: 'https://cdn.example.com/quick.mp4',
+    format: 'mp4',
+    provider: 'MovieMaster',
+    language: 'LAT',
+    audioLanguages: ['LAT'],
+    quality: '1080p',
+  }];
+  // Would deliver a valid stream, but only after the response cap expires.
+  slow[2] = () => new Promise((resolve) => {
+    slowTimer = setTimeout(() => resolve([{
+      url: 'https://cdn.example.com/late.mp4',
+      format: 'mp4',
+      provider: 'PelisJuanita',
+      language: 'LAT',
+      audioLanguages: ['LAT'],
+      quality: '1080p',
+    }]), 2000);
+  });
+  t.after(() => {
+    fast[2] = originalFast;
+    slow[2] = originalSlow;
+    if (slowTimer) clearTimeout(slowTimer);
+    clearStreamCache();
+  });
+
+  const metadata = `http://127.0.0.1:${metadataServer.address().port}`;
+  const config = {
+    ...getBaseConfig({ NUVIO_BASE_URL: metadata, CINEMETA_BASE_URL: metadata }),
+    tmdbApiKey: '',
+    verifyStreams: false,
+    logRequests: false,
+    providerTimeoutMs: 30_000,
+    responseDeadlineMs: 1500,
+    enableMovieMaster: true,
+    enablePelisJuanita: true,
+    enableLaMovie: false,
+  };
+  for (const key of Object.keys(config)) {
+    if (key.startsWith('enable') && !['enableMovieMaster', 'enablePelisJuanita'].includes(key)) config[key] = false;
+  }
+
+  const started = Date.now();
+  const result = await resolveAllStreams(parseStremioId('movie', 'tmdb:550'), config);
+  const elapsed = Date.now() - started;
+
+  assert.equal(result.diagnostics.budgetMs, 1250, '1500 ms cap minus the 250 ms delivery reserve');
+  assert.ok(elapsed < 1500, `must answer inside the response cap (took ${elapsed} ms)`);
+  assert.equal(result.streams.length, 1, 'only content resolved inside the cap is returned');
+  assert.equal(result.streams[0].url, 'https://cdn.example.com/quick.mp4');
+  assert.equal(result.diagnostics.providers.MovieMaster.found, 1);
+  assert.equal(result.diagnostics.providers.PelisJuanita.timedOut, true, 'the late source is excluded and reported');
+});

@@ -7,7 +7,9 @@
  * request earlier. Instead of forcing one global `PROVIDER_TIMEOUT_MS` on
  * everyone, the configurator lets each user pick the app they play from and
  * derives the provider budget (and the matching verification budget) from it,
- * always clamped to the server's `PROVIDER_TIMEOUT_MS`.
+ * always clamped to the server's `PROVIDER_TIMEOUT_MS` and to the hard
+ * response cap (`RESPONSE_DEADLINE_MS`, 6.5 s by default): the addon answers
+ * within 6.5 s with only the content resolved inside that window.
  */
 
 export const CLIENT_APPS = [
@@ -15,29 +17,29 @@ export const CLIENT_APPS = [
     id: 'stremio',
     label: 'Stremio',
     caption: 'Escritorio, móvil, TV y web',
-    timeoutMs: 30_000,
-    note: 'El navegador de Movy necesita unos segundos extra para resolver el enlace antes de verificarlo.',
+    timeoutMs: 6_500,
+    note: 'Respuesta acotada a 6,5 s: solo se entrega el contenido resuelto en ese tiempo.',
   },
   {
     id: 'nuvio',
     label: 'Nuvio',
     caption: 'Cliente compatible con addons de Stremio',
-    timeoutMs: 12_000,
-    note: 'Nuvio corta la carga antes: el presupuesto se recorta para responder a tiempo.',
+    timeoutMs: 6_500,
+    note: 'Respuesta acotada a 6,5 s: solo se entrega el contenido resuelto en ese tiempo.',
   },
   {
     id: 'wuplay',
     label: 'Wuplay',
     caption: 'Reproductor compatible con addons de Stremio',
-    timeoutMs: 10_000,
-    note: 'Wuplay responde rápido: se entrega lo que llegue dentro del presupuesto corto.',
+    timeoutMs: 6_500,
+    note: 'Respuesta acotada a 6,5 s: solo se entrega el contenido resuelto en ese tiempo.',
   },
   {
     id: 'otras',
     label: 'Otras apps',
     caption: 'Cualquier otro cliente compatible',
-    timeoutMs: 15_000,
-    note: 'Término medio para clientes sin presupuesto conocido.',
+    timeoutMs: 6_500,
+    note: 'Respuesta acotada a 6,5 s: solo se entrega el contenido resuelto en ese tiempo.',
   },
 ];
 

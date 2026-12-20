@@ -216,6 +216,7 @@ test('only MovieMaster, LaMovie, PelisJuanita and CinemaOS are enabled by defaul
   });
   assert.equal(Object.hasOwn(health, 'optInProviders'), false);
   assert.deepEqual(health.clientApps.map((app) => app.id), ['stremio', 'nuvio', 'wuplay', 'otras']);
-  assert.equal(health.clientApps[0].timeoutMs, 30_000);
+  assert.equal(health.clientApps[0].timeoutMs, 6_500);
+  assert.equal(health.limits.responseDeadlineMs, 6_500);
   assert.equal(Object.hasOwn(health, 'p2p'), false);
 });
