@@ -252,7 +252,13 @@ export async function resolveAllStreams(target, config, { bypassCache = false } 
   const startedAt = Date.now();
   // The entire response, including TMDB, providers, verification AND a cache
   // recheck, has one deadline. A hanging stage cannot hold the HTTP response.
-  const requestedMs = config.providerTimeoutMs || 30_000;
+  // The hard response cap (6.5 s by default, RESPONSE_DEADLINE_MS) wins over
+  // the legacy/provider budgets: only content resolved inside the window is
+  // returned, everything still in flight at the cutoff is cancelled.
+  const responseCapMs = Number.isFinite(config.responseDeadlineMs) && config.responseDeadlineMs > 0
+    ? config.responseDeadlineMs
+    : 6500;
+  const requestedMs = Math.min(config.providerTimeoutMs || 30_000, responseCapMs);
   // Strict apps (Nuvio, Wuplay) cut the connection at their own deadline: a
   // response that spends 99% of the budget arrives after the client gave up.
   // Reserve the tail (10%, at least 250 ms) for network latency and the

@@ -111,8 +111,9 @@ export function parseUserConfig(raw, secret = '') {
 export function mergeConfig(base, user) {
   if (!user) return base;
   // The app preset (or the user's own seconds) can only shorten the server
-  // budget, never exceed it: the deployment stays protected.
-  const serverMax = base.providerTimeoutMs ?? 30_000;
+  // budget, never exceed it: the deployment stays protected. The hard
+  // response cap (RESPONSE_DEADLINE_MS, 6.5 s by default) bounds it further.
+  const serverMax = Math.min(base.providerTimeoutMs ?? 30_000, base.responseDeadlineMs ?? 6500);
   const floor = Math.min(TIMEOUT_MIN_MS, serverMax);
   const requested = user.timeout ? user.timeout * 1000 : (getClientApp(user.app)?.timeoutMs ?? 0);
   const providerTimeoutMs = requested

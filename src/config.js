@@ -53,6 +53,11 @@ export function getBaseConfig(env = process.env) {
     trustProxyHops: envInt(env.TRUST_PROXY_HOPS, 0, 0),
     providerTimeoutMs: envInt(env.PROVIDER_TIMEOUT_MS, 30_000, 2000),
     perProviderTimeoutMs: envInt(env.PER_PROVIDER_TIMEOUT_MS, 24_000, 1000),
+    // Hard cap for a whole stream response (metadata + providers +
+    // verification): only content resolved inside this window is returned,
+    // stragglers are cancelled and reported as timed out. Raise/lower it with
+    // RESPONSE_DEADLINE_MS; never exceeds 30 s.
+    responseDeadlineMs: Math.min(30_000, envInt(env.RESPONSE_DEADLINE_MS, 6500, 1000)),
     streamCacheTtlMs: envInt(env.STREAM_CACHE_TTL_MS, 30 * 60 * 1000, 1000),
     // Final stream list caps (Stremio UX: avoid 40 near-duplicate entries).
     maxStreams: envInt(env.MAX_STREAMS, 15, 1),

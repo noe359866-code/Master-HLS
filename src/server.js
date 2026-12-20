@@ -359,6 +359,7 @@ export function createApp({ baseConfig = getBaseConfig() } = {}) {
         maxStreamsPerProvider: baseConfig.maxStreamsPerProvider,
         providerTimeoutMs: baseConfig.providerTimeoutMs,
         perProviderTimeoutMs: baseConfig.perProviderTimeoutMs,
+        responseDeadlineMs: baseConfig.responseDeadlineMs ?? 6500,
         verifyTimeoutMs: baseConfig.verifyTimeoutMs,
         audioLanguage: baseConfig.audioLanguage || 'all',
       },
