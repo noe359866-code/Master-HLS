@@ -1,8 +1,9 @@
 import { createDecipheriv } from 'node:crypto';
 import { fulfilledValues, mapLimit } from '../utils/async.js';
-import { remainingBudgetMs } from '../utils/context.js';
+import { getRequestContext, remainingBudgetMs } from '../utils/context.js';
+import { upstreamRequestGate } from '../utils/rate-limit.js';
 import { buildApiHeaders, buildBrowserHeaders, fetchJson, fetchText, resolveUrl } from '../utils/http.js';
-import { providerAllowUrl, mediaCandidate, dedupeMediaCandidates } from './media-candidate.js';
+import { providerAllowUrl, mediaCandidate, dedupeMediaCandidates, animeProviderApplies } from './media-candidate.js';
 
 // Adapted from the MegaPlay scraper in CinemaOS TV App (GPL-3.0). See THIRD_PARTY_NOTICES.md.
 // Differences from upstream: AES is decrypted locally with node:crypto (no crypto-js and no
@@ -93,11 +94,12 @@ function uniqueTargets(rows, episode) {
   return output;
 }
 
-async function resolveAnimeTargets(media, armBase, requestAllowUrl, timeoutMs, observe) {
+async function resolveAnimeTargets(media, armBase, requestAllowUrl, timeoutMs, observe, intervalMs = 0) {
   const requestedUrl = buildCinemaOSMappingUrl(media, armBase);
   if (!requestedUrl || !requestAllowUrl(requestedUrl)) return [];
   const episode = media.type === 'series' ? safeEpisode(media.episode) : 1;
   if (!episode) return [];
+  await upstreamRequestGate(new URL(requestedUrl).origin, intervalMs, { signal: getRequestContext()?.signal });
   const response = await fetchJson(requestedUrl, {
     headers: buildApiHeaders(),
     timeoutMs,
@@ -165,7 +167,7 @@ function payloadSourceUrls(payload) {
 }
 
 async function resolveCategory(target, category, {
-  megaBase, timeoutMs, requestAllowUrl, allowVideo, observe,
+  megaBase, timeoutMs, requestAllowUrl, allowVideo, observe, intervalMs = 0,
 }) {
   const idPath = target.mal ? `mal/${target.mal}` : target.anilist ? `ani/${target.anilist}` : '';
   if (!idPath) return [];
@@ -173,6 +175,7 @@ async function resolveCategory(target, category, {
   const pageUrl = endpoint(megaBase, `stream/${idPath}/${target.episode}/${category}`);
   if (!pageUrl || !requestAllowUrl(pageUrl)) return [];
 
+  await upstreamRequestGate(new URL(pageUrl).origin, intervalMs, { signal: getRequestContext()?.signal });
   const page = await fetchText(pageUrl, {
     headers: buildBrowserHeaders({ Origin: origin, Referer: `${origin}/`, 'User-Agent': PLAYER_UA }),
     timeoutMs,
@@ -190,6 +193,7 @@ async function resolveCategory(target, category, {
 
   const sourcesUrl = endpoint(megaBase, 'stream/getSources', { id: fileId, platform: 'OTHER' });
   if (!sourcesUrl || !requestAllowUrl(sourcesUrl)) return [];
+  await upstreamRequestGate(new URL(sourcesUrl).origin, intervalMs, { signal: getRequestContext()?.signal });
   const response = await fetchJson(sourcesUrl, {
     headers: buildApiHeaders({ Origin: origin, Referer: `${origin}/`, 'User-Agent': PLAYER_UA }),
     timeoutMs,
@@ -227,23 +231,36 @@ export async function resolveCinemaOSStreams(media, config = {}, { observe } = {
   const armBase = cleanBase(config.cinemaOsArmBaseUrl, DEFAULT_ARM_BASE_URL);
   const megaBase = cleanBase(config.cinemaOsMegaPlayBaseUrl, DEFAULT_MEGAPLAY_BASE_URL);
   if (!armBase || !megaBase || !media || !['movie', 'series'].includes(media.type)) return [];
+  // MegaPlay/ARM only maps anime. With known non-animation genres (the vast
+  // majority of general-catalog requests) don't burn an ARM mapping call.
+  if (!animeProviderApplies(media)) return [];
 
   const armAllowUrl = providerAllowUrl(config, armBase, ['api'], 'cinemaos');
   const megaAllowUrl = providerAllowUrl(config, megaBase, ['catalog', 'player', 'api'], 'cinemaos');
   const requestAllowUrl = (url) => armAllowUrl(url) || megaAllowUrl(url);
   const allowVideo = providerAllowUrl(config, megaBase, ['video'], 'cinemaos');
-  const timeoutMs = Math.max(1000, Math.min(config.providerTimeoutMs || 12_000, 7000, remainingBudgetMs() - 200));
-  const targets = await resolveAnimeTargets(media, armBase, requestAllowUrl, timeoutMs, observe);
+  // This resolver was the only upstream-facing provider with no per-origin
+  // pacing: one title can fan out to ~17 ARM/MegaPlay requests, and many
+  // concurrent users multiplied that unthrottled. Pace it like the others
+  // (configurable via CINEMAOS_MIN_INTERVAL_MS through user config).
+  const requestedInterval = Number(config.cinemaOsMinIntervalMs ?? 500);
+  const intervalMs = Number.isFinite(requestedInterval)
+    ? Math.max(0, Math.min(5000, requestedInterval)) : 500;
+  const budgetMs = remainingBudgetMs();
+  if (budgetMs < 700) return [];
+  const timeoutMs = Math.max(250, Math.min(config.providerTimeoutMs || 12_000, 7000, budgetMs - 200));
+  const targets = await resolveAnimeTargets(media, armBase, requestAllowUrl, timeoutMs, observe, intervalMs);
   if (!targets.length) return [];
 
   const settled = await mapLimit(targets, 2, async (target) => {
     if (remainingBudgetMs() < 500) return [];
     const perCategory = await Promise.all(['sub', 'dub'].map((category) => resolveCategory(target, category, {
       megaBase,
-      timeoutMs: Math.max(1000, Math.min(timeoutMs, remainingBudgetMs() - 150)),
+      timeoutMs: Math.max(250, Math.min(timeoutMs, remainingBudgetMs() - 150)),
       requestAllowUrl,
       allowVideo,
       observe,
+      intervalMs,
     }).catch(() => [])));
     return perCategory.flat();
   });

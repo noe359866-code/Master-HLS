@@ -47,9 +47,25 @@ export function buildMovieMasterPlayerUrl(media, baseUrl = DEFAULT_API_URL) {
   return new URL(suffix, cleanBase(baseUrl, DEFAULT_API_URL)).href;
 }
 
+// Reference scrapers accept any quoted PM_UI value ([^"']+). Real tokens are
+// opaque session strings that may include `.`, `+` or `=` padding, so the
+// previous [a-z0-9_-]-only charset could reject a perfectly valid player
+// page and silently disable the provider. The token is only ever sent to the
+// configured origins as a URLSearchParams value (percent-encoded), so what
+// must stay excluded is whitespace/quotes and anything path-like (`/`, `..`).
+const UI_TOKEN_RE = /^[A-Za-z0-9._~+\-=]{1,512}$/;
+
+export function isSafeMovieMasterUi(token) {
+  const value = String(token || '').trim();
+  return UI_TOKEN_RE.test(value) && !value.includes('..');
+}
+
 export function extractMovieMasterUi(html) {
-  const match = String(html || '').match(/(?:window\s*\.\s*)?PM_UI\s*=\s*(["'])([a-z0-9_-]{1,256})\1/i);
-  return match?.[2] || '';
+  // Accept both the `window.PM_UI = "..."` assignment and the JSON-style
+  // `"PM_UI": "..."` config form; the token still has to be a single
+  // quote-closed value without path separators or traversal sequences.
+  const match = String(html || '').match(/(?:window\s*\.\s*)?["']?PM_UI["']?\s*[:=]\s*(["'])([^\s"'<>]{1,512})\1/i);
+  return match && isSafeMovieMasterUi(match[2]) ? match[2] : '';
 }
 
 function movieMasterParams(target) {
@@ -67,7 +83,7 @@ function movieMasterParams(target) {
 export function buildMovieMasterServersUrl(media, ui, baseUrl = DEFAULT_API_URL) {
   const target = directMediaId(media, { allowSeasonZero: true });
   const token = String(ui || '').trim();
-  if (!target || !/^[a-z0-9_-]{1,256}$/i.test(token)) return null;
+  if (!target || !isSafeMovieMasterUi(token)) return null;
   const params = movieMasterParams(target);
   params.set('ui', token);
   return new URL(`/servers?${params}`, cleanBase(baseUrl, DEFAULT_API_URL)).href;
@@ -77,7 +93,7 @@ export function buildMovieMasterVideoUrl(media, serverId, ui, baseUrl = DEFAULT_
   const target = directMediaId(media, { allowSeasonZero: true });
   const id = String(serverId || '').trim();
   const token = String(ui || '').trim();
-  if (!target || !SAFE_SERVER_ID.test(id) || !/^[a-z0-9_-]{1,256}$/i.test(token)) return null;
+  if (!target || !SAFE_SERVER_ID.test(id) || !isSafeMovieMasterUi(token)) return null;
   const params = movieMasterParams(target);
   params.set('embed', id);
   params.set('noiframe', '1');
@@ -249,9 +265,10 @@ export async function resolveMovieMasterStreams(media, config = {}, { observe } 
       stage: 'player', format: 'html', requestedUrl, response,
       matched: Boolean(nextUi), entries: nextUi ? 1 : 0,
     });
-    if (response.status === 401 || response.status === 403 || response.status === 429 || response.status >= 500) {
-      return [];
-    }
+    // A denial or outage on one player origin (the demo host commonly 403s
+    // datacenter IPs) must not abandon the provider: the alternate base is a
+    // different origin and may still serve the player. Only after every base
+    // has failed do we give up, so this stays at most two player requests.
     if (nextUi) {
       ui = nextUi;
       playerUrl = response.url || requestedUrl;
@@ -261,32 +278,52 @@ export async function resolveMovieMasterStreams(media, config = {}, { observe } 
   }
   if (!ui || !playerUrl || !pageResponse) return [];
 
-  const serversUrl = buildMovieMasterServersUrl(media, ui, apiBase);
-  if (!serversUrl || !acceptUrl(serversUrl)) return [];
   const referer = playerUrl;
-  const serverResponse = await throttledGet(serversUrl, {
-    intervalMs,
-    headers: buildApiHeaders({ Referer: referer }),
-    timeoutMs,
-    maxBytes: MAX_RESPONSE_BYTES,
-    acceptUrl,
-    json: true,
-  });
-  const serverRows = Array.isArray(serverResponse.ok ? serverResponse.data?.servers : null)
-    ? serverResponse.data.servers
-    : [];
-  const servers = selectMovieMasterServers({ servers: serverRows }, { max: maxLookups });
-  observe?.({
-    stage: 'servers', format: 'json', requestedUrl: serversUrl, response: serverResponse,
-    matched: servers.length > 0, entries: Math.min(serverRows.length, MAX_SERVER_ROWS),
-  });
-  if (!serverResponse.ok || serverResponse.status === 429 || serverResponse.status === 403) return [];
+  // PM_UI is a session token issued by the player origin that served the
+  // page. Reference scrapers query /servers (and /video) on that same origin;
+  // we previously always used the configured API origin, so a token issued
+  // by the demo host could be rejected (or return no servers) on the API
+  // host and the provider gave up. Try the issuing origin first, then the
+  // configured API origin once, unless the failure was a rate limit.
+  let issuingOrigin = '';
+  try { issuingOrigin = new URL(playerUrl).origin; } catch { issuingOrigin = ''; }
+  let apiOrigin = '';
+  try { apiOrigin = new URL(apiBase).origin; } catch { apiOrigin = ''; }
+  const serversBases = [...new Set([issuingOrigin, apiOrigin].filter(Boolean))];
+  let servers = [];
+  let videoBase = apiBase;
+  for (const base of serversBases) {
+    const serversUrl = buildMovieMasterServersUrl(media, ui, base);
+    if (!serversUrl || !acceptUrl(serversUrl)) continue;
+    const serverResponse = await throttledGet(serversUrl, {
+      intervalMs,
+      headers: buildApiHeaders({ Referer: referer }),
+      timeoutMs,
+      maxBytes: MAX_RESPONSE_BYTES,
+      acceptUrl,
+      json: true,
+    });
+    const serverRows = Array.isArray(serverResponse.ok ? serverResponse.data?.servers : null)
+      ? serverResponse.data.servers
+      : [];
+    servers = selectMovieMasterServers({ servers: serverRows }, { max: maxLookups });
+    observe?.({
+      stage: 'servers', format: 'json', requestedUrl: serversUrl, response: serverResponse,
+      matched: servers.length > 0, entries: Math.min(serverRows.length, MAX_SERVER_ROWS),
+    });
+    if (servers.length > 0) {
+      videoBase = base;
+      break;
+    }
+    if (serverResponse.status === 429) return [];
+  }
+  if (servers.length === 0) return [];
 
   const streams = [];
   const seen = new Set();
   for (const server of servers) {
     const serverId = getServerId(server);
-    const videoUrl = buildMovieMasterVideoUrl(media, serverId, ui, apiBase);
+    const videoUrl = buildMovieMasterVideoUrl(media, serverId, ui, videoBase);
     if (!videoUrl) continue;
     const response = await throttledGet(videoUrl, {
       intervalMs,
@@ -297,7 +334,7 @@ export async function resolveMovieMasterStreams(media, config = {}, { observe } 
       json: true,
     });
     const rows = response.ok ? videoRows(response.data, server) : [];
-    const candidates = rows.map((row) => makeCandidate(row, server, { apiBase, playerUrl })).filter(Boolean);
+    const candidates = rows.map((row) => makeCandidate(row, server, { apiBase: videoBase, playerUrl })).filter(Boolean);
     for (const candidate of candidates) {
       if (seen.has(candidate.url)) continue;
       seen.add(candidate.url);
@@ -311,6 +348,12 @@ export async function resolveMovieMasterStreams(media, config = {}, { observe } 
     if ([401, 403, 429].includes(response.status)) break;
     if (streams.length >= 5) break;
   }
+
+  // NOTE: no playlist pre-fetch here to hunt MovieMaster's ad-CDN injection.
+  // The shared verifier already downloads each playlist, detects ad segment
+  // hosts there (hlsPlaylistHasAdSegments) and the orchestrator drops those
+  // candidates; fetching again in the provider would burn one-time signed
+  // URLs and double the probe cost.
   return streams.slice(0, 5);
 }
 

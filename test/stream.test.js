@@ -10,6 +10,7 @@ import {
   detectHlsAudioLanguage,
   detectQuality,
   formatBytes,
+  hlsPlaylistHasAdSegments,
   normalizeLanguage,
   qualityEvidence,
   qualityScore,
@@ -218,6 +219,49 @@ test('verifyCandidateStream estimates weight for a direct HLS media playlist', a
   assert.equal(verified.videoSizeEstimated, true);
 });
 
+test('hlsPlaylistHasAdSegments only flags ad-CDN segment URIs, not comments or tag text', () => {
+  const ad = '#EXTM3U\n#EXTINF:6.0,\nhttps://v16m-default.tiktokcdn.com/video/tos/seg1.ts\n';
+  const normal = '#EXTM3U\n#EXTINF:6.0,\nhttps://cdn.example.com/movie/seg1.ts\n';
+  const mentionedInComment = '#EXTM3U\n#EXT-X-COMMENT: not tiktokcdn content\n#EXTINF:6.0,\nseg1.ts\n';
+  assert.equal(hlsPlaylistHasAdSegments(ad), true);
+  assert.equal(hlsPlaylistHasAdSegments(normal), false);
+  assert.equal(hlsPlaylistHasAdSegments(mentionedInComment), false);
+});
+
+test('verifyCandidateStream refuses ad-CDN playlists (direct media and master variants)', async (t) => {
+  clearVerifyCache();
+  const adMedia = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n'
+    + '#EXTINF:6.0,\nhttps://v16m-default.tiktokcdn.com/ad/seg1.ts\n#EXT-X-ENDLIST\n';
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+    if (req.url === '/master.m3u8') {
+      return res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nvariant.m3u8\n');
+    }
+    res.end(adMedia);
+  });
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  const adReported = [];
+  assert.equal(
+    await verifyCandidateStream(
+      { url: `http://127.0.0.1:${port}/index.m3u8`, format: 'hls' }, 3000,
+      { bypassCache: true, onAdPlaylist: (candidate) => adReported.push(candidate.url) },
+    ),
+    null,
+    'a direct media playlist of ad segments must not verify',
+  );
+  assert.equal(
+    await verifyCandidateStream(
+      { url: `http://127.0.0.1:${port}/master.m3u8`, format: 'hls' }, 3000,
+      { bypassCache: true, onAdPlaylist: (candidate) => adReported.push(candidate.url) },
+    ),
+    null,
+    'a master whose variant serves ad segments must not verify',
+  );
+  assert.equal(adReported.length, 2, 'the orchestrator is told which candidates are ads so it can drop them');
+});
+
 test('verifyCandidateStream does not invent a weight for live HLS (no ENDLIST)', async (t) => {
   clearVerifyCache();
   const live = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg0.ts\n#EXTINF:6.0,\nseg1.ts\n';
@@ -406,22 +450,6 @@ test('toStremioStream forwards a playback grant only for a valid Vimeos candidat
   assert.equal(lookalike.behaviorHints.proxyHeaders, undefined);
   const sameOrigin = toStremioStream({ ...scoped, finalUrl: 'https://cdn.vimeos.net/movie/final.m3u8' });
   assert.equal(sameOrigin.behaviorHints.proxyHeaders.request['X-XVS-Playback'], credential);
-});
-
-test('toStremioStream does not forward a FlyStream cookie to a redirect outside its scope', () => {
-  const candidate = {
-    url: 'https://cdn.flystream.net/movie/master.m3u8',
-    format: 'hls',
-    provider: 'FlyStream',
-    cookieDomain: 'flystream.net',
-    headers: { Cookie: 'session=private' },
-  };
-  const direct = toStremioStream(candidate);
-  assert.equal(direct.behaviorHints.proxyHeaders.request.Cookie, 'session=private');
-  const subdomain = toStremioStream({ ...candidate, finalUrl: 'https://media.flystream.net/final.m3u8' });
-  assert.equal(subdomain.behaviorHints.proxyHeaders.request.Cookie, 'session=private');
-  const redirected = toStremioStream({ ...candidate, finalUrl: 'https://attacker.example/final.m3u8' });
-  assert.equal(redirected.behaviorHints.proxyHeaders, undefined);
 });
 
 test('limitCandidates caps per provider and total while keeping sort order', () => {

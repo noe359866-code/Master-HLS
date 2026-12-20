@@ -246,7 +246,8 @@ test('/health reports the media formats and the official allowlist', async (t) =
   assert.deepEqual(health.mediaFormats, ['hls', 'mp4', 'mkv', 'dash->hls|mp4']);
   const ids = health.mediaAllowlist.map((rule) => rule.id);
   assert.deepEqual(ids, [
-    'moviemaster', 'lamovie', 'pelisjuanita', 'shared-direct-embed', 'videoapp', 'vimeos', 'vidcloud',
+    'moviemaster', 'lamovie', 'pelisjuanita', 'pelis182', 'spinflix', 'animeflv', 'cinemaos',
+    'shared-direct-embed', 'videoapp', 'vimeos', 'vidcloud',
   ]);
   for (const id of ['moviemaster', 'lamovie', 'pelisjuanita']) {
     assert.ok(ids.includes(id), `allowlist must expose ${id}`);
@@ -256,5 +257,8 @@ test('/health reports the media formats and the official allowlist', async (t) =
   }
   const vimeos = health.mediaAllowlist.find((rule) => rule.id === 'vimeos');
   assert.ok(vimeos.hosts.some((host) => host.host === 'vimeos.net' && host.roles.includes('video')));
-  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true });
+  assert.deepEqual(health.providers, {
+    movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true,
+    pelis182: true, spinFlix: true, animeFLV: true,
+  });
 });

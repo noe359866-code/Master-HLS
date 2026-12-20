@@ -29,9 +29,12 @@
 import * as cheerio from 'cheerio';
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
 import { fulfilledValues, mapLimit } from '../utils/async.js';
+import { getRequestContext } from '../utils/context.js';
 import { normalizeTitle } from '../utils/embeds.js';
 import { buildBrowserHeaders, fetchText, getOrigin, resolveUrl } from '../utils/http.js';
+import { upstreamRequestGate } from '../utils/rate-limit.js';
 import { classifyMediaUrl } from '../utils/stream.js';
+import { animeProviderApplies, providerAllowUrl } from './media-candidate.js';
 
 const DEFAULT_BASE_URL = 'https://www4.animeflv.net';
 const PROVIDER = 'AnimeFLV';
@@ -300,21 +303,23 @@ export function parseAnimeFLVServers(html) {
   return out;
 }
 
-async function fetchPage(url, baseUrl, timeoutMs) {
+async function fetchPage(url, baseUrl, timeoutMs, { intervalMs = 0, acceptUrl } = {}) {
+  await upstreamRequestGate(new URL(url).origin, intervalMs, { signal: getRequestContext()?.signal });
   const response = await fetchText(url, {
     headers: buildBrowserHeaders({ Referer: `${baseUrl}/` }),
     timeoutMs,
     retries: 0,
+    acceptUrl,
   });
   return response.ok && response.text ? response.text : null;
 }
 
-async function searchAnimeFLV(meta, info, baseUrl, timeoutMs) {
+async function searchAnimeFLV(meta, info, baseUrl, timeoutMs, gate) {
   const found = new Map();
   let order = 0;
 
   for (const query of buildQueries(meta, info)) {
-    const html = await fetchPage(`${baseUrl}/browse?q=${encodeURIComponent(query)}`, baseUrl, timeoutMs);
+    const html = await fetchPage(`${baseUrl}/browse?q=${encodeURIComponent(query)}`, baseUrl, timeoutMs, gate);
     if (!html) continue;
 
     for (const item of parseAnimeFLVSearch(html)) {
@@ -392,16 +397,25 @@ export async function resolveAnimeFLVStreams(meta, config = {}) {
     if (!Number.isSafeInteger(season) || !Number.isSafeInteger(episode) || season < 1 || episode < 1) return [];
   }
 
+  // AnimeFLV only catalogues anime: with known non-animation genres, skip
+  // the search fan-out entirely (fail-open when genres are unknown).
+  if (!animeProviderApplies(meta)) return [];
+
   const info = buildMetaInfo(meta);
   if (info.titles.size === 0) return [];
 
+  const requestedInterval = Number(config.animeflvMinIntervalMs ?? 1000);
+  const gate = {
+    intervalMs: Number.isFinite(requestedInterval) ? Math.max(0, Math.min(5000, requestedInterval)) : 1000,
+    acceptUrl: providerAllowUrl(config, baseUrl, ['catalog', 'player', 'api'], 'animeflv'),
+  };
   const pageTimeoutMs = Math.min(config.providerTimeoutMs || 15_000, 9000);
   const embedTimeoutMs = Math.min(config.providerTimeoutMs || 15_000, 7000);
-  const candidates = await searchAnimeFLV(meta, info, baseUrl, pageTimeoutMs);
+  const candidates = await searchAnimeFLV(meta, info, baseUrl, pageTimeoutMs, gate);
   const episodeNumber = isSeries ? meta.episode : 1;
 
   for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
-    const animePage = await fetchPage(`${baseUrl}/anime/${candidate.slug}`, baseUrl, pageTimeoutMs);
+    const animePage = await fetchPage(`${baseUrl}/anime/${candidate.slug}`, baseUrl, pageTimeoutMs, gate);
     if (!animePage) continue;
 
     const episodes = parseAnimeFLVEpisodes(animePage);
@@ -409,7 +423,7 @@ export async function resolveAnimeFLVStreams(meta, config = {}) {
     if (!isSeries && episodes.length > 1) continue;
 
     const episodeUrl = `${baseUrl}/ver/${candidate.slug}-${episodeNumber}`;
-    const episodePage = await fetchPage(episodeUrl, baseUrl, pageTimeoutMs);
+    const episodePage = await fetchPage(episodeUrl, baseUrl, pageTimeoutMs, gate);
     if (!episodePage) continue;
 
     const servers = parseAnimeFLVServers(episodePage).filter(

@@ -148,6 +148,25 @@ test('Vimeos reads XVSPlaybackGuard JSON grants without evaluating player JavaSc
   assert.equal(streams[0].headers.Referer, `${base}/`);
 });
 
+test('Vimeos keeps only the credentialed grant when the page also prints the same playlist generically', async (t) => {
+  const credential = 'b2'.repeat(32);
+  let base = '';
+  const server = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    const grant = JSON.stringify({ url: `${base}/hls/master.m3u8?pg=grant-token`, credential });
+    res.end(`<script>XVSPlaybackGuard.create(${grant});</script>
+      <script>var player = { file: "${base}/hls/master.m3u8?pg=generic-token" };</script>`);
+  });
+  await listen(server);
+  t.after(() => server.close());
+  base = `http://127.0.0.1:${server.address().port}`;
+
+  const streams = await extractStreamsFromEmbed(`${base}/embed-abc.html`, { host: 'vimeos.net' });
+  assert.equal(streams.length, 1, 'the uncredentialed twin of a granted playlist must not be offered');
+  assert.equal(streams[0].url, `${base}/hls/master.m3u8?pg=grant-token`);
+  assert.equal(streams[0].headers['X-XVS-Playback'], credential);
+});
+
 test('Vimeos rejects malformed, off-origin and truncated grants instead of leaking or dropping the credential', async (t) => {
   let base = '';
   const server = http.createServer((req, res) => {

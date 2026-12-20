@@ -1,12 +1,10 @@
-import * as cheerio from 'cheerio';
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
 import { fulfilledValues, mapLimit } from '../utils/async.js';
-import { getRequestContext, remainingBudgetMs } from '../utils/context.js';
+import { getRequestContext } from '../utils/context.js';
 import {
   buildApiHeaders,
   buildBrowserHeaders,
   fetchJson,
-  fetchText,
   getOrigin,
   readBodyCapped,
   resolveUrl,
@@ -151,6 +149,35 @@ function scoreCuevanaEmbed(embed, baseUrl = '') {
   return 50;
 }
 
+/**
+ * Pick which ranked embeds are worth resolving under the embed cap.
+ * Ranking is by host reliability only (Vimeos > VOE > VideoApp...), so a
+ * plain slice could spend the whole budget on English embeds and never even
+ * try the Latino one. Round-robin across languages (best-ranked embed of
+ * each language first) keeps every offered language in play.
+ */
+export function selectCuevanaEmbeds(embeds, max) {
+  const cap = Math.max(0, Math.floor(Number(max)) || 0);
+  if (!Array.isArray(embeds) || cap === 0) return [];
+  if (embeds.length <= cap) return [...embeds];
+  const buckets = new Map();
+  for (const embed of embeds) {
+    const lang = normalizeCuevanaLanguage(embed);
+    if (!buckets.has(lang)) buckets.set(lang, []);
+    buckets.get(lang).push(embed);
+  }
+  const queues = [...buckets.values()];
+  const out = [];
+  while (out.length < cap && queues.some((q) => q.length > 0)) {
+    for (const queue of queues) {
+      if (out.length >= cap) break;
+      const next = queue.shift();
+      if (next) out.push(next);
+    }
+  }
+  return out;
+}
+
 export function pickCuevanaPost(posts, media) {
   if (!Array.isArray(posts)) return null;
   const allowedTypes = media.type === 'movie' ? ['movies'] : ['tvshows', 'animes', 'novelas'];
@@ -189,9 +216,13 @@ export function pickCuevanaPost(posts, media) {
         }
       }
     }
-    if (titleScore === 0) continue;
-
+    // Require a real title match unless a weaker token overlap is backed by
+    // an exact year. Previously any score > 0 (a 0.55 token overlap scores
+    // ~36) was accepted, so a search with no true result could silently
+    // deliver a look-alike title's embeds as if they were the requested one.
     const postYear = extractYear(post);
+    const yearMatches = Boolean(media.year && postYear && Number(media.year) === postYear);
+    if (titleScore < 60 && !(titleScore >= 45 && yearMatches)) continue;
     if (media.year && postYear && Math.abs(Number(media.year) - postYear) >= 2) continue;
 
     const rank =
@@ -404,349 +435,11 @@ function buildCuevanaQueries(media) {
   return queries;
 }
 
-export function parseCuevanaHtmlSearch(html, baseUrl) {
-  const $ = cheerio.load(String(html || ''));
-  const out = [];
-  const seen = new Set();
-
-  $('article.tooltip-content, article').each((_, el) => {
-    const $art = $(el);
-    const $a = $art.find('h2 a[href], h3 a[href], a[href]').first();
-    const rawHref = $a.attr('href') || '';
-    const absUrl = resolveUrl(baseUrl, rawHref);
-    if (!absUrl || seen.has(absUrl)) return;
-
-    let pathname = '';
-    try {
-      pathname = new URL(absUrl).pathname;
-    } catch {
-      return;
-    }
-
-    let type = null;
-    if (/\/peliculas?\//i.test(pathname)) type = 'movies';
-    else if (/\/(?:series?|animes?|novelas?)\//i.test(pathname)) {
-      type = /\/animes?\//i.test(pathname) ? 'animes' : 'tvshows';
-    }
-    if (!type) return;
-
-    const title = (
-      $a.text().trim() ||
-      $art.find('h2, h3').first().text().trim() ||
-      $art.find('img[alt]').first().attr('alt') ||
-      ''
-    ).trim();
-    if (!title) return;
-
-    const yearMatch = $art.text().match(/\b(19\d{2}|20\d{2})\b/);
-    seen.add(absUrl);
-    out.push({
-      _id: absUrl,
-      url: absUrl,
-      title,
-      type,
-      release_date: yearMatch ? yearMatch[1] : '',
-    });
-  });
-
-  return out;
-}
-
-export function parseCuevanaHtmlEpisodes(html, baseUrl, seasonNumber = null) {
-  const $ = cheerio.load(String(html || ''));
-  let $scope = null;
-
-  if (seasonNumber != null) {
-    $('div.se-c').each((_, secEl) => {
-      if ($scope) return;
-      const secDigits = $(secEl).find('.se-q .se-t, .se-q').first().text().replace(/\D+/g, '');
-      if (secDigits && Number(secDigits) === Number(seasonNumber)) {
-        $scope = $(secEl).find('ul.episodios li, .episodios li, li.episodio, ul li, article');
-      }
-    });
-  }
-
-  const $elements =
-    $scope && $scope.length > 0
-      ? $scope
-      : $('#season-episodes article, ul.episodios li, .episodios li, li.episodio, article.episodio');
-
-  const out = [];
-  const seen = new Set();
-
-  $elements.each((_, el) => {
-    const $el = $(el);
-    const $a = $el.find('h2 a[href], .episodiotitle a[href], a[href]').first();
-    const rawHref = $a.attr('href') || '';
-    if (!rawHref || (!/\/episodios?\//i.test(rawHref) && !/-temporada-/i.test(rawHref))) return;
-
-    const absUrl = resolveUrl(baseUrl, rawHref);
-    if (!absUrl || seen.has(absUrl)) return;
-
-    const numerando = $el.find('span.bg-main, .numerando, .ep-num').first().text().trim();
-    let sNum = seasonNumber != null ? Number(seasonNumber) : null;
-    let eNum = null;
-
-    const sxMatch =
-      numerando.match(/(\d+)\s*[-x×]\s*(\d+)/i) ||
-      rawHref.match(/temporada-(\d+)-episodio-(\d+)/i) ||
-      rawHref.match(/(\d+)x0*(\d+)(?:\/|$)/i) ||
-      $el.text().match(/(\d+)x0*(\d+)/i);
-
-    if (sxMatch) {
-      sNum = Number(sxMatch[1]);
-      eNum = Number(sxMatch[2]);
-    } else {
-      const epDigits = numerando.replace(/\D+/g, '');
-      if (epDigits) eNum = Number(epDigits);
-    }
-
-    if (seasonNumber != null && sNum != null && sNum !== Number(seasonNumber)) return;
-    if (!eNum) return;
-
-    seen.add(absUrl);
-    out.push({
-      url: absUrl,
-      season: sNum ?? Number(seasonNumber ?? 1),
-      episode: eNum,
-      title: $a.text().trim(),
-    });
-  });
-
-  return out;
-}
-
-async function resolveCuevanaHtmlFallback(media, { baseUrl, provider = 'Cuevana3', timeoutMs = 12_000 }) {
-  const queries = buildCuevanaQueries(media);
-  if (!queries.length) return [];
-
-  let matched = null;
-  let activeBase = baseUrl;
-
-  for (const q of queries.slice(0, 3)) {
-    const searchUrl = `${activeBase}/?s=${encodeURIComponent(q)}`;
-    const res = await fetchText(searchUrl, {
-      headers: buildBrowserHeaders({ Referer: `${activeBase}/` }),
-      timeoutMs: Math.min(timeoutMs, 6500),
-      retries: 0,
-    });
-    if (!res.ok || !res.text) continue;
-    activeBase = getOrigin(res.url || searchUrl) || activeBase;
-    const posts = parseCuevanaHtmlSearch(res.text, res.url || searchUrl);
-    matched = pickCuevanaPost(posts, media);
-    if (matched) break;
-  }
-
-  if (!matched?.url) return [];
-
-  let targetPageUrl = matched.url;
-  let targetHtml = '';
-
-  const showRes = await fetchText(matched.url, {
-    headers: buildBrowserHeaders({ Referer: `${activeBase}/` }),
-    timeoutMs: Math.min(timeoutMs, 7000),
-  });
-  if (!showRes.ok || !showRes.text) return [];
-  const showFinalUrl = showRes.url || matched.url;
-  activeBase = getOrigin(showFinalUrl) || activeBase;
-
-  if (media.type === 'movie') {
-    targetPageUrl = showFinalUrl;
-    targetHtml = showRes.text;
-  } else {
-    const $show = cheerio.load(showRes.text);
-    const postId =
-      $show('#season-wrapper').attr('data-post-id') ||
-      $show('#player-wrapper').attr('data-post_id') ||
-      '';
-    const nonce = showRes.text.match(/wpApiSettings\s*=\s*\{[^}]*?"nonce"\s*:\s*"([^"]+)"/)?.[1] || '';
-
-    let episodeUrl = null;
-
-    // 1) WordPress REST `wp-json/cuevana/v1/get-season-episodes` (CuevanaEuProvider)
-    if (postId && nonce) {
-      const epApiUrl = `${activeBase}/wp-json/cuevana/v1/get-season-episodes?${new URLSearchParams({
-        id: String(postId),
-        season: String(media.season),
-      })}`;
-      const epApiRes = await fetchJson(epApiUrl, {
-        headers: buildApiHeaders({ Referer: showFinalUrl, 'X-WP-Nonce': nonce }),
-        timeoutMs: Math.min(timeoutMs, 6000),
-        retries: 0,
-      });
-      const epList = Array.isArray(epApiRes.data?.episodes) ? epApiRes.data.episodes : [];
-      const foundEp = epList.find(
-        (ep) => Number(ep?.snum ?? media.season) === Number(media.season) && Number(ep?.enum) === Number(media.episode),
-      );
-      if (foundEp) {
-        const seriesPath = new URL(showFinalUrl).pathname.replace(/^\/+|\/+$/g, '');
-        episodeUrl = `${activeBase}/${seriesPath}/temporada-${media.season}/episodio-${media.episode}/`;
-      }
-    }
-
-    // 2) HTML episode list (`div.se-c`, `#season-episodes`, or `"todos los episodios"` link)
-    if (!episodeUrl) {
-      let parsedEps = parseCuevanaHtmlEpisodes(showRes.text, showFinalUrl, media.season);
-      if (parsedEps.length === 0) {
-        const allLink = $show('a[href]')
-          .toArray()
-          .map((a) => ({ text: $show(a).text(), href: $show(a).attr('href') || '' }))
-          .find((a) => /todos los episodi/i.test(a.text) || /\/episodios\//i.test(a.href));
-        if (allLink?.href) {
-          const allUrl = resolveUrl(showFinalUrl, allLink.href);
-          if (allUrl && allUrl !== showFinalUrl) {
-            const allRes = await fetchText(allUrl, {
-              headers: buildBrowserHeaders({ Referer: showFinalUrl }),
-              timeoutMs: Math.min(timeoutMs, 6500),
-            });
-            if (allRes.ok && allRes.text) {
-              parsedEps = parseCuevanaHtmlEpisodes(allRes.text, allRes.url || allUrl, media.season);
-            }
-          }
-        }
-      }
-      episodeUrl = parsedEps.find((ep) => ep.episode === Number(media.episode))?.url || null;
-    }
-
-    if (!episodeUrl) return [];
-
-    const epPageRes = await fetchText(episodeUrl, {
-      headers: buildBrowserHeaders({ Referer: showFinalUrl }),
-      timeoutMs: Math.min(timeoutMs, 7000),
-    });
-    if (!epPageRes.ok || !epPageRes.text) return [];
-    targetPageUrl = epPageRes.url || episodeUrl;
-    targetHtml = epPageRes.text;
-  }
-
-  // Extract embeds from HTML page: Ryusaki Sync (`wp-json/ryusaki-sync/v1/request-stream`) + iframes/data-video
-  const candidateEntries = [];
-  const $page = cheerio.load(targetHtml);
-  const pageTmdbId =
-    $page('#player-wrapper').attr('data-id') ||
-    $page('div[data-id]').first().attr('data-id') ||
-    (media.tmdbId ? String(media.tmdbId) : '');
-  const pageNonce = targetHtml.match(/wpApiSettings\s*=\s*\{[^}]*?"nonce"\s*:\s*"([^"]+)"/)?.[1] || '';
-
-  if (pageTmdbId && pageNonce) {
-    const ryusakiButtons = [];
-    $page('[data-server-id]').each((_, btn) => {
-      const serverId = String($page(btn).attr('data-server-id') || '').trim();
-      if (!serverId) return;
-      const lang = $page(btn).attr('data-lang') || $page(btn).attr('data-language') || $page(btn).text() || 'No identificado';
-      const serverName = $page(btn).attr('data-server-name') || $page(btn).text() || '';
-      ryusakiButtons.push({ serverId, lang, serverName });
-    });
-
-    for (const btn of ryusakiButtons.slice(0, 4)) {
-      try {
-        const bodyParams = new URLSearchParams({
-          tmdbId: String(pageTmdbId),
-          contentType: media.type === 'series' ? 'tv' : 'movie',
-          serverId: btn.serverId,
-        });
-        if (media.type === 'series') {
-          bodyParams.set('season', String(media.season));
-          bodyParams.set('episode', String(media.episode));
-        }
-        const ryuRes = await fetchJson(`${activeBase}/wp-json/ryusaki-sync/v1/request-stream`, {
-          method: 'POST',
-          headers: buildApiHeaders({
-            Referer: targetPageUrl,
-            'X-WP-Nonce': pageNonce,
-            'Content-Type': 'application/x-www-form-urlencoded',
-          }),
-          body: bodyParams.toString(),
-          timeoutMs: Math.min(timeoutMs, 6000),
-          retries: 0,
-        });
-        if (ryuRes.ok) {
-          const data = ryuRes.data;
-          if (data?.streamUrl && /^https?:\/\//i.test(data.streamUrl)) {
-            candidateEntries.push({
-              url: data.streamUrl,
-              server: btn.serverName,
-              language: btn.lang,
-              quality: '',
-            });
-          }
-        }
-      } catch {
-        // Ignore individual Ryusaki button errors
-      }
-    }
-  }
-
-  $page('[data-video], [data-player], [data-embed]').each((_, el) => {
-    const raw =
-      $page(el).attr('data-video') || $page(el).attr('data-player') || $page(el).attr('data-embed') || '';
-    const resolved = resolveUrl(targetPageUrl, raw);
-    if (resolved && /^https?:\/\//i.test(resolved) && !isBlacklistedUrl(resolved)) {
-      candidateEntries.push({
-        url: resolved,
-        server: $page(el).text() || '',
-        language: $page(el).attr('data-lang') || 'No identificado',
-        quality: $page(el).attr('data-quality') || '',
-      });
-    }
-  });
-
-  for (const frame of extractFrameUrlsFromHtml(targetHtml, targetPageUrl)) {
-    if (!candidateEntries.some((c) => c.url === frame)) {
-      candidateEntries.push({ url: frame, server: '', language: 'No identificado', quality: '' });
-    }
-  }
-
-  if (!candidateEntries.length) return [];
-
-  const groups = await mapLimit(candidateEntries.slice(0, 5), 3, async (emb) => {
-    const lang = normalizeCuevanaLanguage(emb);
-    const hostHint = extractCuevanaServerName(emb, activeBase);
-    const quality = detectQuality(emb.url, emb.quality || '');
-    const frames = await resolveJumpFrames(emb.url, { referer: targetPageUrl, timeoutMs: 7000 });
-    const here = [];
-    for (const frameUrl of frames.slice(0, 2)) {
-      const streams = await extractCuevanaFrameStreams(frameUrl, {
-        provider,
-        hostHint,
-        lang,
-        quality,
-        referer: targetPageUrl,
-        timeoutMs: 8000,
-      });
-      here.push(...streams);
-    }
-    return here;
-  });
-
-  return fulfilledValues(groups);
-}
-
-export async function resolveCuevana3Streams(media, config = {}, { observe } = {}) {
-  const baseUrl = String(config.cuevana3BaseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
-  const defaultApiUrl = 'https://cuevanas3.pro/wp-api/v1';
-  const configuredApiUrl = String(config.cuevana3ApiUrl || '').trim();
-  // When a mirror overrides cuevana3BaseUrl while cuevana3ApiUrl is still the default,
-  // target the mirror's own /wp-api/v1 and always allow HTML/WP-JSON fallback if the API fails.
-  const apiUrl =
-    configuredApiUrl === defaultApiUrl && baseUrl !== DEFAULT_BASE_URL
-      ? `${baseUrl}/wp-api/v1`
-      : configuredApiUrl || `${baseUrl}/wp-api/v1`;
-  return resolveWpApiStreams(media, {
-    baseUrl,
-    apiUrl,
-    provider: 'Cuevana3',
-    timeoutMs: config.providerTimeoutMs,
-    observe,
-    allowHtmlFallback: true,
-  });
-}
-
 // Public JSON protocol used by several separately hosted catalog frontends.
 export async function resolveWpApiStreams(
   media,
   {
-    baseUrl, apiUrl: apiBase, provider, timeoutMs = 15_000, observe, allowHtmlFallback = false,
+    baseUrl, apiUrl: apiBase, provider, timeoutMs = 15_000, observe,
     maxSearchQueries = 4, maxSearchPages = 2, maxEpisodePages = 4,
     searchPageSize = 24, episodePageSize = 100, retries = 1,
     minRequestIntervalMs = 0, acceptUrl, maxEmbeds = 6, embedConcurrency = 3,
@@ -755,7 +448,9 @@ export async function resolveWpApiStreams(
   if (!media || !['movie', 'series'].includes(media.type)) return [];
   if (
     media.type === 'series' &&
-    (!Number.isSafeInteger(media.season) || media.season < 1 || !Number.isSafeInteger(media.episode) || media.episode < 1)
+    // Season 0 (specials) is valid here, matching PelisJuanita/MovieMaster;
+    // this resolver was the outlier rejecting it before any API call.
+    (!Number.isSafeInteger(media.season) || media.season < 0 || !Number.isSafeInteger(media.episode) || media.episode < 1)
   ) {
     return [];
   }
@@ -810,23 +505,13 @@ export async function resolveWpApiStreams(
     matchedPost = await search(query, 1);
     if (matchedPost || apiBlocked) break;
     // If the API endpoint itself failed, stop burning the provider budget.
-    if (!anyApiRespondedOk) {
-      if (allowHtmlFallback && !apiBlocked) {
-        return resolveCuevanaHtmlFallback(media, { baseUrl: activeBaseUrl, provider, timeoutMs });
-      }
-      return [];
-    }
+    if (!anyApiRespondedOk) return [];
   }
   if (!matchedPost && anyApiRespondedOk && !apiBlocked && maxSearchPages > 1) {
     matchedPost = await search(queries[0], 2);
   }
 
-  if (!matchedPost || apiBlocked) {
-    if (allowHtmlFallback && !apiBlocked && remainingBudgetMs() >= 2500) {
-      return resolveCuevanaHtmlFallback(media, { baseUrl: activeBaseUrl, provider, timeoutMs });
-    }
-    return [];
-  }
+  if (!matchedPost || apiBlocked) return [];
 
   let targetPost = matchedPost;
   if (media.type === 'series') {
@@ -851,7 +536,15 @@ export async function resolveWpApiStreams(
         matched: Boolean(epPost),
         entries: posts.length,
       });
-      if (posts.length < episodePageSize) break;
+      // Do not stop at a short page: the server may cap its page size below
+      // what we requested (LaMovie asks for 80) and the episode can still be
+      // on page 2. Only an empty page or an explicit pagination hint ends
+      // the scan; the loop bound still caps the extra requests.
+      if (!posts.length) break;
+      const pag = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+      const totalPages = Number(pag.totalPages ?? pag.total_pages ?? pag.pages ?? NaN);
+      const hasNext = pag.has_next ?? pag.hasNext ?? null;
+      if (hasNext === false || (Number.isFinite(totalPages) && totalPages > 0 && page >= totalPages)) break;
     }
     if (!epPost) {
       observe?.({ stage: 'episode-missing' });
@@ -893,15 +586,10 @@ export async function resolveWpApiStreams(
     .sort((a, b) => scoreCuevanaEmbed(b, activeBaseUrl) - scoreCuevanaEmbed(a, activeBaseUrl));
 
   observe?.({ stage: 'player', format: 'json', requestedUrl: playerUrl, response: playerRes, entries: rawEmbeds.length });
-  if (!embeds.length || apiBlocked) {
-    if (allowHtmlFallback && !apiBlocked && remainingBudgetMs() >= 2500) {
-      return resolveCuevanaHtmlFallback(media, { baseUrl: activeBaseUrl, provider, timeoutMs });
-    }
-    return [];
-  }
+  if (!embeds.length || apiBlocked) return [];
 
   const groups = await mapLimit(
-    embeds.slice(0, Math.max(1, Math.min(8, maxEmbeds))),
+    selectCuevanaEmbeds(embeds, Math.max(1, Math.min(8, maxEmbeds))),
     Math.max(1, Math.min(4, embedConcurrency)),
     async (emb) => {
     const lang = normalizeCuevanaLanguage(emb);
@@ -925,9 +613,5 @@ export async function resolveWpApiStreams(
     return here;
   });
 
-  const streams = fulfilledValues(groups);
-  if (streams.length === 0 && allowHtmlFallback && remainingBudgetMs() >= 2500) {
-    return resolveCuevanaHtmlFallback(media, { baseUrl: activeBaseUrl, provider, timeoutMs });
-  }
-  return streams;
+  return fulfilledValues(groups);
 }

@@ -112,6 +112,17 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
   let year = null;
   let episodeTitle = null;
   let metadataIncomplete = false;
+  // Genre names (localized where the source provides them). Only used as a
+  // fail-open scope signal for anime-only providers; never for matching.
+  const genres = [];
+  const pushGenres = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const genre of list) {
+      const name = String(typeof genre === 'string' ? genre : genre?.name || '').trim().slice(0, 40);
+      if (name && !genres.some((existing) => existing.toLowerCase() === name.toLowerCase())) genres.push(name);
+      if (genres.length >= 12) break;
+    }
+  };
 
   if (tmdbApiKey) {
     // 1. If only IMDb ID is known, map to TMDB via /find
@@ -131,6 +142,8 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
           title = first.title || first.name || null;
           originalTitle = first.original_title || first.original_name || null;
           year = extractYear(first.release_date || first.first_air_date);
+          // TMDB genre id 16 is Animation in both the movie and TV lists.
+          if (Array.isArray(first.genre_ids) && first.genre_ids.includes(16)) pushGenres(['Animation']);
         }
       }
     }
@@ -152,6 +165,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
         originalTitle = detail.original_title || detail.original_name || originalTitle;
         year = extractYear(detail.release_date || detail.first_air_date) || year;
         titles = collectTitles(detail, title, metadataLanguage);
+        pushGenres(detail.genres);
       }
 
       // 3. Episode title for series
@@ -181,7 +195,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
     Number.isInteger(episode) && !episodeTitle;
   if (titles.length === 0 || (!tmdbId && imdbId) || needsEpisode) {
     const nuvioId = imdbId || (tmdbId ? `tmdb:${tmdbId}` : null);
-    const [localized, original] = await Promise.all([
+    let [localized, original] = await Promise.all([
       nuvioId ? fetchNuvioMeta(type, nuvioId, addonConfig, target) : null,
       imdbId ? fetchCinemetaMeta(type, imdbId, addonConfig, target) : null,
     ]);
@@ -189,6 +203,19 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
     imdbId = imdbId || resolvedImdb;
     const cm = original || (resolvedImdb && remainingBudgetMs() > 600
       ? await fetchCinemetaMeta(type, resolvedImdb, addonConfig, target) : null);
+    // Nuvio's IMDb-id meta lookup intermittently returns an empty `meta` for
+    // titles it does catalogue, while the TMDB-id lookup is reliable. When
+    // the parallel Cinemeta lookup just supplied the TMDB id, retry the
+    // localized lookup by that id instead of losing the Spanish title: with
+    // only Cinemeta's English title, Spanish-titled catalogues (LaMovie)
+    // find nothing via their API and fall back to a slow HTML scrape.
+    const cmTmdbId = cm?.moviedb_id && /^\d{1,12}$/.test(String(cm.moviedb_id))
+      ? String(cm.moviedb_id) : null;
+    if (!localized && cmTmdbId && nuvioId?.startsWith('tt') && remainingBudgetMs() > 900) {
+      localized = await fetchNuvioMeta(type, `tmdb:${cmTmdbId}`, addonConfig, target, {
+        timeoutMs: Math.min(2500, Math.max(700, remainingBudgetMs() - 250)),
+      });
+    }
     // Even a genuine 404 could become available later (e.g. newly indexed in
     // Nuvio). Cache the usable partial response briefly, never for six hours.
     if ((nuvioId && !localized) || (imdbId && !cm)) metadataIncomplete = true;
@@ -202,6 +229,8 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
         .find((v) => v?.season === season && (v.episode === episode || v.number === episode));
       episodeTitle = video?.title || video?.name || null;
     }
+    pushGenres(localized?.genres);
+    pushGenres(cm?.genres);
     const seen = new Set();
     for (const candidate of [title, localized?.name, cm?.name, originalTitle]) {
       const clean = typeof candidate === 'string' ? candidate.trim() : '';
@@ -223,6 +252,7 @@ export async function resolveMediaMetadata(target, tmdbApiKey = '', tmdbApiBase 
     originalTitle: originalTitle || title || '',
     titles,
     year,
+    genres,
     season,
     episode,
     episodeTitle,

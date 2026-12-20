@@ -248,6 +248,37 @@ test('stream resolver combines Interestelar and Interstellar, maps TMDB and loca
   assert.equal(episode.episode, 1);
 });
 
+test('an empty Nuvio IMDb lookup retries by TMDB id learned from Cinemeta', async (t) => {
+  // Live Nuvio intermittently answers {"meta":{}} for an IMDb id it does
+  // catalogue, while the TMDB-id lookup returns the localized ficha. With
+  // only Cinemeta's English title, Spanish-titled catalogues find nothing.
+  const { base } = await fixture(t, (url) => {
+    if (url.pathname === `/${LOCALE}/meta/movie/tt0816692.json`) return { data: { meta: {} } };
+    if (url.pathname === `/${LOCALE}/meta/movie/tmdb%3A157336.json`) return { data: { meta: MOVIE } };
+    if (url.pathname === '/meta/movie/tt0816692.json') return { data: { meta: ORIGINAL } };
+    return null;
+  });
+  const config = keyless(base);
+  const meta = await resolveMediaMetadata(parseStremioId('movie', MOVIE.id), '', config.tmdbApiBase, config);
+  assert.deepEqual(meta.titles, ['Interestelar', 'Interstellar']);
+  assert.equal(meta.title, 'Interestelar');
+  assert.equal(meta.tmdbId, '157336');
+  assert.equal(meta.metadataIncomplete, false);
+});
+
+test('metadata carries sanitized genres from the public addons for anime scoping', async (t) => {
+  const { base } = await fixture(t, (url) => {
+    if (url.pathname === `/${LOCALE}/meta/movie/tt0816692.json`) {
+      return { data: { meta: { ...MOVIE, genres: ['Animación', 'Ciencia ficción', 42, { name: 'Aventura' }] } } };
+    }
+    if (url.pathname === '/meta/movie/tt0816692.json') return { data: { meta: ORIGINAL } };
+    return null;
+  });
+  const config = keyless(base);
+  const meta = await resolveMediaMetadata(parseStremioId('movie', MOVIE.id), '', config.tmdbApiBase, config);
+  assert.deepEqual(meta.genres, ['Animación', 'Ciencia ficción', 'Aventura']);
+});
+
 test('TMDB metadata searches title aliases across configured and other available languages', async (t) => {
   const languages = [];
   const { base } = await fixture(t, (url) => {

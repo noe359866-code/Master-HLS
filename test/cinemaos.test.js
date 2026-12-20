@@ -60,6 +60,9 @@ test('CinemaOS is registered as an enabled, individually configurable provider',
   assert.ok(PROVIDER_RESOLVERS.some(([name, flag]) => name === 'CinemaOS' && flag === 'enableCinemaOS'));
   assert.equal(getBaseConfig({}).enableCinemaOS, true);
   assert.equal(getBaseConfig({ ENABLE_CINEMAOS: '0' }).enableCinemaOS, false);
+  // Upstream pacing like every other provider (previously unthrottled).
+  assert.equal(getBaseConfig({}).cinemaOsMinIntervalMs, 500);
+  assert.equal(getBaseConfig({ CINEMAOS_MIN_INTERVAL_MS: '1200' }).cinemaOsMinIntervalMs, 1200);
 });
 
 test('CinemaOS resolves MegaPlay SUB and DUB through the allowlisted fixture and keeps only direct HLS', async (t) => {
@@ -91,6 +94,27 @@ test('CinemaOS resolves MegaPlay SUB and DUB through the allowlisted fixture and
   assert.ok(streams.every((stream) => stream.provider === 'CinemaOS' && stream.format === 'hls'));
   assert.ok(streams.every((stream) => stream.headers.Referer === `${origin}/`));
   assert.ok(requests.some((url) => url.pathname === '/api/v2/themoviedb'));
+});
+
+test('CinemaOS skips the ARM mapping call entirely for known non-animation genres', async (t) => {
+  const { origin, requests } = await fixture(t, (_req, res) => res.writeHead(404).end());
+  const config = {
+    cinemaOsArmBaseUrl: `${origin}/api/v2`,
+    cinemaOsMegaPlayBaseUrl: origin,
+  };
+  // Conclusive live-action metadata: no mapping request may be burned.
+  assert.deepEqual(await resolveCinemaOSStreams(
+    { type: 'movie', tmdbId: '550', genres: ['Drama', 'Thriller'] }, config,
+  ), []);
+  assert.equal(requests.length, 0);
+  // Fail-open: unknown genres still run the mapping lookup exactly as before.
+  assert.deepEqual(await resolveCinemaOSStreams({ type: 'movie', tmdbId: '550' }, config), []);
+  assert.equal(requests.length, 1);
+  // Spanish genre name for animation also passes the gate.
+  assert.deepEqual(await resolveCinemaOSStreams(
+    { type: 'movie', tmdbId: '550', genres: ['Animación'] }, config,
+  ), []);
+  assert.equal(requests.length, 2);
 });
 
 test('CinemaOS returns nothing for ids it cannot map and never forwards non-HLS or unsafe media', async (t) => {

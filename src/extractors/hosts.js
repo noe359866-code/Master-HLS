@@ -1066,9 +1066,29 @@ function extractVimeosMedia(html, pageUrl) {
     .map(({ url, format, quality, credential }) => ({
       url, format, quality, playbackCredential: credential,
     }));
+  // The same master playlist is often also printed by a generic player
+  // script in the same page. Keep only the credentialed copy: offering the
+  // uncredentialed twin alongside it produces duplicate entries in Stremio
+  // that fail playback wherever the XVS grant is actually required.
+  const grantedPaths = new Set(grantedMedia.map((grant) => {
+    try {
+      const parsed = new URL(grant.url);
+      return `${parsed.origin}${parsed.pathname}`;
+    } catch {
+      return grant.url;
+    }
+  }));
+  const dedupedOther = otherMedia.filter((item) => {
+    try {
+      const parsed = new URL(item.url);
+      return !grantedPaths.has(`${parsed.origin}${parsed.pathname}`);
+    } catch {
+      return true;
+    }
+  });
   // A malformed grant must not degrade into an uncredentialed copy found by
   // the generic URL scanner. Other, unrelated player sources remain usable.
-  return [...grantedMedia, ...otherMedia];
+  return [...grantedMedia, ...dedupedOther];
 }
 
 function parseVimeosPlaybackForm(html, pageUrl) {

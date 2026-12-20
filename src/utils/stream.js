@@ -238,6 +238,32 @@ function parseHlsVariants(text) {
   return variants;
 }
 
+const HLS_AD_SEGMENT_RE = /tiktokcdn|ad-site|\/ad\//i;
+
+/**
+ * Some player backends (documented for MovieMaster) answer with a playlist
+ * whose segments are really an advertisement served from an ad CDN, reusing a
+ * plausible duration. The tell is the segment host, not the playlist shape,
+ * so only URI lines are inspected — never `#` tag text, which keeps ordinary
+ * titles/comments from false-positiving. A master playlist carries variant
+ * URIs instead of segments; callers scan the fetched media playlist.
+ */
+export function hlsPlaylistHasAdSegments(text) {
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#EXTM3U')) continue;
+    if (line.startsWith('#')) {
+      // URI attributes inside tags (keys, maps, alternate renditions) can
+      // also point at the ad CDN; scan only the URI="..." values.
+      const uri = line.match(/URI="([^"]+)"/i)?.[1];
+      if (uri && HLS_AD_SEGMENT_RE.test(uri)) return true;
+      continue;
+    }
+    if (HLS_AD_SEGMENT_RE.test(line)) return true;
+  }
+  return false;
+}
+
 /** Sum #EXTINF segment durations and tell VOD (has ENDLIST) from live. */
 function parseHlsDuration(text) {
   const body = String(text || '');
@@ -498,7 +524,7 @@ function hasMkvSignature(bytes) {
 async function verifyCandidateStreamInternal(
   candidate,
   timeoutMs = 5500,
-  { bypassCache = false, allowUrl, onIncomplete, allowPrivate = allowPrivateNetwork, cachePolicy = '' } = {},
+  { bypassCache = false, allowUrl, onIncomplete, onAdPlaylist, allowPrivate = allowPrivateNetwork, cachePolicy = '' } = {},
 ) {
   const privateAllowed = allowPrivate === true;
   const kind = classifyMediaUrl(candidate?.url, candidate?.format || candidate?.declaredType);
@@ -563,11 +589,8 @@ async function verifyCandidateStreamInternal(
   };
 
   const headers = Object.fromEntries(playbackHeaders(candidate.headers));
-  // Never use a playback grant or session cookie on a different target origin.
+  // Never use a playback grant on a different target origin.
   if (!vimeosPlaybackCredential(candidate, candidate.url)) delete headers['x-xvs-playback'];
-  if (candidate.provider === 'FlyStream' && !flystreamPlaybackCookie(candidate, candidate.url)) {
-    delete headers.cookie;
-  }
 
   try {
     if (kind === 'dash') {
@@ -589,6 +612,7 @@ async function verifyCandidateStreamInternal(
           bypassCache: true,
           allowUrl,
           onIncomplete,
+          onAdPlaylist,
           allowPrivate: privateAllowed,
           cachePolicy,
         });
@@ -658,11 +682,24 @@ async function verifyCandidateStreamInternal(
           if (!vres.ok && vres.status === 0 && typeof onIncomplete === 'function') onIncomplete();
           const variantText = String(vres.text || '').replace(/^\uFEFF/, '').trimStart();
           if (vres.ok && /^#EXTM3U/.test(variantText)) {
+            // An ad-injected variant verifies as a perfectly valid playlist;
+            // only its segment hosts betray it. Never badge it as verified,
+            // and tell the caller so it can drop the candidate outright
+            // instead of re-offering it as merely "unverified".
+            if (hlsPlaylistHasAdSegments(variantText)) {
+              onAdPlaylist?.(candidate);
+              return markDead();
+            }
             const { seconds, live } = parseHlsDuration(variantText);
             if (!live && seconds > 0) videoSize = Math.round((best.bandwidth / 8) * seconds);
           }
         }
       } else {
+        // Direct media playlist whose segments are really an ad: same tell.
+        if (hlsPlaylistHasAdSegments(playlistText)) {
+          onAdPlaylist?.(candidate);
+          return markDead();
+        }
         // Media playlist: sum the segment durations directly and estimate the
         // bitrate from the resolution when the playlist omits BANDWIDTH.
         const { seconds, live } = parseHlsDuration(playlistText);
@@ -791,13 +828,16 @@ export async function verifyCandidateStream(candidate, timeoutMs = 5500, options
 
 export async function verifyCandidatesParallel(
   candidates,
-  { timeoutMs = 5500, concurrency = 8, bypassCache = false, allowUrl, onIncomplete, allowPrivate = allowPrivateNetwork, cachePolicy = '' } = {},
+  { timeoutMs = 5500, concurrency = 8, bypassCache = false, allowUrl, onIncomplete, onAdPlaylist, allowPrivate = allowPrivateNetwork, cachePolicy = '' } = {},
 ) {
   if (!Array.isArray(candidates) || candidates.length === 0) return [];
   const results = new Array(candidates.length).fill(null);
   let cursor = 0;
   const markIncomplete = () => {
     if (typeof onIncomplete === 'function') onIncomplete();
+  };
+  const markAdPlaylist = (candidate) => {
+    if (typeof onAdPlaylist === 'function') onAdPlaylist(candidate);
   };
 
   async function worker() {
@@ -807,6 +847,7 @@ export async function verifyCandidatesParallel(
         bypassCache,
         allowUrl,
         onIncomplete: markIncomplete,
+        onAdPlaylist: markAdPlaylist,
         allowPrivate,
         cachePolicy,
       });
@@ -870,14 +911,6 @@ function urlOrigin(value) {
   }
 }
 
-function urlHostname(value) {
-  try {
-    return new URL(value).hostname.toLowerCase().replace(/\.$/, '');
-  } catch {
-    return '';
-  }
-}
-
 /** Only Vimeos may turn its short-lived playback grant into a client header. */
 export function vimeosPlaybackCredential(candidate, targetUrl = candidate?.finalUrl || candidate?.url) {
   if (String(candidate?.host || '').toLowerCase() !== 'vimeos') return '';
@@ -887,18 +920,6 @@ export function vimeosPlaybackCredential(candidate, targetUrl = candidate?.final
   // the only safe fallback. A changed finalUrl must never inherit the grant.
   const credentialOrigin = String(candidate?.playbackCredentialOrigin || urlOrigin(candidate?.url)).toLowerCase();
   return credentialOrigin && credentialOrigin === urlOrigin(targetUrl) ? value : '';
-}
-
-/** FlyStream's cookie is limited to the configured provider and its subdomains. */
-function flystreamPlaybackCookie(candidate, targetUrl = candidate?.finalUrl || candidate?.url) {
-  if (candidate?.provider !== 'FlyStream') return '';
-  const value = candidate?.headers?.Cookie ?? candidate?.headers?.cookie;
-  if (typeof value !== 'string' || !value.trim() || value.length > 16_000) return '';
-  const referer = candidate?.headers?.Referer || candidate?.headers?.referer || '';
-  const scope = String(candidate?.cookieDomain || urlHostname(referer)).toLowerCase().replace(/^\./, '');
-  const targetHost = urlHostname(targetUrl);
-  if (!scope || !targetHost || (targetHost !== scope && !targetHost.endsWith(`.${scope}`))) return '';
-  return value;
 }
 
 function serializableTargetUrl(candidate, allowUrl, allowPrivate = allowPrivateNetwork) {
@@ -947,7 +968,6 @@ export function toStremioStream(candidate, { titleLabel = '', allowUrl, allowSub
   const referer = candidate.headers?.Referer || candidate.headers?.referer || '';
   const origin = candidate.headers?.Origin || candidate.headers?.origin || '';
   const playbackCredential = vimeosPlaybackCredential(candidate, targetUrl);
-  const sessionCookie = flystreamPlaybackCookie(candidate, targetUrl);
 
   // Clean, provider-free labels. A resolution we only got from the provider's
   // text (not measured from the playlist) is prefixed "~" so it reads as an
@@ -992,7 +1012,7 @@ export function toStremioStream(candidate, { titleLabel = '', allowUrl, allowSub
     url: targetUrl,
     behaviorHints: {
       bingeGroup: `fanpelis-${lang.code.toLowerCase()}-${format}`,
-      notWebReady: Boolean(referer || origin || playbackCredential || sessionCookie),
+      notWebReady: Boolean(referer || origin || playbackCredential),
     },
   };
 
@@ -1001,7 +1021,7 @@ export function toStremioStream(candidate, { titleLabel = '', allowUrl, allowSub
   }
 
   const userAgent = candidate.headers?.['User-Agent'] || candidate.headers?.['user-agent'] || DEFAULT_USER_AGENT;
-  if (referer || origin || playbackCredential || sessionCookie
+  if (referer || origin || playbackCredential
     || candidate.headers?.['User-Agent'] || candidate.headers?.['user-agent']) {
     streamObj.behaviorHints.proxyHeaders = {
       request: {
@@ -1009,7 +1029,6 @@ export function toStremioStream(candidate, { titleLabel = '', allowUrl, allowSub
         ...(referer ? { Referer: referer } : {}),
         ...(origin ? { Origin: origin } : {}),
         ...(playbackCredential ? { 'X-XVS-Playback': playbackCredential } : {}),
-        ...(sessionCookie ? { Cookie: sessionCookie } : {}),
       },
     };
   }

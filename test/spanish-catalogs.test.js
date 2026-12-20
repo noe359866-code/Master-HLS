@@ -3,7 +3,6 @@ import http from 'node:http';
 import test from 'node:test';
 import { getBaseConfig } from '../src/config.js';
 import { enabledProviderNames, resolveAllStreams } from '../src/providers/index.js';
-import { resolveCineCalidadStreams } from '../src/providers/spanish-catalogs.js';
 import { resolveLaMovieStreams } from '../src/providers/lamovie.js';
 import { toStremioStream, verifyCandidateStream } from '../src/utils/stream.js';
 import './helpers/hosts.js';
@@ -23,27 +22,6 @@ async function fixture(t, page) {
   origin = `http://127.0.0.1:${server.address().port}`;
   return { origin, requests };
 }
-
-test('CineCalidad selects the right movie by year and resolves a lazy iframe', async (t) => {
-  let referer;
-  const { origin, requests } = await fixture(t, (url, headers) => {
-    if (url.pathname === '/' && url.searchParams.get('s') === 'La señal') return `
-      <a href="/serie/la-senal/">La señal (2024)</a>
-      <article><a href="/ver-pelicula/la-senal-2014/">La señal (2014)</a></article>
-      <article><a href="/ver-pelicula/la-senal-2024/"><div>La señal</div><div>Una sinopsis larga en el mismo enlace</div></a><span class="year">2024</span></article>`;
-    if (url.pathname === '/ver-pelicula/la-senal-2024/') return '<iframe src="about:blank" data-src="/player/cc"></iframe>';
-    if (url.pathname === '/player/cc') {
-      referer = headers.referer;
-      return '<video src="https://media.fixture.test/cc/master.m3u8"></video>';
-    }
-  });
-  const streams = await resolveCineCalidadStreams({ type: 'movie', title: 'La señal', year: 2024 }, { cinecalidadBaseUrl: origin });
-  assert.deepEqual(streams.map(({ provider, format, url }) => ({ provider, format, url })), [
-    { provider: 'CineCalidad', format: 'hls', url: 'https://media.fixture.test/cc/master.m3u8' },
-  ]);
-  assert.deepEqual(requests, ['/', '/ver-pelicula/la-senal-2024/', '/player/cc']);
-  assert.equal(referer, `${origin}/ver-pelicula/la-senal-2024/`);
-});
 
 test('LaMovie is registered and ignores related titles when extracting its player', async (t) => {
   const { origin, requests } = await fixture(t, (url) => {
@@ -72,16 +50,24 @@ test('LaMovie is registered and ignores related titles when extracting its playe
   assert.deepEqual(requests, ['/wp-api/v1/search', '/', '/pelicula/horizonte/', '/player/lm']);
 });
 
-test('only MovieMaster, LaMovie, PelisJuanita and CinemaOS are configurable addon providers', async (t) => {
+test('only the seven registered providers are configurable addon providers', async (t) => {
   const defaults = getBaseConfig({});
-  assert.deepEqual(enabledProviderNames(defaults), ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS']);
+  assert.deepEqual(enabledProviderNames(defaults),
+    ['MovieMaster', 'LaMovie', 'PelisJuanita', 'CinemaOS', 'Pelis182', 'SpinFlix', 'AnimeFLV']);
   assert.deepEqual(enabledProviderNames(getBaseConfig({
     ENABLE_MOVIEMASTER: '0', ENABLE_LAMOVIE: '0', ENABLE_PELISJUANITA: '0', ENABLE_CINEMAOS: '0',
+    ENABLE_PELIS182: '0', ENABLE_SPINFLIX: '0', ENABLE_ANIMEFLV: '0',
     ENABLE_CINECALIDAD: '1', ENABLE_MOVY: '1', ENABLE_TUNG_TUBE: '1',
   })), []);
   assert.equal(Object.hasOwn(defaults, 'enableCineCalidad'), false);
   assert.equal(Object.hasOwn(defaults, 'enableMovy'), false);
   assert.equal(Object.hasOwn(defaults, 'enableTungTube'), false);
+  assert.equal(defaults.enablePelis182, true);
+  assert.equal(defaults.enableSpinFlix, true);
+  assert.equal(defaults.enableAnimeFLV, true);
+  assert.equal(getBaseConfig({ ENABLE_PELIS182: '0' }).enablePelis182, false);
+  assert.equal(getBaseConfig({ ENABLE_SPINFLIX: '0' }).enableSpinFlix, false);
+  assert.equal(getBaseConfig({ ENABLE_ANIMEFLV: '0' }).enableAnimeFLV, false);
   assert.equal(defaults.pelisjuanitaBaseUrl, 'https://pelisjuanita.org');
   const fetchMock = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected request'); });
   assert.deepEqual(await resolveLaMovieStreams({ type: 'movie', title: 'TMDB 123' }, defaults), []);
@@ -211,55 +197,4 @@ test('LaMovie resolves a MovieZone Vimeos grant and preserves its playback crede
     'POST /vimeos.net/embed-abc',
     'GET /hls/master.m3u8',
   ]);
-});
-
-test('CineCalidad resolves via wp-api/v1 when configured and falls back to /ver-serie/ HTML', async (t) => {
-  const { origin, requests } = await fixture(t, (url) => {
-    if (url.pathname === '/wp-api/v1/search') {
-      return JSON.stringify({
-        data: {
-          posts: [
-            {
-              _id: '77',
-              title: 'Interestelar (2014)',
-              original_title: 'Interstellar',
-              type: 'movies',
-              release_date: '2014-11-05',
-            },
-          ],
-        },
-      });
-    }
-    if (url.pathname === '/wp-api/v1/player' && url.searchParams.get('postId') === '77') {
-      return JSON.stringify({
-        data: { embeds: [{ url: 'https://media.fixture.test/cc-api.m3u8', language: 'Latino' }] },
-      });
-    }
-    if (url.pathname === '/' && url.searchParams.get('s') === 'Serie CC') {
-      return '<article><a href="/ver-serie/serie-cc/"><div>Serie CC</div><div>Sinopsis</div></a><span class="year">2024</span></article>';
-    }
-    if (url.pathname === '/ver-serie/serie-cc/') {
-      return '<a href="/episodios/serie-cc-1x2/">1x2</a>';
-    }
-    if (url.pathname === '/episodios/serie-cc-1x2/') {
-      return '<video src="https://media.fixture.test/cc-s1e2.mp4"></video>';
-    }
-    return null;
-  });
-
-  const apiMovie = await resolveCineCalidadStreams(
-    { type: 'movie', title: 'Interstellar', year: 2014 },
-    { cinecalidadBaseUrl: origin, cinecalidadApiUrl: `${origin}/wp-api/v1` },
-  );
-  assert.equal(apiMovie.length, 1);
-  assert.equal(apiMovie[0].url, 'https://media.fixture.test/cc-api.m3u8');
-
-  requests.length = 0;
-  const htmlSeries = await resolveCineCalidadStreams(
-    { type: 'series', title: 'Serie CC', year: 2024, season: 1, episode: 2 },
-    { cinecalidadBaseUrl: origin },
-  );
-  assert.equal(htmlSeries.length, 1);
-  assert.equal(htmlSeries[0].url, 'https://media.fixture.test/cc-s1e2.mp4');
-  assert.deepEqual(requests, ['/', '/ver-serie/serie-cc/', '/episodios/serie-cc-1x2/']);
 });

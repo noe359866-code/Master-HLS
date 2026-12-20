@@ -7,7 +7,11 @@ import { classifyMediaUrl, isBlacklistedUrl } from '../utils/stream.js';
 
 const DEFAULT_BASE = 'https://videoapp.mov';
 const AUTHORIZED_EMBED_REFERER = 'https://pelisjuanita.org/';
-const OFFICIAL_VIDEOAPP_HOST_RE = /^(?:www\.)?(?:videoapp\.(?:mov|zip)|videoapi\.la)$/i;
+// Keep this in sync with the host set cuevana3.js recognizes as VideoApp
+// players. The narrower list previously missed .lat/.org/.site players
+// published in catalogs, so the authorized-referer retry never fired for
+// them on the PelisJuanita path (which calls this module directly).
+const OFFICIAL_VIDEOAPP_HOST_RE = /^(?:www\.)?(?:videoapp\.(?:mov|zip|lat|org|site)|videoapi\.la)$/i;
 const language = 'No identificado';
 
 export function isOfficialVideoAppHost(hostname) {

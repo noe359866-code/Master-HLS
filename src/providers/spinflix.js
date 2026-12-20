@@ -1,7 +1,10 @@
 import { extractStreamsFromEmbed } from '../extractors/hosts.js';
 import { fulfilledValues, mapLimit } from '../utils/async.js';
+import { getRequestContext } from '../utils/context.js';
 import { buildApiHeaders, fetchJson } from '../utils/http.js';
+import { upstreamRequestGate } from '../utils/rate-limit.js';
 import { classifyMediaUrl } from '../utils/stream.js';
+import { providerAllowUrl } from './media-candidate.js';
 
 const DEFAULT_API_URL = 'https://lamoviebot.tvymas.workers.dev';
 
@@ -174,6 +177,13 @@ export async function resolveSpinFlixStreams(media, config = {}, { observe } = {
   const apiUrl = String(config.spinflixApiUrl || DEFAULT_API_URL).replace(/\/+$/, '');
   const timeoutMs = config.providerTimeoutMs || 15_000;
   const headers = buildApiHeaders({ Referer: 'https://spinoff.link/' });
+  const requestedInterval = Number(config.spinFlixMinIntervalMs ?? config.spinflixMinIntervalMs ?? 500);
+  const intervalMs = Number.isFinite(requestedInterval) ? Math.max(0, Math.min(5000, requestedInterval)) : 500;
+  const acceptUrl = providerAllowUrl(config, apiUrl, ['api'], 'spinflix');
+  const getJson = async (url, options) => {
+    await upstreamRequestGate(new URL(url).origin, intervalMs, { signal: getRequestContext()?.signal });
+    return fetchJson(url, { ...options, acceptUrl });
+  };
 
   const queries = [];
   for (const q of [media.title, media.originalTitle, ...(Array.isArray(media.titles) ? media.titles : [])]) {
@@ -185,7 +195,7 @@ export async function resolveSpinFlixStreams(media, config = {}, { observe } = {
   let candidates = [];
   for (const q of queries.slice(0, 3)) {
     const searchUrl = `${apiUrl}/search?q=${encodeURIComponent(q)}&page=1`;
-    const res = await fetchJson(searchUrl, {
+    const res = await getJson(searchUrl, {
       headers,
       timeoutMs: Math.min(timeoutMs, 7000),
       retries: 1,
@@ -202,7 +212,7 @@ export async function resolveSpinFlixStreams(media, config = {}, { observe } = {
   let targetDetail = null;
   for (const cand of candidates) {
     const detailUrl = `${apiUrl}${cand.key}`;
-    const detailRes = await fetchJson(detailUrl, {
+    const detailRes = await getJson(detailUrl, {
       headers,
       timeoutMs: 7000,
       retries: 1,
@@ -218,7 +228,7 @@ export async function resolveSpinFlixStreams(media, config = {}, { observe } = {
 
     if (media.season >= 1 && media.episode >= 1) {
       const episodeUrl = `${apiUrl}/${cand.kind}/${cand.slug}/${media.season}/${media.episode}`;
-      const epRes = await fetchJson(episodeUrl, { headers, timeoutMs: 7000, retries: 1 });
+      const epRes = await getJson(episodeUrl, { headers, timeoutMs: 7000, retries: 1 });
       observe?.({ stage: 'episode', format: 'json', requestedUrl: episodeUrl, response: epRes,
         matched: Boolean(epRes.ok && epRes.data) });
       if (epRes.ok && epRes.data) {
@@ -254,7 +264,7 @@ export async function resolveSpinFlixStreams(media, config = {}, { observe } = {
       // Try both, then the live player, before the possibly expired catalog URL.
       for (const param of ['embed_url', 'url']) {
         const playerUrl = `${apiUrl}/streamurl?${new URLSearchParams({ [param]: link })}`;
-        const suRes = await fetchJson(playerUrl, {
+        const suRes = await getJson(playerUrl, {
           headers,
           timeoutMs: Math.min(timeoutMs, 6000),
           retries: 0,

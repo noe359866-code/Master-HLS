@@ -148,7 +148,10 @@ test('/health exposes limits, provider metrics and HTTP stats; landing shows scr
   const { version } = await (await fetch(`${base}/manifest.json`)).json();
   assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.equal(health.version, version);
-  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true });
+  assert.deepEqual(health.providers, {
+    movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true,
+    pelis182: true, spinFlix: true, animeFLV: true,
+  });
   assert.ok(health.limits);
   assert.equal(health.limits.maxStreams, 15);
   assert.equal(health.limits.maxStreamsPerProvider, 5);
@@ -200,14 +203,17 @@ test('only MovieMaster, LaMovie, PelisJuanita and CinemaOS are enabled by defaul
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
-  assert.match(manifest.description, /4 fuentes de vídeo/);
+  assert.match(manifest.description, /7 fuentes de vídeo/);
   for (const name of ['MovieMaster', 'LaMovie', 'PelisJuanita', 'Movy', '7Movies', 'TungTube']) {
     assert.ok(!manifest.description.includes(name), `manifest does not advertise source names: ${name}`);
   }
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.streamOnly, true);
   assert.deepEqual(health.internalMetadataSources, ['nuvio', 'cinemeta']);
-  assert.deepEqual(health.providers, { movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true });
+  assert.deepEqual(health.providers, {
+    movieMaster: true, laMovie: true, pelisJuanita: true, cinemaOS: true,
+    pelis182: true, spinFlix: true, animeFLV: true,
+  });
   assert.equal(Object.hasOwn(health, 'optInProviders'), false);
   assert.deepEqual(health.clientApps.map((app) => app.id), ['stremio', 'nuvio', 'wuplay', 'otras']);
   assert.equal(health.clientApps[0].timeoutMs, 30_000);
